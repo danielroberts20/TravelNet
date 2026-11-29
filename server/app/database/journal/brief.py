@@ -138,7 +138,9 @@ def _norm_merchant(desc: Optional[str], merchant: Optional[str]) -> str:
 
 def spending(conn, day: str, lo: str, hi: str) -> list[dict]:
     todays = conn.execute(f"""
-        SELECT t.timestamp, t.merchant, t.description, t.amount, t.currency, t.amount_gbp, t.category
+        SELECT t.timestamp, t.merchant, t.description, t.amount, t.currency, t.amount_gbp, t.category,
+               t.sub_category, t.payee, t.payment_reference, t.transaction_type, t.transaction_detail,
+               (SELECT COALESCE(p.display_name, p.locality, p.city) FROM places p WHERE p.id = t.place_id) AS place
         FROM transactions t WHERE t.timestamp >= ? AND t.timestamp < ? AND {_SPEND}
         ORDER BY t.timestamp LIMIT 40""", (lo, hi)).fetchall()
     if not todays:
@@ -170,8 +172,17 @@ def spending(conn, day: str, lo: str, hi: str) -> list[dict]:
             reasons.append("first time at this merchant")
         if t["category"] and total >= 50 and cats[t["category"]] / total < 0.03:
             reasons.append(f"rarely used category ({t['category']})")
-        out.append({"time": t["timestamp"], "time_known": not t["timestamp"].endswith(":00:00Z"),
-                    "what": t["merchant"] or t["description"] or "unknown", "category": t["category"],
+        what = t["merchant"] or t["description"] or "unknown"
+        seen_txt, extra = {what.lower()}, []
+        for label, val in (("description", t["description"]), ("payee", t["payee"]), ("reference", t["payment_reference"]),
+                           ("type", t["transaction_type"]), ("detail", t["transaction_detail"]),
+                           ("sub-category", t["sub_category"]), ("at place", t["place"])):
+            v = (val or "").strip()
+            if v and v.lower() not in seen_txt:
+                seen_txt.add(v.lower())
+                extra.append(f"{label}: {v[:80]}")
+        out.append({"time": t["timestamp"], "detail": "; ".join(extra), "time_known": not t["timestamp"].endswith(":00:00Z"),
+                    "what": what, "category": t["category"],
                     "amount": _both(t["amount"], cur, t["amount_gbp"]), "reasons": reasons})
     return out
 
@@ -294,7 +305,8 @@ def build_brief(conn, day: str) -> dict:
     for t in spend:
         when = "" if not t["time_known"] else ""
         sp.append(f"{t['what']}  {t['amount']}" + (f"  [{t['category']}]" if t["category"] else "")
-                  + ("  <-- " + "; ".join(t["reasons"]) if t["reasons"] else ""))
+                  + ("  <-- " + "; ".join(t["reasons"]) if t["reasons"] else "")
+                  + (f"\n    ({t['detail']})" if t["detail"] else ""))
         if t["reasons"]:
             flags.append(f"{t['what']} {t['amount']}: {t['reasons'][0]}")
     if not sp:

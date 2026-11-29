@@ -9,7 +9,7 @@ from database.journal.table import JournalTable
 from unittest.mock import patch
 
 SCHEMA = """
-CREATE TABLE places (id INTEGER PRIMARY KEY, city TEXT, locality TEXT);
+CREATE TABLE places (id INTEGER PRIMARY KEY, city TEXT, locality TEXT, display_name TEXT);
 CREATE TABLE transition_timezone (transitioned_at TEXT, to_tz TEXT, to_offset TEXT);
 INSERT INTO transition_timezone VALUES ('2026-09-11T00:00:00Z', 'Australia/Melbourne', '+11:00');
 CREATE TABLE daily_summary (date TEXT UNIQUE, city TEXT, country TEXT, steps INTEGER, distance_km REAL,
@@ -20,7 +20,8 @@ CREATE TABLE place_visits (id INTEGER PRIMARY KEY, known_place_id INTEGER, arriv
 CREATE TABLE photo_metadata (id INTEGER PRIMARY KEY, taken_at TEXT, is_screenshot INTEGER DEFAULT 0, is_screen_recording INTEGER DEFAULT 0);
 CREATE TABLE photo_files (photo_id INTEGER PRIMARY KEY, path TEXT, hidden INTEGER NOT NULL DEFAULT 0, deleted_at TEXT);
 CREATE TABLE transactions (timestamp TEXT, merchant TEXT, description TEXT, amount REAL, currency TEXT,
-    amount_gbp REAL, category TEXT, is_internal INTEGER DEFAULT 0, is_interest INTEGER DEFAULT 0, state TEXT);
+    amount_gbp REAL, category TEXT, is_internal INTEGER DEFAULT 0, is_interest INTEGER DEFAULT 0, state TEXT,
+    sub_category TEXT, payee TEXT, payment_reference TEXT, transaction_type TEXT, transaction_detail TEXT, place_id INTEGER);
 """
 DAY = "2026-10-29"            # Thursday; Melbourne local day = 2026-10-28T13:00Z .. 2026-10-29T13:00Z
 
@@ -56,7 +57,7 @@ def history(conn, kid, n, minutes, label, weekday_start="2026-09-14"):
 
 
 def txn(conn, ts, desc, amount, cur="AUD", gbp=None, category="Food", merchant=None):
-    conn.execute("INSERT INTO transactions VALUES (?,?,?,?,?,?,?,0,0,'COMPLETED')",
+    conn.execute("INSERT INTO transactions VALUES (?,?,?,?,?,?,?,0,0,'COMPLETED',NULL,NULL,NULL,NULL,NULL,NULL)",
                  (ts, merchant, desc, -amount, cur, -(gbp if gbp is not None else amount / 2), category)); conn.commit()
 
 
@@ -140,3 +141,14 @@ def test_brief_mentions_how_many_photos_were_taken_and_when_excluding_hidden_and
     assert [p["id"] for p in b["photos"]] == [1, 2]                             # what the interview modal can show
     assert b["timezone"] == "Australia/Melbourne"                                # so it can show times as local
     assert not any("Photos taken" in l for sec in B.build_brief(conn, "2026-10-20")["sections"] for l in sec["lines"])
+
+
+def test_spend_line_includes_description_payee_reference_and_place(conn):
+    conn.execute("INSERT INTO places (id, display_name) VALUES (1, 'Nomads Hostel, St Kilda')")
+    conn.execute("""INSERT INTO transactions (timestamp, merchant, description, amount, currency, amount_gbp, category,
+        payee, payment_reference, place_id) VALUES (?, NULL, 'Card purchase 1234', -42.5, 'AUD', -21.0, 'Misc',
+        'ACME PTY', 'Invoice 77', 1)""", (f"{DAY}T03:00:00Z",))
+    t = B.spending(conn, DAY, f"{DAY}T00:00:00Z", f"{DAY}T13:00:00Z")[0]
+    assert "payee: ACME PTY" in t["detail"] and "reference: Invoice 77" in t["detail"]
+    assert "at place: Nomads Hostel, St Kilda" in t["detail"]
+    assert "description" not in t["detail"]   # already shown as the headline
