@@ -9,7 +9,7 @@ from database.journal.table import JournalTable
 from unittest.mock import patch
 
 SCHEMA = """
-CREATE TABLE places (id INTEGER PRIMARY KEY, city TEXT, locality TEXT, display_name TEXT);
+CREATE TABLE places (id INTEGER PRIMARY KEY, city TEXT, locality TEXT, display_name TEXT, suburb TEXT);
 CREATE TABLE transition_timezone (transitioned_at TEXT, to_tz TEXT, to_offset TEXT);
 INSERT INTO transition_timezone VALUES ('2026-09-11T00:00:00Z', 'Australia/Melbourne', '+11:00');
 CREATE TABLE daily_summary (date TEXT UNIQUE, city TEXT, country TEXT, steps INTEGER, distance_km REAL,
@@ -144,11 +144,19 @@ def test_brief_mentions_how_many_photos_were_taken_and_when_excluding_hidden_and
 
 
 def test_spend_line_includes_description_payee_reference_and_place(conn):
-    conn.execute("INSERT INTO places (id, display_name) VALUES (1, 'Nomads Hostel, St Kilda')")
+    conn.execute("INSERT INTO places (id, display_name, locality) VALUES (1, 'Nomads Hostel, 1 Road, St Kilda, Victoria', 'St Kilda')")
     conn.execute("""INSERT INTO transactions (timestamp, merchant, description, amount, currency, amount_gbp, category,
         payee, payment_reference, place_id) VALUES (?, NULL, 'Card purchase 1234', -42.5, 'AUD', -21.0, 'Misc',
         'ACME PTY', 'Invoice 77', 1)""", (f"{DAY}T03:00:00Z",))
     t = B.spending(conn, DAY, f"{DAY}T00:00:00Z", f"{DAY}T13:00:00Z")[0]
     assert "payee: ACME PTY" in t["detail"] and "reference: Invoice 77" in t["detail"]
-    assert "at place: Nomads Hostel, St Kilda" in t["detail"]
+    assert "at place: St Kilda" in t["detail"]
     assert "description" not in t["detail"]   # already shown as the headline
+
+
+def test_generic_bank_boilerplate_is_left_out_of_spend_detail(conn):
+    conn.execute("""INSERT INTO transactions (timestamp, merchant, amount, currency, amount_gbp, category,
+        transaction_type, transaction_detail, sub_category) VALUES (?, 'CVS', -5, 'USD', -4, 'Health',
+        'DEBIT', 'CARD_PAYMENT', 'Pharmacy')""", (f"{DAY}T03:00:00Z",))
+    t = B.spending(conn, DAY, f"{DAY}T00:00:00Z", f"{DAY}T13:00:00Z")[0]
+    assert t["detail"] == "sub-category: Pharmacy"

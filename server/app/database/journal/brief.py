@@ -136,11 +136,19 @@ def _norm_merchant(desc: Optional[str], merchant: Optional[str]) -> str:
     return " ".join(re.sub(r"[^A-Z ]", " ", base).split()[:2])
 
 
+_GENERIC = {"DEBIT", "CREDIT", "CARD_PAYMENT", "CARD PAYMENT", "PURCHASE", "COMPLETED", "PAYMENT"}
+
+
+def _useful(v: Optional[str]) -> Optional[str]:
+    """Drop bank boilerplate (DEBIT, CARD_PAYMENT...) that every transaction carries."""
+    return None if (v or "").strip().upper() in _GENERIC else v
+
+
 def spending(conn, day: str, lo: str, hi: str) -> list[dict]:
     todays = conn.execute(f"""
         SELECT t.timestamp, t.merchant, t.description, t.amount, t.currency, t.amount_gbp, t.category,
                t.sub_category, t.payee, t.payment_reference, t.transaction_type, t.transaction_detail,
-               (SELECT COALESCE(p.display_name, p.locality, p.city) FROM places p WHERE p.id = t.place_id) AS place
+               (SELECT COALESCE(p.locality, p.city, p.suburb, p.display_name) FROM places p WHERE p.id = t.place_id) AS place
         FROM transactions t WHERE t.timestamp >= ? AND t.timestamp < ? AND {_SPEND}
         ORDER BY t.timestamp LIMIT 40""", (lo, hi)).fetchall()
     if not todays:
@@ -175,7 +183,7 @@ def spending(conn, day: str, lo: str, hi: str) -> list[dict]:
         what = t["merchant"] or t["description"] or "unknown"
         seen_txt, extra = {what.lower()}, []
         for label, val in (("description", t["description"]), ("payee", t["payee"]), ("reference", t["payment_reference"]),
-                           ("type", t["transaction_type"]), ("detail", t["transaction_detail"]),
+                           ("type", _useful(t["transaction_type"])), ("detail", _useful(t["transaction_detail"])),
                            ("sub-category", t["sub_category"]), ("at place", t["place"])):
             v = (val or "").strip()
             if v and v.lower() not in seen_txt:
