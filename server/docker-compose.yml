@@ -13,6 +13,9 @@ services:
     volumes:
       - /mnt/ssd/docker/services/travelnet/data:/data
       - /mnt/linux/docker/services/travelnet/data/backups:/data/backups
+      # Stored photos (compressed copies + thumbnails) live on the HDD, not the SSD. The upload endpoint
+      # refuses to write unless this is a real mount (PHOTOS_REQUIRE_MOUNT). Docker creates the folder on first start.
+      - /mnt/linux/docker/services/travelnet/photos:/data/photos
       - ./app:/app
       - /home/dan/.config/rclone:/root/.config/rclone:ro
       - /var/spool/cron/crontabs/dan:/var/spool/cron/crontabs/dan
@@ -84,6 +87,7 @@ services:
     volumes:
       - /mnt/ssd/docker/services/travelnet/data:/data:ro
       - /mnt/linux/docker/services/travelnet/data/backups:/data/backups:ro
+      - /mnt/linux/docker/services/travelnet/photos:/data/photos:ro
       - /home/dan/services/Dashboard:/app
       - /home/dan/services/TravelNet/server:/travelnet-server:ro
       - /home/dan/services/codex:/docs:ro

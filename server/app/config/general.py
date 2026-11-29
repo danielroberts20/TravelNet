@@ -41,6 +41,16 @@ COMMBANK_BACKUP_DIR = UPLOADS_BACKUP_DIR / "commbank"
 JOURNAL_BACKUP_DIR = UPLOADS_BACKUP_DIR / "journal"
 JOURNAL_DIR = DATA_DIR / "journal"
 
+# Stored photos (compressed copies + thumbnails). In production this is a bind mount of a folder on the HDD
+# (see docker-compose.yml); if the mount is missing the upload endpoint refuses to write rather than silently
+# filling the SSD.
+PHOTOS_DIR = DATA_DIR / "photos"
+PHOTOS_REQUIRE_MOUNT = True
+PHOTO_MAX_EDGE = 1600            # px, longest side of the stored copy
+PHOTO_THUMB_EDGE = 400
+PHOTO_JPEG_QUALITY = 70
+PHOTO_MAX_UPLOAD_BYTES = 40 * 1024 * 1024
+
 BACKUP_DIRS = [
     DATA_BACKUP_DIR,
     DATABASE_BACKUP_DIR,

@@ -28,8 +28,10 @@ CREATE TABLE place_visits (id INTEGER PRIMARY KEY, known_place_id INTEGER, arriv
     duration_mins INTEGER, notes TEXT, superseded_by INTEGER);
 CREATE TABLE transactions (timestamp TEXT, merchant TEXT, description TEXT, amount REAL, currency TEXT, amount_gbp REAL, category TEXT,
     is_internal INTEGER DEFAULT 0, is_interest INTEGER DEFAULT 0, state TEXT);
-CREATE TABLE photo_metadata (taken_at TEXT, latitude REAL, longitude REAL, is_screenshot INTEGER DEFAULT 0,
-    is_screen_recording INTEGER DEFAULT 0);
+CREATE TABLE photo_metadata (id INTEGER PRIMARY KEY, taken_at TEXT, latitude REAL, longitude REAL,
+    is_screenshot INTEGER DEFAULT 0, is_screen_recording INTEGER DEFAULT 0);
+CREATE TABLE photo_files (photo_id INTEGER PRIMARY KEY, path TEXT, thumb_path TEXT, width INTEGER, height INTEGER,
+    hidden INTEGER NOT NULL DEFAULT 0, deleted_at TEXT);
 CREATE TABLE flights (origin_city TEXT, destination_city TEXT, origin_iata TEXT, destination_iata TEXT,
     departed_at TEXT, arrived_at TEXT);
 """
@@ -97,7 +99,7 @@ def test_cards_carry_summary_fields_and_tolerate_missing_summary(conn):
     summary(conn, "2026-11-27", steps=12345, spend_gbp=42.5, photo_count=3)
     days = {d["date"]: d for d in manage.list_days(conn, "gaps", TODAY, START, 3)}
     assert (days["2026-11-27"]["steps"], days["2026-11-27"]["spend_gbp"]) == (12345, 42.5)
-    assert days["2026-11-26"] == {"date": "2026-11-26", "counted": False, "entries": [], "spend": []}
+    assert days["2026-11-26"] == {"date": "2026-11-26", "counted": False, "entries": [], "spend": [], "photos": [], "photos_total": 0}
 
 
 def test_card_spend_is_per_currency_local_first(conn):
@@ -116,6 +118,38 @@ def test_card_spend_is_per_currency_local_first(conn):
         {"currency": "GBP", "local": 3.0, "gbp": 3.0, "count": 1},
         {"currency": "USD", "local": 5.0, "gbp": 4.0, "count": 1}]
     assert days["2026-11-26"]["spend"] == []
+
+
+def test_cards_carry_thumbnail_ids_for_visible_stored_photos_only(conn):
+    summary(conn, "2026-11-27", utc_start="2026-11-26T13:00:00Z", utc_end="2026-11-27T13:00:00Z")
+    rows = [(1, "2026-11-27T01:00:00Z", "a.jpg", 0, None), (2, "2026-11-27T02:00:00Z", "b.jpg", 0, None),
+            (3, "2026-11-27T03:00:00Z", None, 0, None),               # metadata only: no image yet
+            (4, "2026-11-27T04:00:00Z", "d.jpg", 1, None),            # hidden
+            (5, "2026-11-27T05:00:00Z", None, 0, "2026-11-28T00:00:00Z"),   # deleted tombstone
+            (6, "2026-11-27T06:00:00Z", "f.jpg", 0, None), (7, "2026-11-27T07:00:00Z", "g.jpg", 0, None),
+            (8, "2026-11-27T08:00:00Z", "h.jpg", 0, None), (9, "2026-11-27T09:00:00Z", "i.jpg", 0, None)]
+    for pid, ts, path, hidden, deleted in rows:
+        conn.execute("INSERT INTO photo_metadata (id, taken_at) VALUES (?,?)", (pid, ts))
+        conn.execute("INSERT INTO photo_files (photo_id, path, hidden, deleted_at) VALUES (?,?,?,?)", (pid, path, hidden, deleted))
+    conn.execute("INSERT INTO photo_metadata (id, taken_at, is_screenshot) VALUES (10, '2026-11-27T10:00:00Z', 1)")
+    conn.execute("INSERT INTO photo_files (photo_id, path) VALUES (10, 'shot.jpg')"); conn.commit()
+    card = {d["date"]: d for d in manage.list_days(conn, "gaps", TODAY, START, 3)}["2026-11-27"]
+    assert card["photos"] == [1, 2, 6, 7] and card["photos_total"] == 6        # first four; 6 visible in all
+
+
+def test_day_detail_lists_every_photo_with_ids_and_states_but_not_deleted_ones(conn):
+    summary(conn, "2026-11-27")
+    for pid, ts, lat, path, hidden, deleted in [(1, "2026-11-27T01:00:00Z", -37.8, "a.jpg", 0, None),
+                                               (2, "2026-11-27T02:00:00Z", None, "b.jpg", 1, None),      # no GPS, hidden
+                                               (3, "2026-11-27T03:00:00Z", -37.8, None, 0, None),         # no image yet
+                                               (4, "2026-11-27T04:00:00Z", -37.8, None, 0, "2026-11-28T00:00:00Z")]:
+        conn.execute("INSERT INTO photo_metadata (id, taken_at, latitude, longitude) VALUES (?,?,?,?)", (pid, ts, lat, 144.9 if lat else None))
+        if path or deleted:
+            conn.execute("INSERT INTO photo_files (photo_id, path, hidden, deleted_at) VALUES (?,?,?,?)", (pid, path, hidden, deleted))
+    conn.commit()
+    ph = manage.day_detail(conn, "2026-11-27")["photos"]
+    assert [(p["id"], p["has_file"], p["hidden"]) for p in ph] == [(1, 1, 0), (2, 1, 1), (3, 0, 0)]
+    assert ph[1]["latitude"] is None
 
 
 def test_trip_starting_today_has_no_days(conn):
@@ -137,8 +171,8 @@ def test_day_detail_uses_the_local_day_window(conn):
     conn.execute("INSERT INTO place_visits VALUES (2, 1, '2026-11-27T05:00:00Z', NULL, NULL, NULL, 1)")  # superseded
     conn.execute("INSERT INTO transactions VALUES ('2026-11-27T02:00:00Z','Cafe','x',-9,'AUD',-4.5,'food',0,0,'COMPLETED')")
     conn.execute("INSERT INTO transactions VALUES ('2026-11-27T02:00:00Z','Refund','x',18,'AUD',9,'food',0,0,'COMPLETED')")
-    conn.execute("INSERT INTO photo_metadata VALUES ('2026-11-27T04:00:00Z', -37.8, 144.9, 0, 0)")
-    conn.execute("INSERT INTO photo_metadata VALUES ('2026-11-27T04:00:00Z', -37.8, 144.9, 1, 0)")   # screenshot
+    conn.execute("INSERT INTO photo_metadata VALUES (1, '2026-11-27T04:00:00Z', -37.8, 144.9, 0, 0)")
+    conn.execute("INSERT INTO photo_metadata VALUES (2, '2026-11-27T04:00:00Z', -37.8, 144.9, 1, 0)")   # screenshot
     conn.execute("INSERT INTO flights VALUES ('Melbourne','Sydney','MEL','SYD','2026-11-27T05:00:00Z','2026-11-27T07:00:00Z')")
     conn.commit()
     entry(conn, "e", "2026-11-28", start="2026-11-26", end="2026-11-28", provenance="retro", text="Long weekend")

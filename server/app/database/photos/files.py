@@ -1,0 +1,74 @@
+"""
+database/photos/files.py
+~~~~~~~~~~~~~~~~~~~~~~~~
+photo_files — the stored image for a photo_metadata row.
+
+The SSD database holds only paths; the files (a ~1600 px compressed copy and a 400 px thumbnail, EXIF and GPS
+stripped) live on the HDD under PHOTOS_DIR, content-addressed by the SHA-256 of the uploaded bytes.
+
+Three states per photo:
+  stored     path/thumb_path set, deleted_at NULL
+  hidden     stored, but hidden = 1: kept out of the dashboard galleries, Trevor and any release
+  tombstone  deleted_at set, files removed. The row stays so the sha is remembered and the Shortcut's
+             server-owned cursor never asks for the photo again. Also used for photos that cannot be
+             decoded (note says why) so one bad photo cannot block the backfill.
+"""
+
+from dataclasses import dataclass
+from typing import Optional
+
+from database.base import BaseTable
+from database.connection import get_conn
+
+
+@dataclass
+class PhotoFileRecord:
+    photo_id: int
+    sha256: str
+    path: Optional[str] = None          # relative to PHOTOS_DIR
+    thumb_path: Optional[str] = None
+    bytes: Optional[int] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    hidden: int = 0
+    deleted_at: Optional[str] = None
+    note: Optional[str] = None
+
+
+class PhotoFilesTable(BaseTable[PhotoFileRecord]):
+
+    def init(self) -> None:
+        with get_conn() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS photo_files (
+                    photo_id    INTEGER PRIMARY KEY REFERENCES photo_metadata(id) ON DELETE CASCADE,
+                    sha256      TEXT NOT NULL,
+                    path        TEXT,
+                    thumb_path  TEXT,
+                    bytes       INTEGER,
+                    width       INTEGER,
+                    height      INTEGER,
+                    hidden      INTEGER NOT NULL DEFAULT 0,
+                    deleted_at  TEXT,
+                    note        TEXT,
+                    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_files_sha ON photo_files(sha256)")
+
+    def insert(self, record: PhotoFileRecord) -> None:
+        with get_conn() as conn:
+            insert_file(conn, record)
+
+
+def insert_file(conn, r: PhotoFileRecord) -> bool:
+    """INSERT OR IGNORE (one file row per photo). Returns True if added."""
+    cur = conn.execute("""
+        INSERT OR IGNORE INTO photo_files
+            (photo_id, sha256, path, thumb_path, bytes, width, height, hidden, deleted_at, note)
+        VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (r.photo_id, r.sha256, r.path, r.thumb_path, r.bytes, r.width, r.height, r.hidden, r.deleted_at, r.note))
+    return cur.rowcount > 0
+
+
+table = PhotoFilesTable()

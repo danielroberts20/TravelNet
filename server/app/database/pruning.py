@@ -37,6 +37,7 @@ EXCLUDE_TABLES: set[str] = {
     "cost_of_living",
     "flights",
     "journal_entries",   # the user's own words: irreplaceable, never pruned
+    "photo_files",       # stored photo files + tombstones; pruning rows would orphan files on the HDD
     "sqlite_sequence",
     "sqlite_stat1",
     "sqlite_stat2",

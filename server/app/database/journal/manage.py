@@ -7,6 +7,7 @@ entry, a day's detail (map track, places, spend, photos), and entry management.
 Pure functions over an open sqlite3 connection (row_factory=sqlite3.Row).
 """
 
+import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
@@ -62,6 +63,28 @@ def spend_by_day(conn, start: date, end: date) -> dict[str, list[dict]]:
         GROUP BY ds.date, t.currency""", (start.isoformat(), end.isoformat())).fetchall())
 
 
+CARD_PHOTOS = 4
+
+
+def photos_by_day(conn, start: date, end: date) -> dict[str, list[int]]:
+    """{date: [photo ids with a visible stored image, oldest first]} for each local day (daily_summary windows)."""
+    try:
+        rows = conn.execute("""
+            SELECT ds.date AS date, pm.id AS id
+            FROM daily_summary ds
+            JOIN photo_metadata pm ON pm.taken_at >= ds.utc_start AND pm.taken_at < ds.utc_end
+            JOIN photo_files pf ON pf.photo_id = pm.id
+            WHERE ds.date >= ? AND ds.date <= ? AND pm.is_screenshot = 0 AND pm.is_screen_recording = 0
+              AND pf.path IS NOT NULL AND pf.hidden = 0 AND pf.deleted_at IS NULL
+            ORDER BY pm.taken_at""", (start.isoformat(), end.isoformat())).fetchall()
+    except sqlite3.OperationalError:            # photo tables not present (fresh DB / tests)
+        return {}
+    out: dict[str, list[int]] = {}
+    for r in rows:
+        out.setdefault(r["date"], []).append(r["id"])
+    return out
+
+
 def list_days(conn, mode: str, today: date, trip_start: date, retro_count_days: int) -> list[dict]:
     """Cards for each day from the trip start to yesterday, newest first.
 
@@ -93,6 +116,7 @@ def list_days(conn, mode: str, today: date, trip_start: date, retro_count_days: 
             d += timedelta(days=1)
 
     spend = spend_by_day(conn, trip_start, end)
+    photos = photos_by_day(conn, trip_start, end)
 
     out = []
     d = end
@@ -103,6 +127,8 @@ def list_days(conn, mode: str, today: date, trip_start: date, retro_count_days: 
             card["date"] = iso
             card["counted"] = d in counted
             card["spend"] = spend.get(iso, [])
+            card["photos"] = photos.get(iso, [])[:CARD_PHOTOS]          # ids for the thumbnail strip
+            card["photos_total"] = len(photos.get(iso, []))
             card["entries"] = by_day.get(iso, [])
             out.append(card)
         d -= timedelta(days=1)
@@ -149,11 +175,18 @@ def day_detail(conn, day: str) -> dict:
         WHERE t.timestamp >= ? AND t.timestamp < ? AND {_SPEND_FILTER} GROUP BY t.currency""",
         (day, lo, hi)).fetchall()).get(day, [])
 
-    photos = [dict(r) for r in conn.execute("""
-        SELECT taken_at, latitude, longitude FROM photo_metadata
-        WHERE taken_at >= ? AND taken_at < ? AND latitude IS NOT NULL
-          AND is_screenshot = 0 AND is_screen_recording = 0
-        ORDER BY taken_at LIMIT 60""", (lo, hi))]
+    # All of the day's photos (not just geotagged ones): the gallery needs ids and whether an image is stored;
+    # the map uses the ones with a location. Deleted photos are excluded; hidden ones are kept so they can be unhidden.
+    try:
+        photos = [dict(r) for r in conn.execute("""
+            SELECT pm.id, pm.taken_at, pm.latitude, pm.longitude, pf.path IS NOT NULL AS has_file,
+                   COALESCE(pf.hidden, 0) AS hidden, pf.width, pf.height
+            FROM photo_metadata pm LEFT JOIN photo_files pf ON pf.photo_id = pm.id
+            WHERE pm.taken_at >= ? AND pm.taken_at < ? AND pm.is_screenshot = 0 AND pm.is_screen_recording = 0
+              AND pf.deleted_at IS NULL
+            ORDER BY pm.taken_at LIMIT 300""", (lo, hi))]
+    except sqlite3.OperationalError:
+        photos = []
 
     flights = [dict(r) for r in conn.execute("""
         SELECT origin_city, destination_city, origin_iata, destination_iata, departed_at, arrived_at

@@ -23,6 +23,7 @@ already answers.
 """
 
 import re
+import sqlite3
 import statistics
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
@@ -201,6 +202,34 @@ def body(conn, day: str) -> list[str]:
     return lines
 
 
+def photo_line(conn, lo: str, hi: str, tz: ZoneInfo) -> list[str]:
+    """How many photos were taken and when (screenshots, hidden and deleted photos excluded)."""
+    try:
+        r = conn.execute("""
+            SELECT COUNT(*) AS n, MIN(pm.taken_at) AS first, MAX(pm.taken_at) AS last
+            FROM photo_metadata pm LEFT JOIN photo_files pf ON pf.photo_id = pm.id
+            WHERE pm.taken_at >= ? AND pm.taken_at < ? AND pm.is_screenshot = 0 AND pm.is_screen_recording = 0
+              AND COALESCE(pf.hidden, 0) = 0 AND pf.deleted_at IS NULL""", (lo, hi)).fetchone()
+    except sqlite3.OperationalError:
+        return []
+    if not r or not r["n"]:
+        return []
+    f, l = (_parse(r[k]).astimezone(tz).strftime("%H:%M") for k in ("first", "last"))
+    return [f"Photos taken: {r['n']}" + (f", between {f} and {l} local time" if r["n"] > 1 else f", at {f} local time")]
+
+
+def brief_photos(conn, lo: str, hi: str, limit: int = 40) -> list[dict]:
+    """The day's photos that have a stored image and are not hidden, for the Dashboard to show during the interview."""
+    try:
+        return [{"id": r["id"], "taken_at": r["taken_at"]} for r in conn.execute("""
+            SELECT pm.id, pm.taken_at FROM photo_metadata pm JOIN photo_files pf ON pf.photo_id = pm.id
+            WHERE pm.taken_at >= ? AND pm.taken_at < ? AND pm.is_screenshot = 0 AND pm.is_screen_recording = 0
+              AND pf.path IS NOT NULL AND pf.hidden = 0 AND pf.deleted_at IS NULL
+            ORDER BY pm.taken_at LIMIT ?""", (lo, hi, limit))]
+    except sqlite3.OperationalError:
+        return []
+
+
 def context(conn, day: str) -> list[str]:
     d = date.fromisoformat(day)
     lines = []
@@ -280,7 +309,7 @@ def build_brief(conn, day: str) -> dict:
             flags.append(line)
     if b:
         sections.append({"title": "Body", "lines": b})
-    c = context(conn, day)
+    c = photo_line(conn, lo, hi, tz) + context(conn, day)
     if c:
         sections.append({"title": "Context", "lines": c})
 
@@ -289,4 +318,5 @@ def build_brief(conn, day: str) -> dict:
         text += "\n\nKnown place ids (for notes): " + "; ".join(f"{p['id']} = {p['label']}" for p in places)
     if flags:
         text += "\n\nStand-out things (ask about these first):\n" + "\n".join(f"- {f}" for f in flags)
-    return {"date": day, "text": text, "sections": sections, "flags": flags, "places": places}
+    return {"date": day, "text": text, "sections": sections, "flags": flags, "places": places,
+            "photos": brief_photos(conn, lo, hi), "timezone": ctx["timezone"]}

@@ -4,12 +4,18 @@ from datetime import datetime, timedelta, timezone
 
 from auth import require_upload_token
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException, Request
+from fastapi import APIRouter, Depends, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import ValidationError, field_validator
+import hashlib
 import json
+import time
+from typing import Optional
 import config.general as cfg
 from database.connection import get_conn
+from database.photos.files import PhotoFileRecord, insert_file
 from database.photos.table import table as photos_table, PhotoMetadataRecord
+from upload.photos import storage
+from upload.photos.imaging import UnsupportedImage, process_image
 from database.location.geocoding import get_place_id
 
 router = APIRouter()
@@ -134,54 +140,63 @@ def _normalise_media_type(item: PhotoItem) -> str:
     return "photo"
 
 
+def _build_record(item: PhotoItem) -> tuple[PhotoMetadataRecord | None, str | None]:
+    """PhotoItem -> metadata record, or (None, reason) if it cannot be stored."""
+    if not item.file_path:
+        logger.warning("No file_path for %s — skipping", item.filename)
+        return None, "no_file_path"
+
+    taken_at = _parse_taken_at(item)
+    if not taken_at:
+        logger.warning("No resolvable timestamp for %s — skipping", item.file_path)
+        return None, "no_timestamp"
+
+    # Guard against Shortcuts sending 0.0 instead of null for missing GPS
+    lat = item.location_lat if item.location_lat else None
+    lon = item.location_lon if item.location_lon else None
+    gps_source = "exif" if (lat is not None and lon is not None) else None
+    place_id = get_place_id(lat, lon) if gps_source else None
+
+    return PhotoMetadataRecord(
+        file_path=item.file_path,
+        taken_at=taken_at,
+        is_screenshot=int(item.is_screenshot),
+        is_screen_recording=int(item.is_screen_recording),
+        is_favourite=int(item.is_favourite),
+        filename=item.filename,
+        file_extension=item.file_extension,
+        file_size_bytes=item.file_size_bytes,
+        date_created=item.date_created,
+        latitude=lat,
+        longitude=lon,
+        gps_source=gps_source,
+        place_id=place_id,
+        media_type=_normalise_media_type(item),
+        photo_type=item.photo_type or None,
+        width=item.width,
+        height=item.height,
+        duration_s=item.duration_s,
+        source_app=_resolve_source_app(item),
+        camera_make=item.camera_make or None,
+        camera_model=item.camera_model or None,
+        album=item.album or None,
+        raw_exif=item.exif,  # table.insert() handles dict → JSON serialisation
+    ), None
+
+
 def _insert_batch(items: list[PhotoItem]) -> None:
     inserted = 0
     skipped = 0
     no_timestamp = 0
 
     for item in items:
-        if not item.file_path:
-            logger.warning("No file_path for %s — skipping", item.filename)
-            skipped += 1
+        record, reason = _build_record(item)
+        if record is None:
+            if reason == "no_timestamp":
+                no_timestamp += 1
+            else:
+                skipped += 1
             continue
-
-        taken_at = _parse_taken_at(item)
-        if not taken_at:
-            logger.warning("No resolvable timestamp for %s — skipping", item.file_path)
-            no_timestamp += 1
-            continue
-
-        # Guard against Shortcuts sending 0.0 instead of null for missing GPS
-        lat = item.location_lat if item.location_lat else None
-        lon = item.location_lon if item.location_lon else None
-        gps_source = "exif" if (lat is not None and lon is not None) else None
-        place_id = get_place_id(lat, lon) if gps_source else None
-
-        record = PhotoMetadataRecord(
-            file_path=item.file_path,
-            taken_at=taken_at,
-            is_screenshot=int(item.is_screenshot),
-            is_screen_recording=int(item.is_screen_recording),
-            is_favourite=int(item.is_favourite),
-            filename=item.filename,
-            file_extension=item.file_extension,
-            file_size_bytes=item.file_size_bytes,
-            date_created=item.date_created,
-            latitude=lat,
-            longitude=lon,
-            gps_source=gps_source,
-            place_id=place_id,
-            media_type=_normalise_media_type(item),
-            photo_type=item.photo_type or None,
-            width=item.width,
-            height=item.height,
-            duration_s=item.duration_s,
-            source_app=_resolve_source_app(item),
-            camera_make=item.camera_make or None,
-            camera_model=item.camera_model or None,
-            album=item.album or None,
-            raw_exif=item.exif,  # table.insert() handles dict → JSON serialisation
-        )
 
         was_inserted = photos_table.insert(record)
         if was_inserted:
@@ -209,22 +224,48 @@ FIRST_RUN_LOOKBACK = timedelta(days=60)      # before the trip start, when nothi
 _TS = "%Y-%m-%dT%H:%M:%SZ"
 
 
+def _parse_start(start: Optional[str]) -> Optional[datetime]:
+    """`start` for the cursor: 'trip' (TRAVEL_START_DATE), a date (UTC midnight) or an ISO datetime."""
+    if not isinstance(start, str) or not start:      # also guards internal callers that leave a FastAPI default
+        return None
+    if start.strip().lower() == "trip":
+        return cfg.TRAVEL_START_DATE.replace(tzinfo=timezone.utc)
+    try:
+        dt = datetime.fromisoformat(start.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="start must be 'trip', a date (YYYY-MM-DD) or an ISO datetime")
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
 @router.get("/cursor", dependencies=[Depends(require_upload_token)])
-def photos_cursor():
+def photos_cursor(kind: str = Query("metadata", pattern="^(metadata|files)$"),
+                  start: Optional[str] = Query(None, description="Never resume earlier than this: 'trip' (the trip start), a date or an ISO datetime"),
+                  from_: Optional[str] = Query(None, alias="from", description="Repair: resume EXACTLY here, overriding the cursor and `start`")):
     """Where the Photos shortcut should resume.
 
     The server, not the phone, owns the cursor: it is the newest stored photo minus a day of overlap,
     so it can never get stuck or drift (the old DataJar date only advanced when the whole run
     finished, and silently stopped advancing at all once a run exceeded ten photos).
     """
+    # kind=files: resume after the newest photo that has a stored image (or a tombstone: a photo that was
+    # deleted or could not be decoded must not be asked for again). kind=metadata: the original behaviour.
+    query = ("SELECT MAX(pm.taken_at) AS newest, COUNT(*) AS n FROM photo_files pf "
+             "JOIN photo_metadata pm ON pm.id = pf.photo_id") if kind == "files" \
+        else "SELECT MAX(taken_at) AS newest, COUNT(*) AS n FROM photo_metadata"
     with get_conn(read_only=True) as conn:
-        row = conn.execute("SELECT MAX(taken_at) AS newest, COUNT(*) AS n FROM photo_metadata").fetchone()
+        row = conn.execute(query).fetchone()
     now = datetime.now(timezone.utc)
     if row["newest"]:
         newest = min(datetime.strptime(row["newest"], _TS).replace(tzinfo=timezone.utc), now)   # ignore future-dated photos
         since = newest - (CURSOR_OVERLAP if now - newest <= CATCHUP_AFTER else CATCHUP_OVERLAP)
     else:
         since = cfg.TRAVEL_START_DATE.replace(tzinfo=timezone.utc) - FIRST_RUN_LOOKBACK
+    floor = _parse_start(start)
+    if floor is not None and floor > since:
+        since = floor
+    forced = _parse_start(from_)           # a one-off repair run: go back to re-send photos behind the cursor
+    if forced is not None:
+        since = forced
     return {"since": since.strftime(_TS), "newest_taken_at": row["newest"], "stored": row["n"]}
 
 
@@ -294,3 +335,198 @@ async def upload_photos(
         raise HTTPException(status_code=400, detail=f"None of the {len(photos_raw)} photo entries were valid")
     background_tasks.add_task(_insert_batch, items)
     return {"status": "success", "received": len(photos_raw), "queued": len(items), "invalid": invalid}
+
+
+# ---------------------------------------------------------------------------
+# Stored images
+# ---------------------------------------------------------------------------
+
+def _num(v) -> Optional[float]:
+    try:
+        return float(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _flag(v) -> bool:
+    return str(v).strip().lower() in ("true", "yes", "1") if v is not None else False
+
+
+def ingest_photo_file(data: bytes, fields: dict) -> dict:
+    """Store one uploaded image and its metadata. Idempotent: the same photo (or the same bytes) twice is a no-op.
+
+    Returns {"status": "success"|"skipped", ...}. "skipped" means the photo can never be stored (it cannot
+    be decoded, or has no timestamp); it is recorded as a tombstone where possible so the Shortcut's cursor
+    moves on instead of retrying it forever. Transient problems raise instead (storage not mounted).
+    """
+    sha = hashlib.sha256(data).hexdigest()
+    if fields.get("file_path"):
+        # The same photo again (a retried run): answer before decoding or needing any metadata.
+        with get_conn(read_only=True) as conn:
+            known = conn.execute("SELECT pm.id FROM photo_metadata pm JOIN photo_files pf ON pf.photo_id = pm.id "
+                                 "WHERE pm.file_path = ?", (fields["file_path"],)).fetchone()
+        if known:
+            return {"status": "success", "photo_id": known[0], "duplicate": True}
+    with get_conn(read_only=True) as conn:
+        same_bytes = conn.execute("SELECT path, thumb_path, bytes, width, height, deleted_at, note FROM photo_files "
+                                  "WHERE sha256 = ? LIMIT 1", (sha,)).fetchone()
+
+    processed, undecodable = None, None
+    if same_bytes is None:
+        try:
+            processed = process_image(data, cfg.PHOTO_MAX_EDGE, cfg.PHOTO_THUMB_EDGE, cfg.PHOTO_JPEG_QUALITY)
+        except UnsupportedImage as e:
+            undecodable = str(e)[:200]
+
+    with get_conn(read_only=True) as conn:
+        existing = conn.execute("SELECT id, taken_at FROM photo_metadata WHERE file_path = ?",
+                                (fields.get("file_path"),)).fetchone() if fields.get("file_path") else None
+
+    exif = processed.exif if processed else {}
+    lat = _num(fields.get("location_lat")) or (processed.latitude if processed else None)
+    lon = _num(fields.get("location_lon")) or (processed.longitude if processed else None)
+    item = PhotoItem(
+        filename=fields.get("filename"),
+        file_path=fields.get("file_path") or f"upload/{sha[:16]}",
+        file_extension=fields.get("file_extension") or "jpg",
+        date_created=fields.get("date_created"), taken_at=fields.get("taken_at"),
+        location_lat=lat, location_lon=lon,
+        camera_make=fields.get("camera_make") or exif.get("Make"),
+        camera_model=exif.get("Model"),
+        album=fields.get("album"), is_favourite=_flag(fields.get("is_favourite")),
+        width=processed.original_width if processed else None,
+        height=processed.original_height if processed else None,
+        exif=exif or None,
+    )
+    if existing is not None:
+        # The metadata row exists (an earlier upload): trust its timestamp, so an image whose EXIF was dropped
+        # and whose date field did not arrive can still be attached.
+        file_path, taken_at = fields["file_path"], existing["taken_at"]
+    else:
+        record, reason = _build_record(item)
+        if record is None:
+            # Nothing to date this photo by: a problem with what the client sent, not a bad photo. Do NOT answer
+            # "skipped" (the Shortcut treats that as done and the photo would be lost behind the cursor); fail
+            # loudly so it is noticed and retried.
+            return {"status": "error", "reason": reason,
+                    "detail": "No timestamp: the image has no EXIF date and no usable date_created was sent"}
+        photos_table.insert(record)
+        file_path, taken_at = record.file_path, record.taken_at
+
+    with get_conn() as conn:
+        photo_id = conn.execute("SELECT id FROM photo_metadata WHERE file_path = ?", (file_path,)).fetchone()[0]
+        if conn.execute("SELECT 1 FROM photo_files WHERE photo_id = ?", (photo_id,)).fetchone():
+            return {"status": "success", "photo_id": photo_id, "duplicate": True}
+
+        if undecodable:
+            insert_file(conn, PhotoFileRecord(photo_id=photo_id, sha256=sha, deleted_at=_now(),
+                                              note=f"undecodable: {undecodable}"))
+            logger.warning("Photo %s could not be decoded (%s); recorded as skipped", file_path, undecodable)
+            return {"status": "skipped", "photo_id": photo_id, "reason": "undecodable", "detail": undecodable}
+
+        if same_bytes is not None:                               # identical bytes already stored for another photo
+            insert_file(conn, PhotoFileRecord(photo_id=photo_id, sha256=sha, path=same_bytes["path"],
+                                              thumb_path=same_bytes["thumb_path"], bytes=same_bytes["bytes"],
+                                              width=same_bytes["width"], height=same_bytes["height"],
+                                              deleted_at=same_bytes["deleted_at"], note=same_bytes["note"]))
+            return {"status": "success", "photo_id": photo_id, "duplicate": True}
+
+        storage.require_storage()
+        path, thumb = storage.rel_paths(sha, taken_at)
+        storage.write_bytes(path, processed.full)
+        storage.write_bytes(thumb, processed.thumb)
+        insert_file(conn, PhotoFileRecord(photo_id=photo_id, sha256=sha, path=path, thumb_path=thumb,
+                                          bytes=len(processed.full), width=processed.width, height=processed.height))
+    return {"status": "success", "photo_id": photo_id, "duplicate": False, "bytes": len(processed.full),
+            "width": processed.width, "height": processed.height}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime(_TS)
+
+
+@router.post("/file", dependencies=[Depends(require_upload_token)])
+def upload_photo_file(
+    file: UploadFile = File(...),
+    filename: Optional[str] = Form(None), file_path: Optional[str] = Form(None),
+    file_extension: Optional[str] = Form(None), date_created: Optional[str] = Form(None),
+    taken_at: Optional[str] = Form(None), location_lat: Optional[str] = Form(None),
+    location_lon: Optional[str] = Form(None), camera_make: Optional[str] = Form(None),
+    album: Optional[str] = Form(None), is_favourite: Optional[str] = Form(None),
+):
+    """One photo from the Shortcut: the image (JPEG) plus its metadata as form fields. Sync on purpose, so
+    FastAPI runs the CPU-bound resize in its thread pool instead of blocking the event loop."""
+    try:
+        storage.require_storage()
+    except storage.StorageUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    data = file.file.read(cfg.PHOTO_MAX_UPLOAD_BYTES + 1)
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(data) > cfg.PHOTO_MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image too large")
+    fields = dict(filename=filename or file.filename, file_path=file_path, file_extension=file_extension,
+                  date_created=date_created, taken_at=taken_at, location_lat=location_lat,
+                  location_lon=location_lon, camera_make=camera_make, album=album, is_favourite=is_favourite)
+    started = time.monotonic()
+    try:
+        result = ingest_photo_file(data, fields)
+    except storage.StorageUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    logger.info("Photo file %s: %s%s, received %.0f KB, server time %.2fs; fields sent: %s",
+                fields.get("filename") or file.filename, result["status"],
+                " (duplicate)" if result.get("duplicate") else "", len(data) / 1024, time.monotonic() - started,
+                ",".join(k for k in ("date_created", "location_lat", "location_lon", "camera_make", "album", "file_path")
+                         if fields.get(k) not in (None, "")) or "none")
+    if result["status"] == "error":
+        raise HTTPException(status_code=422, detail=result["detail"])
+    return result
+
+
+class HideBody(BaseModel):
+    hidden: bool = True
+
+
+@router.get("/{photo_id}", dependencies=[Depends(require_upload_token)])
+def photo_info(photo_id: int):
+    with get_conn(read_only=True) as conn:
+        row = conn.execute("""
+            SELECT pm.id, pm.taken_at, pm.latitude, pm.longitude, pf.width, pf.height, pf.hidden, pf.deleted_at,
+                   pf.path IS NOT NULL AS has_file
+            FROM photo_metadata pm LEFT JOIN photo_files pf ON pf.photo_id = pm.id WHERE pm.id = ?""",
+                           (photo_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    return dict(row)
+
+
+@router.post("/{photo_id}/hide", dependencies=[Depends(require_upload_token)])
+def hide_photo(photo_id: int, body: HideBody):
+    """Hidden photos stay on disk but are kept out of the dashboard galleries, Trevor and any release."""
+    with get_conn() as conn:
+        n = conn.execute("UPDATE photo_files SET hidden = ? WHERE photo_id = ? AND deleted_at IS NULL",
+                         (int(body.hidden), photo_id)).rowcount
+    if not n:
+        raise HTTPException(status_code=404, detail="No stored photo with that id")
+    return {"status": "success", "photo_id": photo_id, "hidden": body.hidden}
+
+
+@router.delete("/{photo_id}", dependencies=[Depends(require_upload_token)])
+def delete_photo(photo_id: int):
+    """Remove the files and keep a tombstone, so the Shortcut never uploads this photo again."""
+    with get_conn() as conn:
+        if not conn.execute("SELECT 1 FROM photo_metadata WHERE id = ?", (photo_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Photo not found")
+        row = conn.execute("SELECT path, thumb_path FROM photo_files WHERE photo_id = ?", (photo_id,)).fetchone()
+        if row is None:                                           # metadata-only photo: still never re-upload it
+            insert_file(conn, PhotoFileRecord(photo_id=photo_id, sha256=f"none:{photo_id}", deleted_at=_now(),
+                                              note="deleted by user"))
+        else:
+            conn.execute("UPDATE photo_files SET path = NULL, thumb_path = NULL, hidden = 0, deleted_at = ?, "
+                         "note = 'deleted by user' WHERE photo_id = ?", (_now(), photo_id))
+            if row["path"]:
+                shared = conn.execute("SELECT 1 FROM photo_files WHERE path = ? AND photo_id != ?",
+                                      (row["path"], photo_id)).fetchone()
+                if not shared:                                    # another photo may use the same content
+                    storage.remove(row["path"]); storage.remove(row["thumb_path"])
+    return {"status": "success", "photo_id": photo_id}

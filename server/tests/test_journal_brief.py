@@ -17,6 +17,8 @@ CREATE TABLE daily_summary (date TEXT UNIQUE, city TEXT, country TEXT, steps INT
 CREATE TABLE known_places (id INTEGER PRIMARY KEY, label TEXT, notes TEXT, latitude REAL, longitude REAL, place_id INTEGER);
 CREATE TABLE place_visits (id INTEGER PRIMARY KEY, known_place_id INTEGER, arrived_at TEXT, departed_at TEXT,
     duration_mins INTEGER, notes TEXT, superseded_by INTEGER);
+CREATE TABLE photo_metadata (id INTEGER PRIMARY KEY, taken_at TEXT, is_screenshot INTEGER DEFAULT 0, is_screen_recording INTEGER DEFAULT 0);
+CREATE TABLE photo_files (photo_id INTEGER PRIMARY KEY, path TEXT, hidden INTEGER NOT NULL DEFAULT 0, deleted_at TEXT);
 CREATE TABLE transactions (timestamp TEXT, merchant TEXT, description TEXT, amount REAL, currency TEXT,
     amount_gbp REAL, category TEXT, is_internal INTEGER DEFAULT 0, is_interest INTEGER DEFAULT 0, state TEXT);
 """
@@ -125,3 +127,16 @@ def test_place_notes_are_included_and_empty_day_is_handled(conn):
     assert "note: my usual coffee spot" in b["text"] and b["places"] == [{"id": 1, "label": "Cafe X", "notes": "my usual coffee spot"}]
     empty = B.build_brief(conn, "2026-10-20")
     assert "No known-place visits recorded." in empty["text"] and empty["flags"] == []
+
+
+def test_brief_mentions_how_many_photos_were_taken_and_when_excluding_hidden_and_screenshots(conn):
+    for pid, ts, shot, hidden in [(1, "2026-10-29T01:30:00Z", 0, 0), (2, "2026-10-29T08:00:00Z", 0, 0),
+                                  (3, "2026-10-29T05:00:00Z", 1, 0), (4, "2026-10-29T06:00:00Z", 0, 1)]:
+        conn.execute("INSERT INTO photo_metadata (id, taken_at, is_screenshot) VALUES (?,?,?)", (pid, ts, shot))
+        conn.execute("INSERT INTO photo_files (photo_id, path, hidden) VALUES (?,?,?)", (pid, f"{pid}.jpg", hidden))
+    conn.commit()
+    b = B.build_brief(conn, DAY)
+    assert "Photos taken: 2, between 12:30 and 19:00 local time" in b["text"]   # AEDT = UTC+11
+    assert [p["id"] for p in b["photos"]] == [1, 2]                             # what the interview modal can show
+    assert b["timezone"] == "Australia/Melbourne"                                # so it can show times as local
+    assert not any("Photos taken" in l for sec in B.build_brief(conn, "2026-10-20")["sections"] for l in sec["lines"])
