@@ -4,6 +4,7 @@ mounted under /upload/journal alongside the capture endpoints).
 
   GET    /days?mode=gaps|all     day cards (default: days still missing an entry)
   GET    /days/{day}             one day's detail: map track, places, spend, photos, entries
+  GET    /days/{day}/brief       the factual day brief for the interviewer (timeline, unusual spending, ...)
   GET    /entries                list / search / filter
   PATCH  /entries/{id}           edit text, rating, energy, tags
   DELETE /entries/{id}
@@ -49,6 +50,25 @@ def get_day(day: str):
     _parse_day(day)
     with get_conn(read_only=True) as conn:
         return manage.day_detail(conn, day)
+
+
+@router.get("/days/{day}/brief")
+def get_day_brief(day: str):
+    """What TravelNet can work out about the day (local-time timeline, place familiarity, unusual
+    spending, body vs normal): the factual brief the journal interviewer and drafts start from."""
+    _parse_day(day)
+    from database.journal.brief import build_brief
+    with get_conn(read_only=True) as conn:
+        return build_brief(conn, day)
+
+
+@router.get("/style")
+def get_style_rules():
+    """Style rules learned from how the user edits drafts (recurring corrections only; see database.journal.style)."""
+    from database.journal.style import style_rules
+    with get_conn(read_only=True) as conn:
+        rules, n = style_rules(conn)
+    return {"rules": rules, "drafts_analysed": n}
 
 
 @router.get("/entries")

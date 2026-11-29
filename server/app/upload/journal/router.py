@@ -63,6 +63,7 @@ class QuickEntryPayload(BaseModel):
     covers_end: Optional[str] = None     # YYYY-MM-DD; last day (defaults to covers_start / today)
     full: bool = False                   # full-length entry (Journal Full Shortcut): source 'full'
     drafted: bool = False                # started from an AI draft the user then confirmed: source 'drafted'
+    draft_original: Optional[str] = Field(default=None, max_length=20000)   # the draft as generated; only its diff is kept
     # Template one-liners from the full-length entry; folded into the text so they are searchable.
     best_moment: Optional[str] = None
     low_moment: Optional[str] = None
@@ -249,6 +250,10 @@ def upload_journal_quick(payload: QuickEntryPayload, background_tasks: Backgroun
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         added = insert_entry(conn, record)
+        if added and payload.drafted and payload.draft_original and payload.draft_original.strip():
+            # Learn from the edits (word-level corrections and counts only; neither text is stored).
+            from database.journal.style import record_edits
+            record_edits(conn, record.id, payload.draft_original, record.text)
 
     if added:
         span = (date.fromisoformat(record.covers_end) - date.fromisoformat(record.covers_start)).days

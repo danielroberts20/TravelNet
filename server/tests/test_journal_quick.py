@@ -213,3 +213,16 @@ def test_drafted_flag_marks_source_but_stays_retro(client, db):
     _post(client, text="Edited draft", drafted=True, covers_date="2026-11-20")
     (row,) = _rows(db)
     assert row["source"] == "drafted" and row["provenance"] == "retro" and row["lag_days"] == 8
+
+
+def test_saving_a_drafted_entry_records_the_edits_but_not_the_texts(client, db):
+    r = _post(client, text="went to the post shop.", drafted=True, covers_date="2026-11-20",
+              draft_original="I was based at Nomads and made a quick trip to the post shop. I did 11,320 steps.")
+    assert r.status_code == 200
+    c = db()
+    row = c.execute("SELECT ops_json, stats_json FROM journal_draft_edits").fetchone()
+    assert row is not None
+    assert "11,320" not in row["ops_json"] + row["stats_json"] and "went to the post shop" not in row["ops_json"] + row["stats_json"]
+    assert json.loads(row["stats_json"])["numbers_removed"] >= 1
+    _post(client, text="another one", drafted=False, covers_date="2026-11-19", draft_original="ignored without drafted")
+    assert c.execute("SELECT COUNT(*) FROM journal_draft_edits").fetchone()[0] == 1
