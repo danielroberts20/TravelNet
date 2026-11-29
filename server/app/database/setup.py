@@ -50,6 +50,7 @@ from database.ml.causal_graph import table as ml_causal_graph_table
 from database.watchdog.table import table as watchdog_table
 from database.power.table import table as power_table
 from database.photos.table import table as photo_table
+from database.photos.files import table as photo_files_table
 from database.summary.table import table as daily_summary_table
 from database.cost_of_living.table import table as cost_of_living_table
 
@@ -88,6 +89,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     watchdog_table,
     power_table,
     photo_table,
+    photo_files_table,      # photo_files (FK → photo_metadata)
     daily_summary_table,
     cost_of_living_table,
 ]
