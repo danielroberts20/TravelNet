@@ -88,6 +88,18 @@ class JournalTable(BaseTable[JournalEntryRecord]):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_journal_ts ON journal_entries(ts_utc);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_journal_local_date ON journal_entries(local_date);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_journal_covers ON journal_entries(covers_start, covers_end);")
+            # What the user changed when editing an AI draft before saving it. Only the word-level
+            # corrections and a few counts are kept, never the draft or the saved text itself, so
+            # nothing but recurring style corrections can ever be sent on to a model.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS journal_draft_edits (
+                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                    entry_id   TEXT NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+                    ops_json   TEXT NOT NULL,
+                    stats_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+                );
+            """)
 
     def insert(self, record: JournalEntryRecord) -> None:
         with get_conn() as conn:

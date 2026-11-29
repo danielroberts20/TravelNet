@@ -62,6 +62,15 @@ def get_day_brief(day: str):
         return build_brief(conn, day)
 
 
+@router.get("/style")
+def get_style_rules():
+    """Style rules learned from how the user edits drafts (recurring corrections only; see database.journal.style)."""
+    from database.journal.style import style_rules
+    with get_conn(read_only=True) as conn:
+        rules, n = style_rules(conn)
+    return {"rules": rules, "drafts_analysed": n}
+
+
 @router.get("/entries")
 def get_entries(q: Optional[str] = None, provenance: Optional[str] = None, source: Optional[str] = None,
                 date_from: Optional[str] = None, date_to: Optional[str] = None,
