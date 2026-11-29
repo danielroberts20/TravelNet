@@ -132,10 +132,12 @@ class TestBuildSchema:
         _, co, *_ = schema
         assert "workout_route" in co
 
-    def test_created_at_fallback_logs_warning(self, mem_conn, caplog):
-        with caplog.at_level(logging.WARNING, logger="database.pruning"):
+    def test_created_at_fallback_is_debug_not_warning(self, mem_conn, caplog):
+        """Pruning by created_at is a deliberate, expected shape: logged at DEBUG only."""
+        with caplog.at_level(logging.DEBUG, logger="database.pruning"):
             _build_schema(mem_conn)
-        assert any("created_at" in r.message for r in caplog.records)
+        fallback = [r for r in caplog.records if "created_at" in r.message]
+        assert fallback and all(r.levelno == logging.DEBUG for r in fallback)
 
 
 # ---------------------------------------------------------------------------
@@ -396,3 +398,23 @@ class TestMissingDB:
         assert len(pm.TABLE_CONFIG) > 0
         assert len(pm.CASCADE_ONLY) > 0
         assert len(pm.DELETION_ORDER) > 0
+
+
+def test_known_table_shapes_do_not_log_warnings(caplog):
+    """Cascade-only, created_at-only and excluded lookup tables are expected shapes, not warnings."""
+    import sqlite3, logging
+    from database import pruning
+    c = sqlite3.connect(":memory:")
+    c.executescript("""
+        PRAGMA foreign_keys=ON;
+        CREATE TABLE known_places (id INTEGER PRIMARY KEY, created_at TEXT);
+        CREATE TABLE sub_places (id INTEGER PRIMARY KEY, known_place_id INTEGER REFERENCES known_places(id) ON DELETE CASCADE, created_at TEXT);
+        CREATE TABLE sub_place_types (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE upload_log (id INTEGER PRIMARY KEY, uploaded_at TEXT);
+        CREATE TABLE notes_only_created (id INTEGER PRIMARY KEY, created_at TEXT);
+    """)
+    with caplog.at_level(logging.WARNING, logger="database.pruning"):
+        cfg, cascade, *_ = pruning._build_schema(c)
+    assert caplog.records == []
+    assert "sub_places" in cascade and cfg["notes_only_created"] == "created_at"
+    assert "upload_log" not in cfg and "sub_place_types" not in cfg

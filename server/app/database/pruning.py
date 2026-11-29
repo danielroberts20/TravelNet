@@ -36,6 +36,8 @@ EXCLUDE_TABLES: set[str] = {
     "api_usage",
     "cost_of_living",
     "flights",
+    "upload_log",        # bookkeeping of what each upload covered; no useful time axis, never pruned
+    "sub_place_types",   # small lookup table (id, name, category)
     "journal_entries",   # the user's own words: irreplaceable, never pruned
     "photo_files",       # stored photo files + tombstones; pruning rows would orphan files on the HDD
     "sqlite_sequence",
@@ -318,10 +320,6 @@ def _discover(
         elif "created_at" in col_set:
             ts_col_map[tname] = "created_at"
             ts_col_is_fallback[tname] = True
-            logger.warning(
-                "pruning: %s has no preferred timestamp column, using 'created_at'",
-                tname,
-            )
         else:
             ts_col_map[tname] = None
             ts_col_is_fallback[tname] = True
@@ -350,6 +348,9 @@ def _discover(
     for tname, ts_col in ts_col_map.items():
         if tname in cascade_only:
             continue
+        if ts_col_is_fallback.get(tname) and ts_col == "created_at":
+            # Deliberate: a table with only created_at is pruned by it. (Cascade-only tables never get here.)
+            logger.debug("pruning: %s has no preferred timestamp column, using 'created_at'", tname)
         if ts_col is None:
             # No timestamp at all and not cascade-only — skip with a warning
             logger.warning(
