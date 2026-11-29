@@ -199,6 +199,12 @@ def _insert_batch(items: list[PhotoItem]) -> None:
 # overlap covers photos that reach the phone late (iCloud sync, AirDrop) with an older creation date;
 # re-sending a photo is harmless because the table is unique on file_path.
 CURSOR_OVERLAP = timedelta(days=1)
+# But the overlap is only needed near "now": while catching up on an old backlog it just re-sends a day's
+# worth of already-stored photos, which count against each run's limit. So when the newest stored photo is
+# older than CATCHUP_AFTER, resume almost exactly where the last run stopped (a minute back, because
+# several photos can share a timestamp).
+CATCHUP_AFTER = timedelta(days=3)
+CATCHUP_OVERLAP = timedelta(minutes=1)
 FIRST_RUN_LOOKBACK = timedelta(days=60)      # before the trip start, when nothing is stored yet
 _TS = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -216,7 +222,7 @@ def photos_cursor():
     now = datetime.now(timezone.utc)
     if row["newest"]:
         newest = min(datetime.strptime(row["newest"], _TS).replace(tzinfo=timezone.utc), now)   # ignore future-dated photos
-        since = newest - CURSOR_OVERLAP
+        since = newest - (CURSOR_OVERLAP if now - newest <= CATCHUP_AFTER else CATCHUP_OVERLAP)
     else:
         since = cfg.TRAVEL_START_DATE.replace(tzinfo=timezone.utc) - FIRST_RUN_LOOKBACK
     return {"since": since.strftime(_TS), "newest_taken_at": row["newest"], "stored": row["n"]}

@@ -39,13 +39,22 @@ def add(client, path, taken_at):
               "VALUES (?,?,0,0,0)", (path, taken_at)); c.commit(); c.close()
 
 
-def test_cursor_is_newest_stored_photo_minus_one_day(client):
+def test_recent_newest_photo_keeps_a_one_day_overlap_for_late_syncs(client):
+    now = datetime.now(timezone.utc)
+    newest = (now - timedelta(hours=5)).replace(microsecond=0)
+    add(client, "a", (now - timedelta(days=2)).strftime(TS)); add(client, "b", newest.strftime(TS))
+    r = client.get("/upload/photos/cursor").json()
+    assert r["since"] == (newest - timedelta(days=1)).strftime(TS)
+    assert r["newest_taken_at"] == newest.strftime(TS) and r["stored"] == 2
+
+
+def test_catching_up_an_old_backlog_resumes_almost_exactly_where_it_stopped(client):
     add(client, "a", "2026-08-30T10:00:00Z"); add(client, "b", "2026-08-31T21:13:00Z"); add(client, "c", "2026-08-12T00:00:00Z")
     r = client.get("/upload/photos/cursor").json()
-    assert r == {"since": "2026-08-30T21:13:00Z", "newest_taken_at": "2026-08-31T21:13:00Z", "stored": 3}
+    assert r == {"since": "2026-08-31T21:12:00Z", "newest_taken_at": "2026-08-31T21:13:00Z", "stored": 3}
 
 
-def test_cursor_does_not_depend_on_any_phone_side_state_and_advances_with_uploads(client):
+def test_cursor_advances_with_uploads_whatever_the_phone_holds(client):
     add(client, "a", "2026-09-01T00:00:00Z")
     first = client.get("/upload/photos/cursor").json()["since"]
     add(client, "b", "2026-09-05T00:00:00Z")
