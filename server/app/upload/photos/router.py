@@ -1,10 +1,13 @@
 import logging
 from base64 import b64decode
+from datetime import datetime, timedelta, timezone
 
 from auth import require_upload_token
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, BackgroundTasks, Request
 import json
+import config.general as cfg
+from database.connection import get_conn
 from database.photos.table import table as photos_table, PhotoMetadataRecord
 from database.location.geocoding import get_place_id
 
@@ -177,6 +180,33 @@ def _insert_batch(items: list[PhotoItem]) -> None:
     )
 
 
+# Photos taken before this much older than the newest stored one are assumed to be in already. The
+# overlap covers photos that reach the phone late (iCloud sync, AirDrop) with an older creation date;
+# re-sending a photo is harmless because the table is unique on file_path.
+CURSOR_OVERLAP = timedelta(days=1)
+FIRST_RUN_LOOKBACK = timedelta(days=60)      # before the trip start, when nothing is stored yet
+_TS = "%Y-%m-%dT%H:%M:%SZ"
+
+
+@router.get("/cursor", dependencies=[Depends(require_upload_token)])
+def photos_cursor():
+    """Where the Photos shortcut should resume.
+
+    The server, not the phone, owns the cursor: it is the newest stored photo minus a day of overlap,
+    so it can never get stuck or drift (the old DataJar date only advanced when the whole run
+    finished, and silently stopped advancing at all once a run exceeded ten photos).
+    """
+    with get_conn(read_only=True) as conn:
+        row = conn.execute("SELECT MAX(taken_at) AS newest, COUNT(*) AS n FROM photo_metadata").fetchone()
+    now = datetime.now(timezone.utc)
+    if row["newest"]:
+        newest = min(datetime.strptime(row["newest"], _TS).replace(tzinfo=timezone.utc), now)   # ignore future-dated photos
+        since = newest - CURSOR_OVERLAP
+    else:
+        since = cfg.TRAVEL_START_DATE.replace(tzinfo=timezone.utc) - FIRST_RUN_LOOKBACK
+    return {"since": since.strftime(_TS), "newest_taken_at": row["newest"], "stored": row["n"]}
+
+
 @router.post("", dependencies=[Depends(require_upload_token)])
 async def upload_photos(
     request: Request,
@@ -187,4 +217,4 @@ async def upload_photos(
 
     items = [PhotoItem(**p) for p in photos_raw]
     background_tasks.add_task(_insert_batch, items)
-    return {"status": "success", "queued": len(items)}
+    return {"status": "success", "received": len(items), "queued": len(items)}
