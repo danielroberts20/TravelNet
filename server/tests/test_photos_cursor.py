@@ -72,4 +72,75 @@ def test_upload_response_reports_received_and_queued():
         {"file_path": "a.jpg", "date_created": "2026-09-01T10:00:00+10:00"}])})
     tasks = MagicMock()
     out = asyncio.run(photos_router.upload_photos(req, tasks))
-    assert out == {"status": "success", "received": 1, "queued": 1}
+    assert out == {"status": "success", "received": 1, "queued": 1, "invalid": 0}
+
+
+# ---- tolerant parsing of the Shortcut's `photos` value ----------------------------------------------------------------
+
+import asyncio
+import json as _json
+from unittest.mock import AsyncMock, MagicMock
+from fastapi import HTTPException
+
+ONE = '{"file_path": "a.jpg", "date_created": "2026-09-01T10:00:00+10:00"}'
+TWO = '{"file_path": "b.jpg", "date_created": "2026-09-01T11:00:00+10:00"}'
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (f"[{ONE},{TWO}]", 2),                      # the contract: a proper JSON list
+    (f"{ONE},{TWO}", 2),                        # brackets missing (what produced the 500)
+    (ONE, 1),                                   # a single photo with no brackets
+    (f"{ONE}{TWO}", 2),                         # objects run together
+    (f"{ONE}\n,\n{TWO}\n", 2),                  # stray whitespace and separators
+    (f"{ONE};{TWO}", 2),                        # Combine Text with a ";" separator (seen in production)
+    (f"{ONE} | {TWO}\n;\n{ONE}", 3),            # any other separator
+    (f"[{ONE};{TWO}]", 2),                      # brackets present but the wrong separator
+    ([{"file_path": "a.jpg"}], 1),              # already parsed
+])
+def test_parse_photos_accepts_every_plausible_shape(raw, expected):
+    assert len(photos_router.parse_photos(raw)) == expected
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "not json at all", '{"file_path": "a.jpg"', f'{ONE};{{"file_path": "b.jpg"'])
+def test_parse_photos_rejects_garbage_with_a_clear_message(raw):
+    with pytest.raises(ValueError):
+        photos_router.parse_photos(raw)
+
+
+def _call(body):
+    req = MagicMock(); req.json = AsyncMock(return_value=body); tasks = MagicMock()
+    return asyncio.run(photos_router.upload_photos(req, tasks)), tasks
+
+
+def test_semicolon_joined_payload_like_the_one_that_failed_in_production():
+    real = ('{"filename":"IMG_1","album":"","is_favourite":"No","width":"3024"};'
+            '{"height":"4032","camera_make":"Apple","file_path":"b.jpg","date_created":"2026-09-01T10:00:00+10:00"}')
+    out, tasks = _call({"photos": real})
+    assert out["received"] == 2 and out["status"] == "success"
+
+
+def test_bracketless_payload_now_succeeds_instead_of_a_500():
+    out, tasks = _call({"photos": f"{ONE},{TWO}"})
+    assert out == {"status": "success", "received": 2, "queued": 2, "invalid": 0}
+    assert len(tasks.add_task.call_args.args[1]) == 2
+
+
+def test_unparseable_payload_is_a_400_with_a_hint():
+    with pytest.raises(HTTPException) as e:
+        _call({"photos": "garbage"})
+    assert e.value.status_code == 400 and "Could not read the photo list" in e.value.detail
+    with pytest.raises(HTTPException) as e:
+        _call({"nope": 1})
+    assert e.value.status_code == 400
+
+
+def test_blank_numbers_and_flags_from_shortcuts_are_tolerated_and_bad_entries_skipped():
+    good = _json.dumps({"file_path": "a.jpg", "width": "", "location_lat": "", "location_lon": "", "is_favourite": "false",
+                        "date_created": "2026-09-01T10:00:00+10:00"})
+    bad = _json.dumps({"file_path": "b.jpg", "width": "abc"})
+    out, tasks = _call({"photos": f"[{good},{bad}]"})
+    assert out == {"status": "success", "received": 2, "queued": 1, "invalid": 1}
+    item = tasks.add_task.call_args.args[1][0]
+    assert item.width is None and item.location_lat is None and item.is_favourite is False
+    with pytest.raises(HTTPException):
+        _call({"photos": f"[{bad}]"})                       # nothing valid at all: 400
