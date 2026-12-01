@@ -10,10 +10,7 @@ import uuid
 from pathlib import Path
 
 import config.general as cfg
-
-
-class StorageUnavailable(Exception):
-    """PHOTOS_DIR is not the mounted HDD folder, so writing would silently fill the SSD."""
+from backup_safety import StorageUnavailable, require_sentinel  # StorageUnavailable re-exported for callers
 
 
 def photos_dir() -> Path:
@@ -22,10 +19,11 @@ def photos_dir() -> Path:
 
 def require_storage() -> Path:
     root = photos_dir()
-    if cfg.PHOTOS_REQUIRE_MOUNT and not os.path.ismount(root):
-        raise StorageUnavailable(f"{root} is not a mounted volume; refusing to write photos to the system disk")
     if not root.is_dir():
         raise StorageUnavailable(f"{root} does not exist")
+    if cfg.PHOTOS_REQUIRE_MOUNT:
+        # os.path.ismount() is always true for a Docker bind mount, so look for the drive's marker file instead.
+        require_sentinel(root)
     return root
 
 

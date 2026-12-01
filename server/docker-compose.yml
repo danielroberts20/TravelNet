@@ -12,15 +12,25 @@ services:
       PREFECT_UI_URL: "http://travelnet.tail186ff8.ts.net:4200"   # browser-facing, used only for run links in logs
     volumes:
       - /mnt/ssd/docker/services/travelnet/data:/data
-      - /mnt/linux/docker/services/travelnet/data/backups:/data/backups
+      - type: bind
+        source: /mnt/linux/docker/services/travelnet/data/backups
+        target: /data/backups
+        bind: {create_host_path: false}   # fail to start if the external drive is not mounted
       # Stored photos (compressed copies + thumbnails) live on the HDD, not the SSD. The upload endpoint
       # refuses to write unless this is a real mount (PHOTOS_REQUIRE_MOUNT). Docker creates the folder on first start.
-      - /mnt/linux/docker/services/travelnet/photos:/data/photos
+      - type: bind
+        source: /mnt/linux/docker/services/travelnet/photos
+        target: /data/photos
+        bind: {create_host_path: false}   # fail to start if the external drive is not mounted
       - ./app:/app
       - /home/dan/.config/rclone:/root/.config/rclone:ro
       - /var/spool/cron/crontabs/dan:/var/spool/cron/crontabs/dan
       - /home/dan/services/TravelNet/travel.yml:/travel.yml:rw
-      - /mnt/linux/docker/services/travelnet/.travelnet_backup_key:/data/.travelnet_backup_key:ro
+      - type: bind
+        source: /mnt/linux/docker/services/travelnet/.travelnet_backup_key
+        target: /data/.travelnet_backup_key
+        read_only: true
+        bind: {create_host_path: false}   # fail to start if the external drive is not mounted
       # SSH key + pinned host key for the compute PC (COMPUTE_SSH_KEY_PATH / COMPUTE_KNOWN_HOSTS_PATH).
       # A directory on purpose: a missing single-file mount source would be created as a root-owned dir.
       - /home/dan/.config/travelnet-compute:/run/secrets/compute:ro
@@ -89,13 +99,25 @@ services:
       DOCKER_HOST: "tcp://docker-proxy:2375"   # allow-listed proxy, not the raw socket (see docker-proxy/haproxy.cfg)
     volumes:
       - /mnt/ssd/docker/services/travelnet/data:/data:ro
-      - /mnt/linux/docker/services/travelnet/data/backups:/data/backups:ro
-      - /mnt/linux/docker/services/travelnet/photos:/data/photos:ro
+      - type: bind
+        source: /mnt/linux/docker/services/travelnet/data/backups
+        target: /data/backups
+        read_only: true
+        bind: {create_host_path: false}   # fail to start if the external drive is not mounted
+      - type: bind
+        source: /mnt/linux/docker/services/travelnet/photos
+        target: /data/photos
+        read_only: true
+        bind: {create_host_path: false}   # fail to start if the external drive is not mounted
       - /home/dan/services/Dashboard:/app
       - /home/dan/services/TravelNet/server:/travelnet-server:ro
       - /home/dan/services/codex:/docs:ro
       - /home/dan/services/TravelNet/travel.yml:/travel.yml:rw
-      - /mnt/linux/docker/services/travelnet/.travelnet_backup_key:/data/.travelnet_backup_key:ro
+      - type: bind
+        source: /mnt/linux/docker/services/travelnet/.travelnet_backup_key
+        target: /data/.travelnet_backup_key
+        read_only: true
+        bind: {create_host_path: false}   # fail to start if the external drive is not mounted
     depends_on:
       ingest:
         condition: service_healthy
@@ -147,11 +169,22 @@ services:
       - PREFECT_RUNNER_SERVER_ENABLE=true   # Prefect's built-in runner health endpoint on 127.0.0.1:8080 (503 if it has not polled for 20 s)
     volumes:
       - /mnt/ssd/docker/services/travelnet/data:/data
-      - /mnt/linux/docker/services/travelnet/data/backups:/data/backups
+      - type: bind
+        source: /mnt/linux/docker/services/travelnet/data/backups
+        target: /data/backups
+        bind: {create_host_path: false}   # fail to start if the external drive is not mounted
       - ./app:/app
-      - /mnt/linux/docker/services/travelnet/data/backup_db_to_cloudflare.sh:/backup_db_to_cloudflare.sh:ro
+      - type: bind
+        source: /mnt/linux/docker/services/travelnet/data/backup_db_to_cloudflare.sh
+        target: /backup_db_to_cloudflare.sh
+        read_only: true
+        bind: {create_host_path: false}   # fail to start if the external drive is not mounted
       - /home/dan/.config/rclone:/root/.config/rclone:ro
-      - /mnt/linux/docker/services/travelnet/.travelnet_backup_key:/data/.travelnet_backup_key:ro
+      - type: bind
+        source: /mnt/linux/docker/services/travelnet/.travelnet_backup_key
+        target: /data/.travelnet_backup_key
+        read_only: true
+        bind: {create_host_path: false}   # fail to start if the external drive is not mounted
       - /var/spool/cron/crontabs/dan:/var/spool/cron/crontabs/dan
     restart: unless-stopped
     depends_on:

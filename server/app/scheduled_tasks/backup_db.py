@@ -19,6 +19,7 @@ from prefect.logging import get_run_logger
 from database.connection import backup_db
 from config.general import DATABASE_BACKUP_DIR, DB_FILE
 from notifications import notify_on_completion, log_on_success, record_flow_result
+from backup_safety import quick_check, require_sentinel
 from config.pruning import prune_directory, HEALTH_RETENTION_DAYS, LOCATION_RETENTION_DAYS
 
 
@@ -29,6 +30,13 @@ def create_db_snapshot(prefix=None, suffix=None) -> dict:
     size_mb = round(backup_path.stat().st_size / (1024 * 1024), 2)
     logger.info("DB snapshot created: %s (%.2f MB)", backup_path, size_mb)
     return {"backup_path": str(backup_path), "size_mb": size_mb}
+
+
+@task
+def check_snapshot(backup_path: str) -> None:
+    """Fail the flow (and notify) if the fresh snapshot is damaged."""
+    quick_check(backup_path)
+    get_run_logger().info("Snapshot quick_check ok")
 
 
 @task
@@ -130,7 +138,9 @@ def analyze_db() -> None:
 
 @flow(name="Backup DB", on_failure=[notify_on_completion], on_completion=[log_on_success])
 def backup_db_flow(prefix: str | None = None, suffix: str | None = None):
+    require_sentinel(DATABASE_BACKUP_DIR.parent)   # the backups folder must be the real external drive
     snapshot = create_db_snapshot(prefix, suffix)
+    check_snapshot(snapshot["backup_path"])
     compressed = compress_snapshot(snapshot["backup_path"])
     pruned_db = prune_old_db_backups(28)
     pruned = prune_upload_backups()
