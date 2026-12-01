@@ -148,7 +148,9 @@ def _build_record(item: PhotoItem) -> tuple[PhotoMetadataRecord | None, str | No
 
     taken_at = _parse_taken_at(item)
     if not taken_at:
-        logger.warning("No resolvable timestamp for %s — skipping", item.file_path)
+        logger.warning("No resolvable timestamp for %s — skipping (date_created=%r, taken_at=%r, exif_dates=%r)",
+                       item.file_path, item.date_created, item.taken_at,
+                       {k: (item.exif or {}).get(k) for k in ("DateTimeOriginal", "DateTimeDigitized")})
         return None, "no_timestamp"
 
     # Guard against Shortcuts sending 0.0 instead of null for missing GPS
