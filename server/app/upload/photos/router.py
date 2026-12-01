@@ -67,11 +67,23 @@ class PhotosPayload(BaseModel):
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _date_created_offset(ts: str | None):
+    """The UTC offset carried by Shortcuts' date_created ('2026-04-13T12:42:26-04:00'), or None if it has none."""
+    from datetime import datetime
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts.strip().replace("Z", "+00:00")).tzinfo
+    except ValueError:
+        return None
+
+
 def _parse_taken_at(item: PhotoItem) -> str | None:
     """Resolve best available timestamp, normalised to ISO 8601 UTC Z suffix.
 
     Priority:
-      1. EXIF DateTimeOriginal/DateTimeDigitized + OffsetTimeOriginal (most accurate)
+      1. EXIF DateTimeOriginal/DateTimeDigitized + OffsetTimeOriginal (most accurate). With no EXIF offset the
+         wall-clock time takes the offset of date_created, else the trip timezone at that moment
       2. date_created from Shortcuts (has tz offset, good for Snapchat)
       3. taken_at from Shortcuts (fallback)
     """
@@ -87,7 +99,12 @@ def _parse_taken_at(item: PhotoItem) -> str | None:
                     if offset:
                         dt = datetime.strptime(f"{val}{offset}", "%Y:%m:%d %H:%M:%S%z")
                     else:
-                        dt = datetime.strptime(val, "%Y:%m:%d %H:%M:%S")
+                        naive = datetime.strptime(val, "%Y:%m:%d %H:%M:%S")
+                        # No offset in the EXIF: a wall-clock time. Never read it as UTC (TN-008).
+                        zone = _date_created_offset(item.date_created)
+                        if zone is None:
+                            return _naive_local_to_utc(naive)
+                        dt = naive.replace(tzinfo=zone)
                     return dt.astimezone(dt_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 except ValueError:
                     continue
