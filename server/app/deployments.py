@@ -6,6 +6,7 @@ from config.schedules import SCHEDULE_CONFIGS
 from scheduled_tasks.get_fx import get_fx_flow
 from scheduled_tasks.geocode_places import geocode_places_flow
 from scheduled_tasks.cloudflare_db_backup import cloudflare_backup_db_flow
+from scheduled_tasks.restore_test import restore_test_flow
 from scheduled_tasks.backfill_gbp import backfill_gbp_flow
 from scheduled_tasks.send_warn_error_log import send_warn_error_log_flow
 from scheduled_tasks.reset_api_usage import reset_api_usage_flow
@@ -79,6 +80,7 @@ FLOW_REGISTRY = {
     "send-cron-digest":            send_cron_digest_flow,
     "backup-db":                   backup_db_flow,
     "backup-db-to-cloudflare":     cloudflare_backup_db_flow,
+    "restore-test":                restore_test_flow,
     "push-public-stats":           push_public_stats_flow,
     "identify-location-noise":     flag_location_noise_flow,
     "retroactive-location-scan":   retroactive_location_scan_flow,
