@@ -204,3 +204,17 @@ def test_prefect_credentials_reach_curl_on_stdin_never_in_arguments(rig):
 def test_without_credentials_curl_gets_no_user_line(rig):
     rig.run("manual", counts_seq=[0])
     assert "user =" not in rig.stdin()
+
+
+def test_maintenance_ping_sends_the_watchdog_token_on_stdin_not_in_arguments(rig):
+    rig.add_env("WATCHDOG_ADMIN_TOKEN=s3cret-token")
+    rig.run()
+    maint = [c for c in rig.calls() if "/maintenance" in c]
+    assert maint and "s3cret-token" not in maint[0]          # not on the command line (visible in `ps`)
+    assert "-K -" in maint[0]
+    assert "Authorization: Bearer s3cret-token" in rig.stdin()
+
+
+def test_maintenance_ping_still_runs_without_a_token(rig):
+    rig.run()
+    assert any("/maintenance" in c for c in rig.calls())

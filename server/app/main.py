@@ -72,6 +72,7 @@ async def lifespan(app: FastAPI):
     try:
         requests.post(
             settings.watchdog_maintenance_url,
+            headers={"Authorization": f"Bearer {settings.watchdog_admin_token}"} if settings.watchdog_admin_token else {},
             timeout=5,
         )
     except Exception as exc:
