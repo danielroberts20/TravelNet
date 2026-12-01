@@ -14,6 +14,12 @@ def _patch_run_logger():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _tmp_state(tmp_path):
+    with patch.object(check_watchdog, "_STATE_FILE", tmp_path / "state.json"):
+        yield
+
+
 NOW = datetime(2026, 10, 7, 12, 0, 0, tzinfo=timezone.utc)
 
 
@@ -80,3 +86,43 @@ def test_flow_is_silent_when_healthy():
          patch.object(check_watchdog, "error_notification") as notify:
         check_watchdog.check_watchdog_flow.fn()
     notify.assert_not_called()
+
+
+# --- alert de-duplication ---
+
+def _run(heartbeat):
+    with patch.object(check_watchdog, "get_server_uptime", return_value=7200.0), \
+         patch.object(check_watchdog, "get_last_heartbeat", return_value=heartbeat), \
+         patch.object(check_watchdog, "error_notification") as notify:
+        check_watchdog.check_watchdog_flow.fn()
+    return notify
+
+
+def test_repeat_runs_while_down_alert_only_once():
+    assert _run(None).call_count == 1
+    assert _run(None).call_count == 0
+    assert _run(None).call_count == 0
+
+
+def test_decide_reminder_after_interval():
+    from scheduled_tasks.check_watchdog import decide_alert, REMINDER_HOURS
+    state = {"last_alert_at": NOW.isoformat()}
+    assert decide_alert(False, state, NOW + timedelta(hours=REMINDER_HOURS - 1))[0] is None
+    action, new = decide_alert(False, state, NOW + timedelta(hours=REMINDER_HOURS))
+    assert action == "reminder"
+    assert new["last_alert_at"] == (NOW + timedelta(hours=REMINDER_HOURS)).isoformat()
+
+
+def test_recovery_sends_one_note_then_goes_quiet():
+    fresh = {"received_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+             "consecutive_failures": 0}
+    _run(None)
+    n = _run(fresh)
+    assert n.call_count == 1 and "responding again" in n.call_args.args[0]
+    assert _run(fresh).call_count == 0
+    assert _run(None).call_count == 1  # a new outage alerts again
+
+
+def test_corrupt_state_file_is_treated_as_empty(tmp_path):
+    check_watchdog._STATE_FILE.write_text("{nope")
+    assert _run(None).call_count == 1

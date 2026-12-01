@@ -28,6 +28,8 @@ import requests
 
 logger = logging.getLogger(__name__)
 
+PUSHCUT_TIMEOUT_S = 10  # a hung Pushcut call must never block a request or a flow
+
 FLOW_PREFIX = "\033[34m[PREFECT]\033[0m "  # blue prefix for flow-related logs
 
 
@@ -171,10 +173,11 @@ def _trigger_notification(url,title: str = "Title", body: str = "Body", use_pref
         "Content-Type": "application/json"
     }
     try:
-        resp = requests.post(url, json=payload, headers=headers)
+        resp = requests.post(url, json=payload, headers=headers, timeout=PUSHCUT_TIMEOUT_S)
         return resp.json()
     except Exception as e:
-        logger.warning(f"Notification failed to fire. Error: {e}")
+        # Never log str(e): requests' messages include the full webhook URL, which holds the secret.
+        logger.warning(f"Notification failed to fire. Error: {type(e).__name__}")
 
 def warning_notification(body: str = "Warning"):
     """Send a warning-level notification to the dedicated warning webhook."""
@@ -194,10 +197,10 @@ def _warn_error_notification(body: str, is_warn: bool):
     }
     url = settings.warning_notification if is_warn else settings.error_notification
     try: 
-        resp = requests.post(url, json=payload, headers=headers)
+        resp = requests.post(url, json=payload, headers=headers, timeout=PUSHCUT_TIMEOUT_S)
         return resp.json()
     except Exception as e:
-        logger.warning(f"Notification failed to fire. Error: {e}")
+        logger.warning(f"Notification failed to fire. Error: {type(e).__name__}")
 
 # ---------------------------------------------------------------------------
 # Primitive

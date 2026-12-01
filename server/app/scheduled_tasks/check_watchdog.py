@@ -1,10 +1,19 @@
+import json
+import os
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 
 from prefect import flow, get_run_logger
 
 from config.runtime import get_app_uptime
 from database.connection import get_conn
+from config.general import DATA_DIR
 from notifications import error_notification, notify_on_completion
+
+# One alert when the Watchdog goes stale, a reminder every REMINDER_HOURS while it stays down,
+# and a recovery note when it returns. (The Watchdog itself alerts once and goes quiet.)
+REMINDER_HOURS = 6
+_STATE_FILE = DATA_DIR / "watchdog_alert_state.json"
 
 # Plain functions, not Prefect tasks: this flow runs every 5 minutes, and each
 # task run costs three state rows plus log lines. The happy path logs at DEBUG
@@ -51,6 +60,37 @@ def evaluate_staleness(
     return not stale, f"last seen {int(age.total_seconds())}s ago"
 
 
+def load_alert_state() -> dict:
+    try:
+        return json.loads(Path(_STATE_FILE).read_text())
+    except Exception:
+        return {}
+
+
+def save_alert_state(state: dict) -> None:
+    try:
+        tmp = Path(str(_STATE_FILE) + ".tmp")
+        tmp.write_text(json.dumps(state))
+        os.replace(tmp, _STATE_FILE)
+    except Exception:
+        pass  # state is a convenience; a lost write at worst repeats one alert
+
+
+def decide_alert(healthy: bool, state: dict, now: datetime) -> tuple[str | None, dict]:
+    """Return (action, new_state); action is 'down', 'reminder', 'recovered' or None."""
+    last = state.get("last_alert_at")
+    if healthy:
+        if last is not None:
+            return "recovered", {}
+        return None, state
+    if last is None:
+        return "down", {"last_alert_at": now.isoformat()}
+    age = now - datetime.fromisoformat(last)
+    if age >= timedelta(hours=REMINDER_HOURS):
+        return "reminder", {"last_alert_at": now.isoformat()}
+    return None, state
+
+
 @flow(name="Check Watchdog", on_failure=[notify_on_completion])
 def check_watchdog_flow():
     log = get_run_logger()
@@ -61,9 +101,19 @@ def check_watchdog_flow():
         return
 
     healthy, detail = evaluate_staleness(get_last_heartbeat())
+    action, new_state = decide_alert(healthy, load_alert_state(), datetime.now(timezone.utc))
 
-    if not healthy:
-        log.warning(f"Watchdog appears to be down: {detail}")
-        error_notification(f"⚠️ Watchdog is not responding — {detail}")
-    else:
+    if healthy:
         log.debug(f"Watchdog ok — {detail}")
+    else:
+        log.warning(f"Watchdog appears to be down: {detail}")
+
+    if action == "down":
+        error_notification(f"⚠️ Watchdog is not responding — {detail}")
+    elif action == "reminder":
+        error_notification(f"⚠️ Watchdog is STILL not responding — {detail}")
+    elif action == "recovered":
+        error_notification("✅ Watchdog is responding again")
+
+    if action:
+        save_alert_state(new_state)
