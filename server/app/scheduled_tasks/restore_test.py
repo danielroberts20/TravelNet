@@ -22,10 +22,11 @@ from prefect import flow, get_run_logger
 
 from config.general import DATA_DIR, DB_FILE
 from config.settings import settings
-from database.restore import compare_counts, row_counts
+from database.restore import MIN_ROWS_FOR_WARNING, SHRINK_WARN_RATIO, row_counts
 from notifications import log_on_success, notify_on_completion, record_flow_result
 from scheduled_tasks.cloudflare_db_backup import _require_key_file, _run
 
+MIN_TABLE_COVERAGE = 0.8     # the backup must hold at least this share of the live tables
 MAX_BACKUP_AGE_DAYS = 10     # backups run at least every 7 days; more than this means they have stopped
 FREE_SPACE_FACTOR = 6        # temp space needed, as a multiple of the encrypted object's size
 NICE = ["nice", "-n", "19"]  # production Pi: keep the decrypt/decompress/check from competing with ingest
@@ -59,6 +60,27 @@ def check_age(day: datetime, now: datetime | None = None, max_days: int = MAX_BA
     if age > max_days:
         raise RuntimeError(f"Newest R2 backup is {age} days old (limit {max_days}); backups may have stopped")
     return age
+
+
+def check_counts(backup: dict[str, int], live: dict[str, int]) -> list[str]:
+    """Compare a restored backup with the live database; return the tables that only exist live.
+
+    A table missing from the backup is normal when it was created after the backup was taken (the backup is
+    up to a week old), so it is reported, not failed. What fails: a backup holding too few of the live tables,
+    or a table that has shrunk badly. Row counts in live are always >= the backup's for an append-only table.
+    """
+    newer = sorted(t for t in live if t not in backup)
+    covered = len(live) - len(newer)
+    if live and covered / len(live) < MIN_TABLE_COVERAGE:
+        raise RuntimeError(f"Restored backup looks incomplete: it has only {covered} of the {len(live)} live tables")
+    shrunk = [
+        f"{t}: backup has {backup[t]:,} rows, live has {live[t]:,}"
+        for t in sorted(backup)
+        if t in live and live[t] >= MIN_ROWS_FOR_WARNING and backup[t] < live[t] * SHRINK_WARN_RATIO
+    ]
+    if shrunk:
+        raise RuntimeError("Restored backup looks incomplete: " + "; ".join(shrunk[:5]))
+    return newer
 
 
 def full_check(db_path: Path) -> None:
@@ -105,9 +127,7 @@ def run_restore_test(work: Path, key_path: str, live_db: Path) -> dict:
 
     backup_counts = row_counts(restored)
     live_counts = row_counts(live_db)
-    _, warnings = compare_counts(backup_counts, live_counts)
-    if warnings:
-        raise RuntimeError("Restored backup looks incomplete: " + "; ".join(warnings[:5]))
+    newer_tables = check_counts(backup_counts, live_counts)
 
     return {
         "backup": name,
@@ -115,6 +135,7 @@ def run_restore_test(work: Path, key_path: str, live_db: Path) -> dict:
         "encrypted_mb": round(size / 1_048_576, 1),
         "tables": len(backup_counts),
         "rows": sum(backup_counts.values()),
+        "tables_added_since_backup": newer_tables,
     }
 
 
