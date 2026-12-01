@@ -82,6 +82,7 @@ services:
       WATCHDOG_IP: "${WATCHDOG_IP}"
       WATCHDOG_ADMIN_TOKEN: "${WATCHDOG_ADMIN_TOKEN:-}"
       ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
+      CSP_MODE: "${CSP_MODE:-report-only}"   # Dashboard Content-Security-Policy: report-only | enforce | off
       PREFECT_API_URL: "http://prefect-server:4200/api"   # was the app.py default (Tailscale hostname)
       PREFECT_UI_URL:  "http://travelnet.tail186ff8.ts.net:4200"   # browser-facing link; change when Tailscale is retired
       PREFECT_API_AUTH_STRING: "${PREFECT_API_AUTH_STRING:-}"   # Prefect server HTTP Basic credentials ("user:password")
