@@ -109,6 +109,36 @@ def test_backup_far_smaller_than_live_fails(env):
         _go(env, FakeTools(env[3], restored_rows=100))
 
 
+def test_tables_created_after_the_backup_are_reported_not_failed(env):
+    live = env[0]
+    c = sqlite3.connect(live)
+    c.execute("CREATE TABLE journal_entries(id INTEGER)")
+    c.execute("INSERT INTO journal_entries VALUES (1)")
+    c.commit()
+    c.close()
+    with patch.object(rt, "MIN_TABLE_COVERAGE", 0.5):     # this toy database has only two tables
+        out = _go(env, FakeTools(env[3]))
+    assert out["tables_added_since_backup"] == ["journal_entries"]
+
+
+def test_check_counts_realistic_case_from_the_first_real_run():
+    backup = {f"t{i}": 1000 for i in range(60)}
+    live = {**{k: v + 50 for k, v in backup.items()},
+            "journal_draft_edits": 4, "journal_entries": 21, "photo_files": 761}
+    assert rt.check_counts(backup, live) == ["journal_draft_edits", "journal_entries", "photo_files"]
+
+
+def test_backup_with_most_live_tables_missing_fails(env):
+    live = env[0]
+    c = sqlite3.connect(live)
+    for n in ("a", "b", "c", "d"):
+        c.execute(f"CREATE TABLE {n}(id INTEGER)")
+    c.commit()
+    c.close()
+    with pytest.raises(RuntimeError, match="only 1 of the 5"):
+        _go(env, FakeTools(env[3]))
+
+
 def test_download_size_mismatch_fails(env):
     with pytest.raises(RuntimeError, match="size differs"):
         _go(env, FakeTools(env[3], size_lie=True))
