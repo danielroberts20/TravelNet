@@ -95,3 +95,87 @@ def test_a_known_hosts_path_that_does_not_exist_does_not_pin(cfg):
     client.load_host_keys.assert_not_called()
     (policy,), _ = client.set_missing_host_key_policy.call_args
     assert isinstance(policy, paramiko.AutoAddPolicy)
+
+
+# ---- Windows route (shutdown without WSL) and the wake alert ------------------------------------------
+
+@pytest.fixture
+def win_cfg(cfg, tmp_path):
+    k = tmp_path / "win_id"
+    k.write_text("not a real key")
+    cfg.compute_windows_key_path = str(k)
+    cfg.compute_windows_port = 22
+    cfg.compute_windows_username = "dan"
+    cfg.compute_wake_alert_minutes = 5
+    return cfg
+
+
+def test_windows_route_is_off_without_a_key(cfg):
+    cfg.compute_windows_key_path = None
+    with patch.object(ssh, "settings", cfg):
+        assert ssh.windows_route_enabled() is False
+
+
+def test_shutdown_uses_wsl_first_even_when_the_windows_route_is_configured(win_cfg):
+    with patch.object(ssh, "settings", win_cfg), patch.object(ssh.paramiko, "SSHClient") as cls, \
+         patch.object(ssh.time, "sleep"):
+        ssh.shutdown_pc().join(2)
+    client = cls.return_value
+    assert client.connect.call_count == 1 and client.connect.call_args.kwargs["port"] == 2222
+    assert "shutdown.exe" in client.exec_command.call_args.args[0]
+
+
+def test_shutdown_falls_back_to_windows_ssh_when_wsl_is_unreachable(win_cfg):
+    clients = []
+
+    def make(*a, **k):
+        c = MagicMock()
+        if not clients:
+            c.connect.side_effect = OSError("timed out")      # WSL route fails first
+        clients.append(c)
+        return c
+
+    with patch.object(ssh, "settings", win_cfg), patch.object(ssh.paramiko, "SSHClient", side_effect=make), \
+         patch.object(ssh.time, "sleep"):
+        ssh.shutdown_pc().join(2)
+    win = clients[1]
+    assert win.connect.call_args.kwargs["port"] == 22 and win.connect.call_args.kwargs["username"] == "dan"
+    win.exec_command.assert_called_once_with("shutdown /s /f /t 0", get_pty=False)
+
+
+def test_shutdown_without_a_windows_key_still_raises_when_wsl_is_down(cfg):
+    cfg.compute_windows_key_path = None
+    errors = []
+
+    def boom(*a, **k):
+        c = MagicMock(); c.connect.side_effect = OSError("down"); return c
+
+    import threading
+    old = threading.excepthook
+    threading.excepthook = lambda args: errors.append(args.exc_value)
+    try:
+        with patch.object(ssh, "settings", cfg), patch.object(ssh.paramiko, "SSHClient", side_effect=boom):
+            ssh.shutdown_pc().join(2)
+    finally:
+        threading.excepthook = old
+    assert errors and isinstance(errors[0], OSError)
+
+
+def test_wake_alert_says_windows_is_up_but_wsl_is_not(win_cfg):
+    ssh.pc_active = False
+    with patch.object(ssh, "settings", win_cfg), patch.object(ssh, "_windows_port_open", return_value=True), \
+         patch.object(ssh, "send_notification") as notify:
+        # Fast-forward the clock so the deadline passes immediately.
+        with patch.object(ssh.time, "monotonic", side_effect=[0, 10_000]):
+            ssh._watch_wake(sleep=lambda s: None)
+    assert "WSL" in notify.call_args.kwargs["body"]
+
+
+def test_wake_alert_is_silent_when_the_pc_comes_up(win_cfg):
+    ssh.pc_active = True
+    try:
+        with patch.object(ssh, "settings", win_cfg), patch.object(ssh, "send_notification") as notify:
+            ssh._watch_wake(sleep=lambda s: None)
+        notify.assert_not_called()
+    finally:
+        ssh.pc_active = False

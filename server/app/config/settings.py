@@ -39,6 +39,14 @@ class Settings(BaseSettings):
     # known_hosts file (from `ssh-keyscan -p PORT HOST`). When set, unknown or changed host keys
     # are refused instead of silently trusted.
     compute_known_hosts_path: Optional[str] = Field(default=None, alias="COMPUTE_KNOWN_HOSTS_PATH")
+    # Optional second route straight into Windows (its OpenSSH service), used to SHUT DOWN the PC when WSL's
+    # sshd is not running. Enabled only when a key path is set. The key should be locked to the shutdown
+    # command in Windows' authorized_keys. Host key goes in the same known_hosts file ([host]:port).
+    compute_windows_key_path: Optional[str] = Field(default=None, alias="COMPUTE_WINDOWS_KEY_PATH")
+    compute_windows_port: int = Field(default=22, alias="COMPUTE_WINDOWS_PORT")
+    compute_windows_username: Optional[str] = Field(default=None, alias="COMPUTE_WINDOWS_USERNAME")
+    # Minutes after a wake before TravelNet tells you the PC is still not reachable over SSH.
+    compute_wake_alert_minutes: int = Field(default=5, alias="COMPUTE_WAKE_ALERT_MINUTES")
 
     # --- Notification webhooks ---
     custom_notification_time_sensitive: str = Field(alias="CUSTOM_NOTIFICATION_TIME_SENSITIVE")
