@@ -52,7 +52,7 @@ from notifications import (
 )
 
 
-@flow(name="Recover Health Gaps", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Recover Health Gaps", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def recover_health_gaps_flow(
     force: bool = False,
     max_requests: Optional[int] = None,

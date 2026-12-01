@@ -15,7 +15,7 @@ from database.journal.sync import reconcile_all
 from notifications import notify_on_completion, log_on_success, record_flow_result
 
 
-@flow(name="Sync Journal To Trevor", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Sync Journal To Trevor", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def sync_journal_to_trevor_flow() -> dict:
     logger = get_run_logger()
     sent = reconcile_all()

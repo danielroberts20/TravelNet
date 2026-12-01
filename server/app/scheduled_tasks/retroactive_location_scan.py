@@ -265,7 +265,7 @@ def run_departure_check() -> dict:
     return {"status": "completed"}
 
 
-@flow(name="Retroactive Location Scan", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Retroactive Location Scan", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def retroactive_location_scan_flow():
     scan_result     = load_and_scan()
     departure_result = run_departure_check()

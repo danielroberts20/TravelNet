@@ -79,7 +79,7 @@ def push_stats_to_github(payload: dict) -> str:
     return f"{action} {TARGET_PATH}"
 
 
-@flow(name="Push Public Stats", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Push Public Stats", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def push_public_stats_flow():
     logger = get_run_logger()
     payload = build_stats_payload()

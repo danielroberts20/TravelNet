@@ -44,7 +44,7 @@ def fetch_shelly_reading() -> dict:
     }
 
 
-@flow(name="Get Power Statistics", on_failure=[notify_on_completion])
+@flow(name="Get Power Statistics", on_failure=[notify_on_completion], on_crashed=[notify_on_completion])
 def poll_shelly_flow():
     log = get_run_logger()
 

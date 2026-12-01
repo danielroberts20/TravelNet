@@ -132,7 +132,7 @@ WEATHER_DOMAIN = Domain(
 
 @flow(
     name="Compute Daily Summary — Weather",
-    on_failure=[notify_on_completion], on_completion=[log_on_success],
+    on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success],
 )
 def compute_weather_flow(local_date: str) -> dict:
     """Ad-hoc single-date weather upsert. Does NOT set weather_complete."""
@@ -163,7 +163,7 @@ def find_dates_in_window() -> list[str]:
 
 @flow(
     name="Backfill Weather in Summary",
-    on_failure=[notify_on_completion], on_completion=[log_on_success],
+    on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success],
 )
 def backfill_weather_in_summary_flow():
     """

@@ -139,7 +139,7 @@ def _verify_upload(filename: str) -> int:
 
 @flow(
     name="Cloudflare DB Backup",
-    on_failure=[notify_on_completion], on_completion=[log_on_success],
+    on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success],
 )
 def cloudflare_backup_db_flow(
     prefix: str | None = None,

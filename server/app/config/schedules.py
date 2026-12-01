@@ -64,6 +64,8 @@ SCHEDULE_CONFIGS = {
     # Stats
     "push-public-stats":                ("0 7 * * *",               "Daily push of public_stats.json to GitHub"),
 
+    "check-flow-freshness":             ("30 9 * * *",              "Daily: alert if any scheduled flow has not succeeded within 3x its normal gap"),
+
     # Watchdog
     "check-watchdog":                   ("*/5 * * * *",             "Check for recent Watchdog heartbeat and send alert if stale"),
 

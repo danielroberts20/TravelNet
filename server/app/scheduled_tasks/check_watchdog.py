@@ -91,7 +91,7 @@ def decide_alert(healthy: bool, state: dict, now: datetime) -> tuple[str | None,
     return None, state
 
 
-@flow(name="Check Watchdog", on_failure=[notify_on_completion])
+@flow(name="Check Watchdog", on_failure=[notify_on_completion], on_crashed=[notify_on_completion])
 def check_watchdog_flow():
     log = get_run_logger()
 

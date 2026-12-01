@@ -94,15 +94,22 @@ def record_flow_result(result: dict) -> None:
 
 
 def notify_on_completion(flow, flow_run, state: State):
+    """on_failure / on_crashed hook: push a notification and log a warning.
+
+    Failed (the code raised) and Crashed (the run ended without a result, e.g. stopped or timed out) both alert and are
+    time-sensitive. A process killed outright (such as an out-of-memory kill) cannot run any hook; the daily
+    check-flow-freshness flow is the safety net for that.
+    """
     from notifications import send_notification
 
+    crashed = state.is_crashed()
     send_notification(
         title=f"⏳ {flow.name}",
-        body=state.message or ("✅ Completed successfully" if state.is_completed() else "❌ Failed"),
-        time_sensitive=state.is_failed()
+        body=state.message or ("✅ Completed successfully" if state.is_completed() else "💥 Crashed" if crashed else "❌ Failed"),
+        time_sensitive=state.is_failed() or crashed,
     )
 
-    message = f"Flow '{flow.name}' failed: {state.message}"
+    message = f"Flow '{flow.name}' {'crashed' if crashed else 'failed'}: {state.message}"
     requests.post(
         "http://ingest:8000/internal/log/warning",
         json={

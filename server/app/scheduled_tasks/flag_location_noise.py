@@ -126,7 +126,7 @@ def flag_tier2_noise(conn) -> int:
     return flagged
 
 
-@flow(name="Identify Location Noise", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Identify Location Noise", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def flag_location_noise_flow():
     with get_conn() as conn:
         t1 = flag_tier1_noise(conn)

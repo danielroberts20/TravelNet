@@ -168,7 +168,7 @@ TRANSACTIONS_DOMAIN = Domain(
 
 @flow(
     name="Compute Daily Summary — Transactions",
-    on_failure=[notify_on_completion], on_completion=[log_on_success],
+    on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success],
 )
 def compute_transactions_flow(local_date: str) -> dict:
     """
@@ -297,7 +297,7 @@ def backfill_col_normalisation(force: bool = False) -> dict:
 
 @flow(
     name="Backfill Transactions in Summary",
-    on_failure=[notify_on_completion], on_completion=[log_on_success],
+    on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success],
 )
 def backfill_transactions_in_summary_flow(force_col: bool = False):
     """

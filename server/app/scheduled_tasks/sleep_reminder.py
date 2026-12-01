@@ -286,7 +286,7 @@ def write_lock_file(tz_name: str) -> None:
 
 # ── Flow 1: Scheduler ─────────────────────────────────────────────────────────
 
-@flow(name="Schedule Sleep Reminder", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Schedule Sleep Reminder", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 async def sleep_reminder_schedule_flow():
     """
     Runs daily at noon local time.
@@ -315,7 +315,7 @@ async def sleep_reminder_schedule_flow():
 
 # ── Flow 2: Notifier ──────────────────────────────────────────────────────────
 
-@flow(name=NOTIFY_DEPLOYMENT_NAME, on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name=NOTIFY_DEPLOYMENT_NAME, on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def sleep_reminder_notify_flow():
     """
     Fires at the time scheduled by sleep_reminder_schedule_flow.

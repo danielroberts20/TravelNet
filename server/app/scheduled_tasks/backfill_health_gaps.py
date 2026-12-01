@@ -50,7 +50,7 @@ def _first_health_timestamp(conn) -> datetime:
     return parse(row[0])
 
 
-@flow(name="Backfill Health Gaps", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Backfill Health Gaps", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def backfill_health_gaps_flow(write: bool = False, scan_from: str = "") -> dict:
     """Scan the whole health history for gaps. ``write=False`` (default) is a dry run.
 
