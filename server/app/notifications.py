@@ -179,6 +179,18 @@ def _trigger_notification(url,title: str = "Title", body: str = "Body", use_pref
         # Never log str(e): requests' messages include the full webhook URL, which holds the secret.
         logger.warning(f"Notification failed to fire. Error: {type(e).__name__}")
 
+def ping_healthcheck(url: str | None = None) -> bool:
+    """Dead-man's-switch ping to Healthchecks.io. No-op when unconfigured; never raises; never logs the URL (a secret)."""
+    url = url if url is not None else settings.travelnet_healthcheck_io_ping_url
+    if not url:
+        return False
+    try:
+        requests.get(url, timeout=PUSHCUT_TIMEOUT_S).raise_for_status()
+        return True
+    except Exception as e:
+        logger.warning(f"Healthchecks ping failed. Error: {type(e).__name__}")
+        return False
+
 def warning_notification(body: str = "Warning"):
     """Send a warning-level notification to the dedicated warning webhook."""
     _warn_error_notification(body, is_warn=True)

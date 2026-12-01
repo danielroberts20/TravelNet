@@ -8,7 +8,7 @@ from prefect import flow, get_run_logger
 from config.runtime import get_app_uptime
 from database.connection import get_conn
 from config.general import DATA_DIR
-from notifications import error_notification, notify_on_completion
+from notifications import error_notification, notify_on_completion, ping_healthcheck
 
 # One alert when the Watchdog goes stale, a reminder every REMINDER_HOURS while it stays down,
 # and a recovery note when it returns. (The Watchdog itself alerts once and goes quiet.)
@@ -94,6 +94,9 @@ def decide_alert(healthy: bool, state: dict, now: datetime) -> tuple[str | None,
 @flow(name="Check Watchdog", on_failure=[notify_on_completion])
 def check_watchdog_flow():
     log = get_run_logger()
+
+    # Off-site dead-man's switch: this flow runs every 5 min, so pings stop if TravelNet, its worker or the network dies.
+    ping_healthcheck()
 
     uptime = get_server_uptime()
     if uptime < 600:  # less than 10 minutes — same as staleness threshold

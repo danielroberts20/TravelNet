@@ -379,3 +379,28 @@ def test_failed_notification_never_logs_the_url(caplog):
     assert "failed to fire" in caplog.text
     assert "SECRETKEY123" not in caplog.text
     assert "ConnectionError" in caplog.text
+
+
+
+# --- Healthchecks.io ping ---
+
+HC_URL = "https://hc-ping.com/HC-SECRET-UUID"
+
+
+def test_ping_healthcheck_is_a_noop_without_a_url():
+    with _patch.object(_n.requests, "get") as get, _patch.object(_n.settings, "travelnet_healthcheck_io_ping_url", None):
+        assert _n.ping_healthcheck() is False
+    get.assert_not_called()
+
+
+def test_ping_healthcheck_sends_one_get_with_timeout():
+    with _patch.object(_n.requests, "get") as get:
+        assert _n.ping_healthcheck(HC_URL) is True
+    get.assert_called_once_with(HC_URL, timeout=_n.PUSHCUT_TIMEOUT_S)
+
+
+def test_ping_healthcheck_failure_never_logs_the_url(caplog):
+    err = requests.exceptions.ConnectionError(f"Max retries exceeded with url: {HC_URL}")
+    with _patch.object(_n.requests, "get", side_effect=err), caplog.at_level(logging.DEBUG):
+        assert _n.ping_healthcheck(HC_URL) is False
+    assert "ConnectionError" in caplog.text and "HC-SECRET" not in caplog.text

@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     # Pushcut notification whose action runs a Shortcut that starts HAE's MCP server on the phone.
     health_gap_notification: Optional[str] = Field(default=None, alias="HEALTH_GAP_NOTIFICATION")
 
+    # --- Healthchecks.io dead-man's switch (pinged every 5 min from the check_watchdog flow); empty = off ---
+    travelnet_healthcheck_io_ping_url: Optional[str] = Field(default=None, alias="TRAVELNET_HEALTHCHECK_IO_PING_URL")
+
     # --- Health Auto Export MCP server (phone, reached over Tailscale) ---
     hae_host: Optional[str] = Field(default=None, alias="HAE_HOST")
     hae_port: int = Field(default=9000, alias="HAE_PORT")
