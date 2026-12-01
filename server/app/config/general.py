@@ -200,22 +200,33 @@ DWELL_MIN_POINTS = editable(key="DWELL_MIN_POINTS",
                             description="Minimum consecutive GPS points in a new country before registering a country transition. " \
                                         "Higher values filter out more border noise.", group="Location")(3)
 
+PUBLIC_LOCATION_CELL_KM = editable(
+    "PUBLIC_LOCATION_CELL_KM",
+    "Edge length in km of the grid cells used by the unauthenticated /public/location endpoint. A real "
+    "position is snapped to the centre of its cell, so every request for the same area returns the same "
+    "point and averaging many requests cannot recover anything finer than a cell.",
+    group="Location"
+)(10.0)
+
 PUBLIC_LOCATION_FUZZ_RADIUS_KM = editable(
     "PUBLIC_LOCATION_FUZZ_RADIUS_KM",
-    "Max radius in km of random jitter applied to coordinates returned by the "
-    "unauthenticated /public/location endpoint. Jitter is a random distance up "
-    "to this radius in a random direction, not a fixed offset, so repeated "
-    "calls can't be averaged out to recover the real point.",
+    "Max radius in km of the fixed offset added to a grid cell's centre by /public/location. The offset is "
+    "derived from a keyed hash of the cell, so it is the same on every call (never re-rolled).",
     group="Location"
-)(5.0)
+)(2.5)
 
-PUBLIC_LOCATION_HISTORY_DOWNSAMPLE_MINUTES = editable(
-    "PUBLIC_LOCATION_HISTORY_DOWNSAMPLE_MINUTES",
-    "Minimum minutes between consecutive points returned by /public/location's "
-    "`since` history query. A point is kept early if it crosses "
-    "LOCATION_CHANGE_RADIUS_M instead, so genuine movement isn't smoothed away.",
+PUBLIC_LOCATION_DELAY_HOURS = editable(
+    "PUBLIC_LOCATION_DELAY_HOURS",
+    "/public/location only uses positions at least this many hours old, so the endpoint cannot be used to "
+    "watch the current location in real time.",
     group="Location"
-)(15)
+)(6)
+
+PUBLIC_LOCATION_HISTORY_MAX_DAYS = editable(
+    "PUBLIC_LOCATION_HISTORY_MAX_DAYS",
+    "Longest window, in days, that /public/location?since= will return. Older `since` values are clamped.",
+    group="Location"
+)(31)
 
 
 # ---------------------------------------------------------------------------

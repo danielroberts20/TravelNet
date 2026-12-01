@@ -81,6 +81,8 @@ class Settings(BaseSettings):
     # Bearer token for the Watchdog's control routes (its WATCHDOG_ADMIN_TOKEN); the shutdown ping needs it.
     # Separate from UPLOAD_TOKEN: only the Dashboard sends it, to the destructive table-reset route. Unset = route disabled.
     admin_token: Optional[str] = Field(default=None, alias="ADMIN_TOKEN")
+    # Key for the stable per-area offset in /public/location. Unset = derived from UPLOAD_TOKEN (nothing to configure).
+    public_location_key: Optional[str] = Field(default=None, alias="PUBLIC_LOCATION_KEY")
     watchdog_admin_token: Optional[str] = Field(default=None, alias="WATCHDOG_ADMIN_TOKEN")
 
     # --- SMTP / email alerts ---
