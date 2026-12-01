@@ -59,6 +59,8 @@ SCHEDULE_CONFIGS = {
     "backup-db":                        ("0 1 * * *",               "Daily local DB snapshot with 28-day retention"),
     "backup-db-to-cloudflare":          ("0 3 2,9,16,23 * *",       "Weekly backup of database to Cloudflare"),
 
+    "restore-test":                     ("0 4 5 * *",               "Monthly dry-run restore of the newest R2 backup (download, decrypt, decompress, integrity check, row counts)"),
+
     # Stats
     "push-public-stats":                ("0 7 * * *",               "Daily push of public_stats.json to GitHub"),
 
