@@ -35,6 +35,23 @@ class PhotoFileRecord:
     note: Optional[str] = None
 
 
+# What Trevor (and anything else that must respect "hidden") may read about photos. A hidden or deleted photo is absent,
+# and nothing here points at the stored file (no paths, filename, raw EXIF or note). Photos with no stored image yet
+# (no photo_files row) are visible: only a stored photo can be hidden.
+PHOTOS_VISIBLE_VIEW = "photos_visible"
+PHOTOS_VISIBLE_SQL = f"""
+    CREATE VIEW {PHOTOS_VISIBLE_VIEW} AS
+    SELECT pm.id AS photo_id, pm.taken_at, pm.local_date, pm.latitude, pm.longitude, pm.place_id,
+           pm.media_type, pm.photo_type, pm.width, pm.height, pm.duration_s,
+           pm.is_screenshot, pm.is_screen_recording, pm.is_favourite,
+           pm.source_app, pm.camera_make, pm.camera_model, pm.album,
+           pm.sentiment_score, pm.dominant_emotion
+    FROM photo_metadata pm
+    LEFT JOIN photo_files pf ON pf.photo_id = pm.id
+    WHERE COALESCE(pf.hidden, 0) = 0 AND pf.deleted_at IS NULL
+"""
+
+
 class PhotoFilesTable(BaseTable[PhotoFileRecord]):
 
     def init(self) -> None:
@@ -55,6 +72,9 @@ class PhotoFilesTable(BaseTable[PhotoFileRecord]):
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_files_sha ON photo_files(sha256)")
+            # Re-created on every start so the definition always matches this file.
+            conn.execute(f"DROP VIEW IF EXISTS {PHOTOS_VISIBLE_VIEW}")
+            conn.execute(PHOTOS_VISIBLE_SQL)
 
     def insert(self, record: PhotoFileRecord) -> None:
         with get_conn() as conn:
