@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from config.general import DB_FILE
-from auth import require_upload_token
+from auth import require_admin_token, require_upload_token
 from database.connection import backup_db, get_conn
 from database.pruning import (
     CASCADE_ONLY, DEFAULT_TABLES, TABLE_CONFIG,
@@ -121,47 +121,33 @@ def download(background_tasks: BackgroundTasks):
     )
 
 
-@router.get("/reset", dependencies=[Depends(require_upload_token)])
-def reset_table(table: str):
-    """Delete all rows from a resettable table.
+@router.post("/reset", dependencies=[Depends(require_admin_token)])
+def reset_table(table: str, confirm: str = ""):
+    """Delete all rows from one resettable table, after taking a backup.
 
-    Only tables explicitly listed in RESETTABLE_TABLES are permitted.
-    Returns HTTP 400 for any other table name.
+    Needs the admin token (not the upload token that every Shortcut carries), is POST-only, and `confirm` must
+    repeat the table name. A backup is taken first; if it fails nothing is deleted.
+    Only tables listed in RESETTABLE_TABLES are permitted (HTTP 400 otherwise).
     """
     if table not in RESETTABLE_TABLES:
         raise HTTPException(status_code=400, detail=f"Table '{table}' is not resettable")
-    with get_conn() as conn:
-        conn.execute(f"DELETE FROM [{table}]")
-        conn.commit()
-        logger.warning(f"Table {table} was cleared!")
-    return {"message": f"Table '{table}' cleared successfully"}
-
-
-@router.post("/truncate-resettable", dependencies=[Depends(require_upload_token)])
-def truncate_resettable():
-    """Delete all rows from every resettable table.
-
-    Clears each table in FK-safe order (children before parents) so that
-    FK constraints are not violated even when foreign_keys is ON.
-    Returns the list of tables that were cleared.
-    """
-    # Use DELETION_ORDER so children are deleted before their parents,
-    # then append cascade-only tables (they cascade automatically but we
-    # also clear them explicitly so counts go to zero reliably).
-    ordered = [t for t in DEFAULT_TABLES if t in set(RESETTABLE_TABLES)]
-    # Any resettable tables not in DEFAULT_TABLES come last.
-    remaining = [t for t in RESETTABLE_TABLES if t not in set(ordered)]
-    to_clear = ordered + remaining
-
-    cleared: list[str] = []
-    with get_conn() as conn:
-        for table in to_clear:
+    if confirm != table:
+        raise HTTPException(status_code=400, detail="confirm must repeat the table name")
+    try:
+        backup_path = backup_db(prefix="pre_reset")
+    except Exception:
+        logger.exception("Reset of %s refused: the pre-reset backup failed", table)
+        raise HTTPException(status_code=500, detail="Backup failed; nothing was deleted")
+    try:
+        with get_conn() as conn:
             conn.execute(f"DELETE FROM [{table}]")
-            cleared.append(table)
-        conn.commit()
+            conn.commit()
+    except Exception:
+        logger.exception("Reset of %s failed", table)
+        raise HTTPException(status_code=500, detail="Could not clear the table")
+    logger.warning("Table %s was cleared (backup: %s)", table, backup_path)
+    return {"message": f"Table '{table}' cleared successfully", "backup": str(backup_path)}
 
-    logger.warning("Truncate-all executed: cleared %d tables: %s", len(cleared), cleared)
-    return {"cleared": cleared, "count": len(cleared)}
 
 # ------------------------------------------------
 # Restore from Cloudflare R2

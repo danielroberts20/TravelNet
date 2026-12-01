@@ -3,7 +3,8 @@ auth.py
 ~~~~~~~
 FastAPI dependency functions for bearer-token authentication.
 
-Two tokens are used:
+Tokens used:
+  - ADMIN_TOKEN   — destructive admin routes only (table reset); no Shortcut carries it
   - UPLOAD_TOKEN  — general API token for most protected endpoints
   - OVERLAND_TOKEN — dedicated token for the Overland GPS app endpoints
 
@@ -20,6 +21,8 @@ Usage:
     # Via signature (access token value inside handler):
     async def endpoint(_: None = Depends(require_upload_token)): ...
 """
+
+import hmac
 
 from fastapi import HTTPException, Header, status  # type: ignore
 
@@ -43,6 +46,25 @@ def require_upload_token(authorization: str = Header(None)) -> None:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Unauthorized",
         )
+
+def require_admin_token(authorization: str = Header(None)) -> None:
+    """FastAPI dependency: enforce the ADMIN_TOKEN bearer check on destructive routes.
+
+    Fails closed: with no ADMIN_TOKEN configured the routes are disabled (HTTP 503), never open. The upload token
+    is deliberately not accepted here. The comparison is constant-time.
+    """
+    if not settings.admin_token:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Admin routes are disabled: ADMIN_TOKEN is not set",
+        )
+    expected = f"Bearer {settings.admin_token}"
+    if not authorization or not hmac.compare_digest(authorization.encode(), expected.encode()):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unauthorized",
+        )
+
 
 def require_watchdog_token(authorization: str = Header(...)) -> None:
     if settings.watchdog_token:
