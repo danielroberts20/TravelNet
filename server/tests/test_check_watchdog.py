@@ -126,3 +126,10 @@ def test_recovery_sends_one_note_then_goes_quiet():
 def test_corrupt_state_file_is_treated_as_empty(tmp_path):
     check_watchdog._STATE_FILE.write_text("{nope")
     assert _run(None).call_count == 1
+
+
+def test_flow_pings_the_deadmans_switch_even_right_after_start_up():
+    with patch.object(check_watchdog, "get_server_uptime", return_value=30.0), \
+         patch.object(check_watchdog, "ping_healthcheck") as ping:
+        check_watchdog.check_watchdog_flow.fn()
+    ping.assert_called_once()
