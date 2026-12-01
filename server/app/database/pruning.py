@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -433,6 +433,54 @@ _CASCADE_PARENTS: dict[str, str] = {
     child: info[0] for child, info in _CASCADE_FK_INFO.items()
 }
 
+# Tables the prune API will never touch. They stay in TABLE_CONFIG (the Dashboard's table reset still uses it), but
+# pruning them is destructive in a way a date cutoff cannot express:
+#   photo_metadata  - cascades into photo_files, orphaning the image files on the HDD and losing the upload record
+#   known_places, place_visits, country_transitions, transition_timezone - structural; the trip's spine
+PRUNE_PROTECTED: set[str] = {
+    "photo_metadata", "known_places", "place_visits", "country_transitions", "transition_timezone",
+}
+
+# Operational log tables: safe to trim at any (non-future) cutoff. Every other prunable table holds trip data and
+# may only be pruned with a cutoff before the trip started (pre-trip test data).
+LOG_TABLES: set[str] = {
+    "cron_results", "trigger_log", "log_digest", "watchdog_heartbeat", "power_daily", "weather_fetch_log",
+}
+
+
+def prunable_tables() -> list[str]:
+    """Tables the prune API accepts."""
+    return [t for t in TABLE_CONFIG if t not in PRUNE_PROTECTED]
+
+
+def default_prune_tables() -> list[str]:
+    """The default selection: DEFAULT_TABLES without the protected ones."""
+    return [t for t in DEFAULT_TABLES if t not in PRUNE_PROTECTED]
+
+
+def validate_cutoff(cutoff: str | datetime, tables: Optional[list[str]] = None) -> None:
+    """Raise ValueError if `cutoff` is unsafe for `tables` (default selection if None).
+
+    Never in the future (that would delete everything), and trip-data tables may only be pruned from before
+    the trip started. Log tables are exempt from the second rule.
+    """
+    import config.general as general   # read at call time: the departure date can be overridden at runtime
+
+    when = cutoff if isinstance(cutoff, datetime) else datetime.fromisoformat(str(cutoff).replace("Z", "+00:00"))
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    if when > datetime.now(timezone.utc):
+        raise ValueError("The cutoff is in the future; that would delete every row in the selected tables.")
+    start = general.TRAVEL_START_DATE
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    trip_tables = sorted(t for t in (tables or default_prune_tables()) if t not in LOG_TABLES)
+    if trip_tables and when > start:
+        raise ValueError(
+            f"Trip data can only be pruned with a cutoff before the trip started ({start.date()}). "
+            f"Affected tables: {', '.join(trip_tables)}. Select only log tables to use a later cutoff."
+        )
+
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -465,6 +513,9 @@ def validate_tables(tables: list[str]) -> None:
     unknown = [t for t in tables if t not in TABLE_CONFIG]
     if unknown:
         raise ValueError(f"Unknown table(s): {', '.join(unknown)}")
+    protected = [t for t in tables if t in PRUNE_PROTECTED]
+    if protected:
+        raise ValueError(f"Table(s) cannot be pruned: {', '.join(protected)}")
 
     tables_set = set(tables)
     for child in CASCADE_ONLY:
@@ -493,7 +544,7 @@ def get_prune_counts(
     Results are returned in deletion order.
     """
     if tables is None:
-        tables = DEFAULT_TABLES
+        tables = default_prune_tables()
     validate_tables(tables)
     cutoff_str = _parse_cutoff(cutoff)
 
@@ -547,7 +598,7 @@ def prune_before(
     Returns {table: rows_deleted}. Cascade-only tables return -1.
     """
     if tables is None:
-        tables = DEFAULT_TABLES
+        tables = default_prune_tables()
     validate_tables(tables)
     cutoff_str = _parse_cutoff(cutoff)
 
