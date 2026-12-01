@@ -79,7 +79,7 @@ def flag_tier2_noise(conn) -> int:
         WHERE NOT EXISTS (
             SELECT 1 FROM location_noise n WHERE n.overland_id = o.id
         ) AND o.timestamp > COALESCE(
-            (SELECT datetime(MAX(o2.timestamp), '-5 minutes')
+            (SELECT strftime('%Y-%m-%dT%H:%M:%SZ', MAX(o2.timestamp), '-5 minutes')
             FROM location_overland o2
             INNER JOIN location_noise n ON n.overland_id = o2.id),
             '1970-01-01T00:00:00Z'

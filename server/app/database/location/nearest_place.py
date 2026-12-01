@@ -19,7 +19,7 @@ Two implementations with identical results:
 
 The fast path reproduces the view's rule for dropping shortcuts points
 (a shortcuts row is ignored when an overland row falls inside the same
-datetime(...)±3 minute BETWEEN the view uses) verbatim, so the two paths agree.
+strftime(...)±3 minute BETWEEN the view uses) verbatim, so the two paths agree.
 """
 
 from __future__ import annotations
@@ -58,8 +58,8 @@ NEAREST_PLACE_RANGE_SQL = """
           AND NOT EXISTS (
               SELECT 1 FROM location_overland o2
               WHERE o2.timestamp BETWEEN
-                  datetime(s.timestamp, '-3 minutes') AND
-                  datetime(s.timestamp, '+3 minutes')
+                  strftime('%Y-%m-%dT%H:%M:%SZ', s.timestamp, '-3 minutes') AND
+                  strftime('%Y-%m-%dT%H:%M:%SZ', s.timestamp, '+3 minutes')
           )
     ) u
     ORDER BY
