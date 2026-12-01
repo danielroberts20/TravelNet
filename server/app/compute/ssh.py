@@ -13,6 +13,7 @@ Provides:
 
 import paramiko
 import os
+import socket
 import threading
 from pathlib import Path
 from datetime import datetime, timezone
@@ -63,6 +64,42 @@ def get_ssh_client() -> paramiko.SSHClient:
 
     client.connect(settings.compute_host, **kwargs)
     return client
+
+
+WINDOWS_SHUTDOWN_COMMAND = "shutdown /s /f /t 0"
+
+
+def windows_route_enabled() -> bool:
+    """True when a key for Windows' own OpenSSH service is configured (the route that does not need WSL)."""
+    key = settings.compute_windows_key_path
+    return isinstance(key, str) and bool(key) and Path(key).is_file()
+
+
+def get_windows_ssh_client() -> paramiko.SSHClient:
+    """Connect to Windows' OpenSSH service (not WSL). Key only; host key pinned when a known_hosts file is set."""
+    client = paramiko.SSHClient()
+    known_hosts = settings.compute_known_hosts_path
+    if known_hosts and Path(known_hosts).is_file():
+        client.load_host_keys(known_hosts)
+        client.set_missing_host_key_policy(paramiko.RejectPolicy())
+    else:
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    client.connect(
+        settings.compute_host,
+        port=settings.compute_windows_port,
+        username=settings.compute_windows_username or settings.compute_username,
+        key_filename=settings.compute_windows_key_path,
+        timeout=5, allow_agent=False, look_for_keys=False,
+    )
+    return client
+
+
+def _windows_port_open(timeout: float = 3.0) -> bool:
+    try:
+        with socket.create_connection((settings.compute_host, settings.compute_windows_port), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 def ssh_run(command: str, callback=None) -> threading.Thread:
@@ -124,23 +161,55 @@ def wake_pc():
         _poll_thread = threading.Thread(target=_poll_ssh, daemon=True)
         _poll_thread.start()
 
+    threading.Thread(target=_watch_wake, daemon=True).start()
+
+
+def _watch_wake(sleep=time.sleep) -> None:
+    """After a wake, say so if the PC never becomes reachable (SSH down) instead of failing silently."""
+    deadline = time.monotonic() + max(1, int(settings.compute_wake_alert_minutes)) * 60
+    while time.monotonic() < deadline:
+        if pc_active:
+            return
+        sleep(10)
+    if pc_active:
+        return
+    if windows_route_enabled() and _windows_port_open():
+        body = "Windows is up but WSL/SSH is not answering. Start Ubuntu (WSL) on the PC."
+    else:
+        body = "The PC did not become reachable after the wake. Check it is plugged in and Wake-on-LAN is on."
+    send_notification(title="💻  PC not reachable", body=body)
+
 
 def is_pc_active() -> bool:
     return pc_active
 
 
 def shutdown_pc(callback=None) -> threading.Thread:
+    """Shut the PC down: through WSL first (stops the Docker containers cleanly), then, if WSL's SSH is not
+    reachable, straight through Windows' own OpenSSH service (when COMPUTE_WINDOWS_KEY_PATH is set)."""
     def _run():
-        client = get_ssh_client()
-        try:
-            client.exec_command(
-                "docker ps -q | xargs -r docker stop; /mnt/c/Windows/System32/shutdown.exe /s /f /t 0",
-                get_pty=False
-            )
-            time.sleep(2)  # give it a moment to fire before closing
-        finally:
-            client.close()
         global pc_active
+        try:
+            client = get_ssh_client()
+        except Exception as exc:
+            if not windows_route_enabled():
+                raise
+            logging.getLogger(__name__).warning("WSL shutdown route unreachable (%s); trying Windows SSH", exc)
+            win = get_windows_ssh_client()
+            try:
+                win.exec_command(WINDOWS_SHUTDOWN_COMMAND, get_pty=False)
+                time.sleep(2)
+            finally:
+                win.close()
+        else:
+            try:
+                client.exec_command(
+                    "docker ps -q | xargs -r docker stop; /mnt/c/Windows/System32/shutdown.exe /s /f /t 0",
+                    get_pty=False
+                )
+                time.sleep(2)  # give it a moment to fire before closing
+            finally:
+                client.close()
         pc_active = False
         if callback:
             callback("", "")
