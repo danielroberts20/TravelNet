@@ -21,7 +21,7 @@ def get_closest_lat_lon_by_timestamp(cursor, timestamp: str) -> tuple[Optional[f
         SELECT latitude, longitude
         FROM location_unified
         WHERE timestamp <= ?
-        AND timestamp >= datetime(?, '-15 minutes')
+        AND timestamp >= strftime('%Y-%m-%dT%H:%M:%SZ', ?, '-15 minutes')
         ORDER BY timestamp DESC
         LIMIT 1;
     """, (timestamp, timestamp)).fetchone()

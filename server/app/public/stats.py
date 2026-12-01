@@ -171,9 +171,8 @@ def _fetchone(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> int:
     return row[0] if row and row[0] is not None else 0
 
 
-# location_unified is a UNION view: COUNT(*) over it scans ~500k rows (~2.5s on the Pi).
-# This endpoint is public and unauthenticated, so cache the result rather than
-# letting every request pay that cost.
+# Counting ~500k rows is not free on the Pi. This endpoint is public and unauthenticated, so cache the
+# result rather than letting every request pay that cost.
 _DB_STATS_TTL_SECS = 300
 _db_stats_cache: dict = {"at": 0.0, "value": None}
 _db_stats_lock = threading.Lock()
@@ -200,10 +199,10 @@ def _query_db_stats() -> dict:
     """
     try:
         with get_conn() as conn:
-            gps_points = _fetchone(
-                conn,
-                "SELECT COUNT(*) FROM location_unified"
-            )
+            # Every stored point from both sources. (location_unified leaves out Shortcuts points that duplicate an
+            # Overland one, so its count is lower and it scans ~500k rows.)
+            gps_points = (_fetchone(conn, "SELECT COUNT(*) FROM location_overland")
+                          + _fetchone(conn, "SELECT COUNT(*) FROM location_shortcuts"))
             health_records = _fetchone(
                 conn,
                 "SELECT COUNT(*) FROM health_quantity"

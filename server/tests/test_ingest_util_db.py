@@ -52,55 +52,55 @@ class TestGetClosestLatLonByTimestamp:
 
     def test_returns_lat_lon_for_recent_point(self, db):
         # Point 5 minutes before target
-        _insert(db, "2024-06-15 09:00:00", 51.5074, -0.1278)
+        _insert(db, "2024-06-15T09:00:00Z", 51.5074, -0.1278)
         cur = db.cursor()
-        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15 09:05:00")
+        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15T09:05:00Z")
         assert lat == pytest.approx(51.5074)
         assert lon == pytest.approx(-0.1278)
 
     def test_returns_none_none_when_no_point_in_window(self, db):
         # Point is 20 minutes before — outside 15-min window
-        _insert(db, "2024-06-15 08:40:00", 51.5074, -0.1278)
+        _insert(db, "2024-06-15T08:40:00Z", 51.5074, -0.1278)
         cur = db.cursor()
-        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15 09:00:00")
+        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15T09:00:00Z")
         assert lat is None
         assert lon is None
 
     def test_returns_most_recent_when_multiple_qualify(self, db):
         # Two points within the window — most recent should win
-        _insert(db, "2024-06-15 08:50:00", 51.0, -0.1)
-        _insert(db, "2024-06-15 08:55:00", 52.0, -0.2)  # more recent
+        _insert(db, "2024-06-15T08:50:00Z", 51.0, -0.1)
+        _insert(db, "2024-06-15T08:55:00Z", 52.0, -0.2)  # more recent
         cur = db.cursor()
-        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15 09:00:00")
+        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15T09:00:00Z")
         assert lat == pytest.approx(52.0)
         assert lon == pytest.approx(-0.2)
 
     def test_point_at_target_timestamp_included(self, db):
-        _insert(db, "2024-06-15 09:00:00", 48.8566, 2.3522)
+        _insert(db, "2024-06-15T09:00:00Z", 48.8566, 2.3522)
         cur = db.cursor()
-        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15 09:00:00")
+        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15T09:00:00Z")
         assert lat == pytest.approx(48.8566)
         assert lon == pytest.approx(2.3522)
 
     def test_point_exactly_at_15min_boundary_included(self, db):
         # Exactly 15 minutes before: datetime(target, '-15 minutes') = boundary
-        _insert(db, "2024-06-15 08:45:00", 10.0, 20.0)
+        _insert(db, "2024-06-15T08:45:00Z", 10.0, 20.0)
         cur = db.cursor()
-        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15 09:00:00")
+        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15T09:00:00Z")
         assert lat == pytest.approx(10.0)
         assert lon == pytest.approx(20.0)
 
     def test_empty_table_returns_none_none(self, db):
         cur = db.cursor()
-        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15 09:00:00")
+        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15T09:00:00Z")
         assert lat is None
         assert lon is None
 
     def test_future_point_excluded(self, db):
         # Point after the target timestamp — not returned (WHERE timestamp <= target)
-        _insert(db, "2024-06-15 09:05:00", 51.5, -0.1)
+        _insert(db, "2024-06-15T09:05:00Z", 51.5, -0.1)
         cur = db.cursor()
-        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15 09:00:00")
+        lat, lon = get_closest_lat_lon_by_timestamp(cur, "2024-06-15T09:00:00Z")
         assert lat is None
         assert lon is None
 

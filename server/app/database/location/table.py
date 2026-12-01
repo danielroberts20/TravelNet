@@ -77,10 +77,17 @@ class LocationShortcutsTable(BaseTable[LocationRecord]):
             """)
 
     def init_unified_view(self) -> None:
-        """Create the location_unified view merging Overland and Shortcuts sources."""
+        """(Re)create the location_unified view merging Overland and Shortcuts sources.
+
+        Re-created on every start inside one transaction, so a corrected definition replaces the stored one and
+        readers never see the view missing. A Shortcuts point is left out only when an Overland point lies within
+        3 minutes; both sources stay stored in full in their own tables.
+        """
         with get_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DROP VIEW IF EXISTS location_unified")
             conn.execute("""
-                CREATE VIEW IF NOT EXISTS location_unified AS
+                CREATE VIEW location_unified AS
                 SELECT
                     'overland'            AS source,
                     o.id                  AS source_id,
@@ -115,8 +122,8 @@ class LocationShortcutsTable(BaseTable[LocationRecord]):
                 WHERE NOT EXISTS (
                     SELECT 1 FROM location_overland o
                     WHERE o.timestamp BETWEEN
-                        datetime(s.timestamp, '-3 minutes') AND
-                        datetime(s.timestamp, '+3 minutes')
+                        strftime('%Y-%m-%dT%H:%M:%SZ', s.timestamp, '-3 minutes') AND
+                        strftime('%Y-%m-%dT%H:%M:%SZ', s.timestamp, '+3 minutes')
                 )
 
                 ORDER BY timestamp ASC;

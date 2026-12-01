@@ -34,8 +34,8 @@ CREATE VIEW location_unified AS
     FROM location_shortcuts s
     WHERE NOT EXISTS (
         SELECT 1 FROM location_overland o
-        WHERE o.timestamp BETWEEN datetime(s.timestamp, '-3 minutes')
-                              AND datetime(s.timestamp, '+3 minutes'))
+        WHERE o.timestamp BETWEEN strftime('%Y-%m-%dT%H:%M:%SZ', s.timestamp, '-3 minutes')
+                              AND strftime('%Y-%m-%dT%H:%M:%SZ', s.timestamp, '+3 minutes'))
     ORDER BY timestamp ASC;
 CREATE TABLE transactions (id TEXT, source TEXT, currency TEXT, timestamp TEXT, place_id INTEGER);
 CREATE TABLE health_quantity (id INTEGER PRIMARY KEY, timestamp TEXT, place_id INTEGER);
