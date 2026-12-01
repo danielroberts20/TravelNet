@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     # --- Power Consumption ---
     shelly_ip: str = Field(alias="SHELLY_IP")
     watchdog_maintenance_url: str = Field(alias="WATCHDOG_MAINTENANCE_URL")
+    # Bearer token for the Watchdog's control routes (its WATCHDOG_ADMIN_TOKEN); the shutdown ping needs it.
+    watchdog_admin_token: Optional[str] = Field(default=None, alias="WATCHDOG_ADMIN_TOKEN")
 
     # --- SMTP / email alerts ---
     smtp_host: str = Field(alias="ALERT_SMTP_HOST")
