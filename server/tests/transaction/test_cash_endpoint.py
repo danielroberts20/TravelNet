@@ -10,13 +10,20 @@ from fastapi.testclient import TestClient
 
 from conftest import db, row_count
 from conftest import app
+from auth import require_upload_token
 
 @pytest.fixture
 def client(db):
-    with patch("upload.transaction.router.get_conn", return_value=db), \
-         patch("upload.transaction.router.convert_to_gbp", return_value=-15.0):
-        with TestClient(app) as c:
-            yield c
+    # The route requires the upload token; these tests are about the endpoint's behaviour, so bypass it.
+    # (Authentication itself is tested in tests/test_upload_auth_routes.py.)
+    app.dependency_overrides[require_upload_token] = lambda: None
+    try:
+        with patch("upload.transaction.router.get_conn", return_value=db), \
+             patch("upload.transaction.router.convert_to_gbp", return_value=-15.0):
+            with TestClient(app) as c:
+                yield c
+    finally:
+        app.dependency_overrides.pop(require_upload_token, None)
 
 
 # ---------------------------------------------------------------------------

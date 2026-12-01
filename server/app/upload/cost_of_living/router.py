@@ -2,13 +2,15 @@
 upload/cost_of_living/router.py
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Upload endpoint for cost_of_living rows.
-Intended for admin use via the Dashboard form — no auth required
-(Dashboard is Tailscale-only).
+Intended for admin use via the Dashboard form. Requires the upload token (the Dashboard sends it); the API is
+also reachable from the internet, so the network is not an access control.
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, field_validator, model_validator
 from typing import Optional
+
+from auth import require_upload_token
 
 from database.connection import get_conn
 
@@ -155,7 +157,7 @@ SQL_UPSERT = """
 """
 
 
-@router.post("", response_model=CostOfLivingResponse)
+@router.post("", response_model=CostOfLivingResponse, dependencies=[Depends(require_upload_token)])
 def upload_cost_of_living(entry: CostOfLivingEntry) -> CostOfLivingResponse:
     with get_conn() as conn:
         existing = conn.execute(

@@ -80,6 +80,7 @@ services:
       TREVOR_URL:            "${TREVOR_URL}"
       TREVOR_API_KEY:        "${TREVOR_API_KEY}"
       WATCHDOG_IP: "${WATCHDOG_IP}"
+      WATCHDOG_ADMIN_TOKEN: "${WATCHDOG_ADMIN_TOKEN:-}"
       PREFECT_API_URL: "http://prefect-server:4200/api"   # was the app.py default (Tailscale hostname)
       PREFECT_UI_URL:  "http://travelnet.tail186ff8.ts.net:4200"   # browser-facing link; change when Tailscale is retired
       PREFECT_API_AUTH_STRING: "${PREFECT_API_AUTH_STRING:-}"   # Prefect server HTTP Basic credentials ("user:password")
