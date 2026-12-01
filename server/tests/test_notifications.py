@@ -349,3 +349,33 @@ class TestBuildBody:
             metrics=[],
         )
         assert "Traceback" not in body
+
+
+# --- Pushcut: timeout + secret never logged ---
+
+import logging
+import requests
+from unittest.mock import patch as _patch
+import notifications as _n
+
+SECRET_URL = "https://api.pushcut.io/SECRETKEY123/notifications/Thing"
+
+
+def test_pushcut_calls_have_a_timeout():
+    with _patch.object(_n.requests, "post") as post:
+        post.return_value.json.return_value = {}
+        _n._trigger_notification(SECRET_URL, "t", "b")
+        _n._warn_error_notification("b", True)
+    for call in post.call_args_list:
+        assert call.kwargs.get("timeout") == _n.PUSHCUT_TIMEOUT_S
+
+
+def test_failed_notification_never_logs_the_url(caplog):
+    err = requests.exceptions.ConnectionError(f"HTTPSConnectionPool: Max retries exceeded with url: {SECRET_URL}")
+    with _patch.object(_n.requests, "post", side_effect=err), caplog.at_level(logging.DEBUG):
+        _n._trigger_notification(SECRET_URL, "t", "b")
+        with _patch.object(_n.settings, "warning_notification", SECRET_URL):
+            _n._warn_error_notification("b", True)
+    assert "failed to fire" in caplog.text
+    assert "SECRETKEY123" not in caplog.text
+    assert "ConnectionError" in caplog.text
