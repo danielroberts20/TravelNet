@@ -413,7 +413,7 @@ def fetch_and_store_all_weather(
     }
 
 
-@flow(name="Get Weather", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Get Weather", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def get_weather_flow():
     logger = get_run_logger()
     today      = date.today()

@@ -84,7 +84,7 @@ def backfill_null_gbp() -> dict:
         return {"backfilled": backfilled, "still_null": len(still_null)}
 
 
-@flow(name="Backfill GBP", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Backfill GBP", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def backfill_gbp_flow():
     result = backfill_null_gbp()
     record_flow_result(result)

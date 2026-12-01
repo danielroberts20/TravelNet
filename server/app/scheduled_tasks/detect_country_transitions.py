@@ -178,7 +178,7 @@ def run_country_transition_detection() -> dict:
     return results
 
 
-@flow(name="Detect Country Transitions", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Detect Country Transitions", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def detect_country_transitions_flow():
     result = run_country_transition_detection()
     record_flow_result(result)

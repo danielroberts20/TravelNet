@@ -57,7 +57,7 @@ def backup_fx(response: dict, path) -> str:
     return str(path)
 
 
-@flow(name="Get FX", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Get FX", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def get_fx_flow(date: datetime | None = None):
     if date is None:
         date = datetime.now(timezone.utc) - timedelta(days=2)

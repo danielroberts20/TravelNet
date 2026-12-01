@@ -125,7 +125,7 @@ def insert_detected_flights(candidates: list[dict]) -> dict:
     return {"detected": len(candidates), "inserted": inserted}
 
 
-@flow(name="Detect Flights", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Detect Flights", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def detect_flights_flow():
     logger = get_run_logger()
     candidates = detect_flight_gaps()

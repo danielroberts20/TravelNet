@@ -136,7 +136,7 @@ def analyze_db() -> None:
     logger.info("ANALYZE complete")
 
 
-@flow(name="Backup DB", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Backup DB", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def backup_db_flow(prefix: str | None = None, suffix: str | None = None):
     require_sentinel(DATABASE_BACKUP_DIR.parent)   # the backups folder must be the real external drive
     snapshot = create_db_snapshot(prefix, suffix)

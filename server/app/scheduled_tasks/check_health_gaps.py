@@ -159,7 +159,7 @@ def recover_gaps_from_phone() -> dict:
 # Flow
 # ---------------------------------------------------------------------------
 
-@flow(name="Check Health Gaps", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Check Health Gaps", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def check_health_gaps_flow() -> dict:
     """Daily health monitor: upload recency, then persistent gap detection."""
     recency = check_health_upload_recency()

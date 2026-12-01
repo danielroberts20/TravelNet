@@ -137,7 +137,7 @@ PI_DOMAIN = Domain(
 
 @flow(
     name="Compute Daily Summary — Pi",
-    on_failure=[notify_on_completion], on_completion=[log_on_success]
+    on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success]
 )
 def compute_pi_flow(local_date: str) -> dict:
     logger = get_run_logger()

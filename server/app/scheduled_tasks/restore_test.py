@@ -139,7 +139,7 @@ def run_restore_test(work: Path, key_path: str, live_db: Path) -> dict:
     }
 
 
-@flow(name="Restore Test", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Restore Test", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def restore_test_flow():
     with tempfile.TemporaryDirectory(dir=DATA_DIR) as tmp:
         result = run_restore_test(Path(tmp), settings.age_key_path, Path(DB_FILE))

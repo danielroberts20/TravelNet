@@ -179,7 +179,7 @@ async def _schedule_notify_run(when: datetime, parameters: dict) -> None:
             deployment_id=target.id, parameters=parameters, state=Scheduled(scheduled_time=when))
 
 
-@flow(name="Schedule Journal Reminder", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Schedule Journal Reminder", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 async def journal_reminder_schedule_flow() -> dict:
     logger = get_run_logger()
     now_utc = datetime.now(timezone.utc)
@@ -201,7 +201,7 @@ async def journal_reminder_schedule_flow() -> dict:
     return result
 
 
-@flow(name=NOTIFY_DEPLOYMENT_NAME, on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name=NOTIFY_DEPLOYMENT_NAME, on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def journal_reminder_notify_flow(mode: str = "daily", planned_at: str = "1970-01-01T00:00:00Z") -> dict:
     """Fires at the time chosen by the schedule flow. No cron: only created on demand."""
     logger = get_run_logger()

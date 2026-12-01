@@ -203,7 +203,7 @@ def run_timezone_transition_detection() -> dict:
     return results
 
 
-@flow(name="Detect Timezone Transitions", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Detect Timezone Transitions", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def detect_timezone_transitions_flow():
     result = run_timezone_transition_detection()
     record_flow_result(result)

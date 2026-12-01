@@ -157,7 +157,7 @@ def backfill_all_places() -> dict:
     return result
 
 
-@flow(name="Backfill Place", on_failure=[notify_on_completion], on_completion=[log_on_success])
+@flow(name="Backfill Place", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def backfill_place_flow():
     result = backfill_all_places()
     record_flow_result(result)
