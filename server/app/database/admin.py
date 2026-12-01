@@ -18,7 +18,7 @@ from database.connection import backup_db, get_conn
 from database.pruning import (
     CASCADE_ONLY, DEFAULT_TABLES, TABLE_CONFIG,
     _CASCADE_PARENTS,
-    get_prune_counts, prune_before, validate_tables,
+    default_prune_tables, get_prune_counts, prunable_tables, prune_before, validate_cutoff, validate_tables,
 )
 from config.settings import settings
 
@@ -62,11 +62,11 @@ async def get_resettable_tables():
 async def prune_tables_list():
     """Return the tables eligible for pruning and their cascade relationships."""
     return {
-        "tables":          list(TABLE_CONFIG.keys()),
+        "tables":          prunable_tables(),
         "cascade_only":    list(CASCADE_ONLY),
         "pre_delete":      [],
         "cascade_parents": _CASCADE_PARENTS,
-        "default":         DEFAULT_TABLES,
+        "default":         default_prune_tables(),
     }
 
 
@@ -74,20 +74,28 @@ async def prune_tables_list():
 def prune_preview(req: PruneRequest):
     """Return row counts that would be deleted — no data is modified."""
     try:
+        validate_tables(req.tables or default_prune_tables())
+        validate_cutoff(req.cutoff, req.tables)
         with get_conn(read_only=True) as conn:
             counts = get_prune_counts(conn, req.cutoff, req.tables)
         return {"counts": counts}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("Prune preview failed")
+        raise HTTPException(status_code=500, detail="Prune preview failed")
 
 
-@router.post("/prune/execute", dependencies=[Depends(require_upload_token)])
+@router.post("/prune/execute", dependencies=[Depends(require_admin_token)])
 def prune_execute(req: PruneRequest):
-    """Create a pre-prune backup then delete rows older than cutoff."""
+    """Create a pre-prune backup then delete rows older than cutoff.
+
+    Needs the admin token. The cutoff may not be in the future, and trip data may only be pruned from before the
+    trip started (log tables are exempt). Protected tables (photos, places, transitions) are refused.
+    """
     try:
-        validate_tables(req.tables or DEFAULT_TABLES)
+        validate_tables(req.tables or default_prune_tables())
+        validate_cutoff(req.cutoff, req.tables)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -100,8 +108,9 @@ def prune_execute(req: PruneRequest):
             f"deleted={deleted}, backup={backup_path}"
         )
         return {"deleted": deleted, "backup": str(backup_path)}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("Prune failed")
+        raise HTTPException(status_code=500, detail="Prune failed; see the server log")
 
 
 @router.get("/download", dependencies=[Depends(require_upload_token)])
