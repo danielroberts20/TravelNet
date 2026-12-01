@@ -221,7 +221,7 @@ class CashTransactionResponse(BaseModel):
     message: str
 
 
-@router.post("/cash", response_model=CashTransactionResponse)
+@router.post("/cash", response_model=CashTransactionResponse, dependencies=[Depends(require_upload_token)])
 async def add_cash_transaction(tx: CashTransactionRequest):
     """
     Manually log a cash transaction in any currency.
@@ -272,7 +272,7 @@ async def add_cash_transaction(tx: CashTransactionRequest):
             conn.commit()
         except Exception as e:
             logger.error(f"Cash insert error: {e}")
-            raise HTTPException(status_code=500, detail=f"DB error: {e}")
+            raise HTTPException(status_code=500, detail="Could not store the transaction")
 
     currency_symbol = numbers.get_currency_symbol(tx.currency, locale="en_GB")
     send_notification(
