@@ -1,0 +1,11 @@
+# Fires restore-db.service when the API writes a restore request (after you confirm in the Dashboard).
+# Install: see restore-db.service.
+[Unit]
+Description=Watch for a database restore request
+
+[Path]
+PathExists=/mnt/ssd/docker/services/travelnet/data/restore/request.txt
+Unit=restore-db.service
+
+[Install]
+WantedBy=multi-user.target

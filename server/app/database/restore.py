@@ -1,161 +1,135 @@
+"""
+Staging and requesting a database restore (the API half; the swap itself is scripts/restore_db_host.sh).
+
+The API never replaces the live database. It downloads, decrypts and verifies a backup, saves it as
+``<data>/restore/staged.db`` (on the same filesystem as travel.db, so the host can rename it into place),
+lets you compare it with the live database, and — after an explicit confirmation — writes a request file.
+A host-side systemd unit watches for that file and does the stop / snapshot / swap / restart / rollback.
+
+Files in the restore directory:
+    staged.db        the verified backup waiting to be restored
+    staged.json      what it is: backup name, sha256, when it was staged
+    request.txt      written on confirmation: ``sha256=<hex>`` and ``requested_at=<epoch>`` (plain lines, so the
+                     root-run script can parse it with strict patterns)
+    status.json      written by the host script: running | ok | rolled_back | failed | rejected
+    pre_restore_*/   the previous database, kept whole by every restore (the undo)
+"""
+import hashlib
+import json
 import os
-import signal
-import shutil
 import sqlite3
-import subprocess
-import tempfile
+import time
 from pathlib import Path
-from typing import Generator
+from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
-from fastapi.responses import StreamingResponse
+from config.general import DATA_DIR
 
-from app.auth import require_upload_token
-from app.config.settings import settings
-from app.config.general import DB_FILE
-
-router = APIRouter()
+RESTORE_DIR = DATA_DIR / "restore"
+STAGED_MAX_AGE_S = 3600          # a staged backup older than this must be staged again
+SHRINK_WARN_RATIO = 0.5          # warn when a table in the backup has under half the live rows
+MIN_ROWS_FOR_WARNING = 100
 
 
-def _sse(message: str, level: str = "info") -> str:
-    return f"data: {level}|{message}\n\n"
+class RestoreError(Exception):
+    """A restore step was refused; the message is safe to show to the user."""
 
 
-@router.get("/list", dependencies=[Depends(require_upload_token)])
-def list_r2_backups():
-    """List .db.age backups available in Cloudflare R2."""
+def staged_path(d: Optional[Path] = None) -> Path:
+    d = d or RESTORE_DIR
+    return d / "staged.db"
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def row_counts(db_path: Path) -> dict[str, int]:
+    """Row count per table, opened read-only (never creates -wal/-shm next to a database it only inspects)."""
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
-        result = subprocess.run(
-            ["rclone", "ls", f"{settings.rclone_remote}:{settings.rclone_bucket}"],
-            capture_output=True, text=True, timeout=30
-        )
-        if result.returncode != 0:
-            return {"error": result.stderr.strip(), "backups": []}
+        names = [r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+        return {n: conn.execute(f"SELECT COUNT(*) FROM [{n}]").fetchone()[0] for n in names}
+    finally:
+        conn.close()
 
-        backups = []
-        for line in result.stdout.splitlines():
-            parts = line.strip().split(None, 1)
-            if len(parts) == 2 and parts[1].endswith(".db.age"):
-                size_bytes, filename = parts
-                backups.append({
-                    "filename": filename.strip(),
-                    "size_bytes": int(size_bytes),
-                })
 
-        return {
-            "backups": sorted(backups, key=lambda x: x["filename"], reverse=True)
-        }
+def compare_counts(staged: dict[str, int], live: dict[str, int]) -> tuple[list[dict], list[str]]:
+    """Side-by-side rows plus plain-language warnings for anything that looks like going backwards."""
+    rows, warnings = [], []
+    for table in sorted(set(staged) | set(live)):
+        s, l = staged.get(table), live.get(table)
+        rows.append({"table": table, "staged": s, "live": l, "delta": None if s is None or l is None else s - l})
+        if s is None and (l or 0) > 0:
+            warnings.append(f"{table} is not in the backup (live has {l:,} rows)")
+        elif l is not None and l >= MIN_ROWS_FOR_WARNING and s is not None and s < l * SHRINK_WARN_RATIO:
+            warnings.append(f"{table}: backup has {s:,} rows, live has {l:,}")
+    return rows, warnings
 
+
+def save_meta(meta: dict, d: Optional[Path] = None) -> None:
+    d = d or RESTORE_DIR
+    tmp = d / "staged.json.tmp"
+    tmp.write_text(json.dumps(meta))
+    os.replace(tmp, d / "staged.json")
+
+
+def load_meta(d: Optional[Path] = None) -> Optional[dict]:
+    d = d or RESTORE_DIR
+    try:
+        return json.loads((d / "staged.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def request_pending(d: Optional[Path] = None) -> bool:
+    d = d or RESTORE_DIR
+    return (d / "request.txt").exists()
+
+
+def read_status(d: Optional[Path] = None) -> Optional[dict]:
+    d = d or RESTORE_DIR
+    try:
+        return json.loads((d / "status.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def discard_staged(d: Optional[Path] = None) -> None:
+    d = d or RESTORE_DIR
+    if request_pending(d):
+        raise RestoreError("A restore is already requested and cannot be discarded now")
+    for name in ("staged.db", "staged.json"):
+        try:
+            (d / name).unlink()
+        except FileNotFoundError:
+            pass
+
+
+def request_restore(d: Optional[Path] = None, now: Optional[float] = None) -> dict:
+    """Validate the staged backup and write the request that the host script acts on. Raises RestoreError."""
+    d = d or RESTORE_DIR
+    now = time.time() if now is None else now
+    staged, meta = staged_path(d), load_meta(d)
+    if request_pending(d):
+        raise RestoreError("A restore is already requested")
+    if not meta or not staged.is_file() or staged.is_symlink():
+        raise RestoreError("Nothing is staged; stage a backup first")
+    if now - float(meta.get("staged_at", 0)) > STAGED_MAX_AGE_S:
+        raise RestoreError("The staged backup is more than an hour old; stage it again")
+    digest = sha256_file(staged)
+    if digest != meta.get("sha256"):
+        raise RestoreError("The staged file does not match what was staged; stage it again")
+    tmp = d / "request.tmp"
+    tmp.write_text(f"sha256={digest}\nrequested_at={int(now)}\n")
+    # status.json from an earlier restore would be misread as this one's result
+    try:
+        (d / "status.json").unlink()
     except FileNotFoundError:
-        return {"error": "rclone not found in container", "backups": []}
-    except subprocess.TimeoutExpired:
-        return {"error": "rclone timed out listing R2", "backups": []}
-
-
-def _restore_stream(filename: str, live: bool) -> Generator[str, None, None]:
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-        encrypted = tmp_path / filename
-        decrypted = tmp_path / filename.removesuffix(".age")
-
-        # Step 1: Download
-        yield _sse(f"── Step 1: Downloading {filename} from R2…")
-        r = subprocess.run(
-            ["rclone", "copy",
-             f"{settings.rclone_remote}:{settings.rclone_bucket}/{filename}",
-             str(tmp_path)],
-            capture_output=True, text=True, timeout=120
-        )
-        if r.returncode != 0:
-            yield _sse(f"✗ Download failed: {r.stderr.strip()}", "error")
-            return
-        yield _sse("    ✓ Downloaded")
-
-        # Step 2: Decrypt
-        yield _sse("── Step 2: Decrypting…")
-        r = subprocess.run(
-            ["age", "--decrypt", "-i", settings.age_key_path,
-             "-o", str(decrypted), str(encrypted)],
-            capture_output=True, text=True, timeout=60
-        )
-        if r.returncode != 0:
-            yield _sse(f"✗ Decryption failed: {r.stderr.strip()}", "error")
-            return
-        yield _sse("    ✓ Decrypted")
-
-        # Step 3: Integrity check
-        yield _sse("── Step 3: Integrity check…")
-        try:
-            conn = sqlite3.connect(str(decrypted))
-            row = conn.execute("PRAGMA integrity_check;").fetchone()
-            conn.close()
-            if row[0] != "ok":
-                yield _sse(f"✗ Integrity check FAILED: {row[0]}", "error")
-                return
-            yield _sse("    ✓ Integrity check passed")
-        except Exception as e:
-            yield _sse(f"✗ Integrity check error: {e}", "error")
-            return
-
-        # Step 4: Row counts
-        yield _sse("── Step 4: Row counts…")
-        try:
-            conn = sqlite3.connect(str(decrypted))
-            tables = [r[0] for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;"
-            ).fetchall()]
-            for table in tables:
-                count = conn.execute(
-                    f"SELECT COUNT(*) FROM [{table}];"
-                ).fetchone()[0]
-                yield _sse(f"    {table:<35} {count:>8,} rows")
-            conn.close()
-        except Exception as e:
-            yield _sse(f"✗ Row count error: {e}", "error")
-            return
-
-        yield _sse("── Backup looks healthy.")
-        yield _sse("")
-
-        if not live:
-            yield _sse(
-                "ℹ  Dry run complete. No changes made to the live database.",
-                "success"
-            )
-            return
-
-        # Step 5: Replace live database
-        yield _sse("── Step 5: Replacing live database…")
-        try:
-            # Checkpoint WAL before replacement so the copy is clean
-            live_conn = sqlite3.connect(str(DB_FILE))
-            live_conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-            live_conn.close()
-            shutil.copy2(str(decrypted), str(DB_FILE))
-            yield _sse("    ✓ Database replaced")
-        except Exception as e:
-            yield _sse(f"✗ Replace failed: {e}", "error")
-            return
-
-        yield _sse("── Step 6: Restarting ingest service…")
-        yield _sse(
-            "    Connection will drop. Wait ~1 minute then reload the Dashboard.",
-            "success"
-        )
-
-        # SIGTERM triggers uvicorn graceful shutdown;
-        # Docker restart policy brings the container back automatically.
-        os.kill(os.getpid(), signal.SIGTERM)
-
-
-@router.get("/stream", dependencies=[Depends(require_upload_token)])
-def stream_restore(
-    filename: str = Query(...),
-    live: bool = Query(False),
-):
-    """SSE stream for backup restore. Set live=true to replace the live database."""
-    return StreamingResponse(
-        _restore_stream(filename, live),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+        pass
+    os.replace(tmp, d / "request.txt")
+    return {"sha256": digest, "backup": meta.get("filename")}

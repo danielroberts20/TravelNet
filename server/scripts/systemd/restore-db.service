@@ -1,0 +1,15 @@
+# Swaps a staged, verified database into place: stops the services, keeps the old database, swaps, restarts,
+# rolls back if the API does not come back. Triggered by restore-db.path. Runs as root (it controls Docker).
+# Install:
+#   sudo cp /home/dan/services/TravelNet/server/scripts/systemd/restore-db.{path,service} /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now restore-db.path
+# Check:   systemctl status restore-db.path      Logs: journalctl -u restore-db.service
+[Unit]
+Description=Restore the TravelNet database from a staged backup
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/bin/bash /home/dan/services/TravelNet/server/scripts/restore_db_host.sh
+TimeoutStartSec=900

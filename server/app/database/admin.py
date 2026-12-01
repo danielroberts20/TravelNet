@@ -1,11 +1,10 @@
 import logging
 import os
 from pathlib import Path
-import shutil
-import signal
 import sqlite3
 import subprocess
 import tempfile
+import time
 from typing import Generator, Optional
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends, Query
@@ -14,6 +13,7 @@ from pydantic import BaseModel
 
 from config.general import DB_FILE
 from auth import require_admin_token, require_upload_token
+from database import restore
 from database.connection import backup_db, get_conn
 from database.pruning import (
     CASCADE_ONLY, DEFAULT_TABLES, TABLE_CONFIG,
@@ -197,7 +197,7 @@ def list_r2_backups():
         return {"error": "rclone timed out listing R2", "backups": []}
 
 
-def _restore_stream(filename: str, live: bool) -> Generator[str, None, None]:
+def _restore_stream(filename: str, stage: bool) -> Generator[str, None, None]:
     with tempfile.TemporaryDirectory(dir="/data") as tmp:
         tmp_path = Path(tmp)
         
@@ -282,45 +282,103 @@ def _restore_stream(filename: str, live: bool) -> Generator[str, None, None]:
         yield _sse("── Backup looks healthy.")
         yield _sse("")
 
-        if not live:
+        if not stage:
             yield _sse(
                 "ℹ  Dry run complete. No changes made to the live database.",
                 "success"
             )
             return
 
-        # Step 6: Replace live database
-        yield _sse("── Step 6: Replacing live database…")
+        # Step 6: stage. The API never replaces the live database; the host script does, with every service stopped.
+        yield _sse("── Step 6: Staging for restore…")
         try:
-            # Checkpoint WAL before replacement so the copy is clean
-            live_conn = sqlite3.connect(str(DB_FILE))
-            live_conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-            live_conn.close()
-            shutil.copy2(str(db_path), str(DB_FILE))
-            yield _sse("    ✓ Database replaced")
+            if restore.request_pending():
+                yield _sse("✗ A restore is already requested", "error")
+                return
+            restore.RESTORE_DIR.mkdir(parents=True, exist_ok=True)
+            restore.discard_staged()
+            os.replace(db_path, restore.staged_path())      # same filesystem as travel.db: the host renames it in
+            digest = restore.sha256_file(restore.staged_path())
+            restore.save_meta({"filename": filename, "sha256": digest, "staged_at": time.time()})
         except Exception as e:
-            yield _sse(f"✗ Replace failed: {e}", "error")
+            logger.exception("Staging the restore failed")
+            yield _sse(f"✗ Could not stage the backup: {type(e).__name__}", "error")
             return
-
-        yield _sse("── Step 7: Restarting ingest service…")
-        yield _sse(
-            "    Connection will drop. Wait ~1 minute then reload the Dashboard.",
-            "success"
-        )
-
-        # SIGTERM triggers uvicorn graceful shutdown;
-        # Docker restart policy brings the container back automatically.
-        os.kill(os.getpid(), signal.SIGTERM)
+        yield _sse("    ✓ Staged. Compare it with the live database, then confirm to restore.", "success")
 
 
 @router.get("/restore/stream", dependencies=[Depends(require_upload_token)])
-def stream_restore(
-    filename: str = Query(...),
-    live: bool = Query(False),
-):
-    """SSE stream for backup restore. Set live=true to replace the live database."""
+def stream_restore(filename: str = Query(...), live: bool = Query(False)):
+    """SSE stream for a restore DRY RUN (download, decrypt, decompress, integrity check, row counts).
+
+    Never changes the database. `live=true` is no longer accepted here: use POST /restore/stage (admin token).
+    """
+    if live:
+        raise HTTPException(status_code=400, detail="Live restore moved: stage with the admin token, then request it")
     return StreamingResponse(
-        _restore_stream(filename, live),
+        _restore_stream(filename, False),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/restore/stage", dependencies=[Depends(require_admin_token)])
+def stage_restore(filename: str = Query(...)):
+    """SSE stream: the dry run, then save the verified backup as the staged restore (nothing is replaced)."""
+    return StreamingResponse(
+        _restore_stream(filename, True),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/restore/staged", dependencies=[Depends(require_admin_token)])
+def staged_restore():
+    """The staged backup compared with the live database, and any warnings (backup much smaller, tables missing)."""
+    meta = restore.load_meta()
+    if not meta or not restore.staged_path().is_file():
+        return {"staged": None, "pending": restore.request_pending(), "status": restore.read_status()}
+    try:
+        rows, warnings = restore.compare_counts(
+            restore.row_counts(restore.staged_path()), restore.row_counts(Path(DB_FILE)))
+    except Exception:
+        logger.exception("Could not compare the staged backup")
+        raise HTTPException(status_code=500, detail="Could not compare the staged backup")
+    return {
+        "staged": {"filename": meta.get("filename"), "staged_at": meta.get("staged_at"),
+                   "expires_in_s": max(0, int(restore.STAGED_MAX_AGE_S - (time.time() - float(meta.get("staged_at", 0)))))},
+        "comparison": rows, "warnings": warnings,
+        "pending": restore.request_pending(), "status": restore.read_status(),
+    }
+
+
+class RestoreRequest(BaseModel):
+    confirm: str
+
+
+@router.post("/restore/request", dependencies=[Depends(require_admin_token)])
+def request_restore_route(req: RestoreRequest):
+    """Ask the host to swap the staged backup in. The typed confirmation must be RESTORE."""
+    if req.confirm != "RESTORE":
+        raise HTTPException(status_code=400, detail="confirm must be RESTORE")
+    try:
+        result = restore.request_restore()
+    except restore.RestoreError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    logger.warning("Database restore requested from %s", result["backup"])
+    return {"status": "requested", "backup": result["backup"]}
+
+
+@router.delete("/restore/staged", dependencies=[Depends(require_admin_token)])
+def discard_staged_route():
+    try:
+        restore.discard_staged()
+    except restore.RestoreError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "discarded"}
+
+
+@router.get("/restore/status", dependencies=[Depends(require_upload_token)])
+def restore_status():
+    """The outcome of the last host-side restore (state: running | ok | rolled_back | failed | rejected), if any."""
+    return {"pending": restore.request_pending(), "status": restore.read_status()}
