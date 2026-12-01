@@ -287,3 +287,37 @@ def test_cursor_from_forces_an_exact_resume_point_for_repairs(client):
     up(client)
     assert client.get("/upload/photos/cursor?kind=files&start=trip&from=2026-06-11T12:00:00Z").json()["since"] == "2026-06-11T12:00:00Z"
     assert client.get("/upload/photos/cursor?kind=files&from=bogus").status_code == 422
+
+
+# ---- date_created in Shortcuts' own text format ------------------------------------------------------------------------
+
+@pytest.fixture
+def tz_db(tmp_path):
+    path = tmp_path / "tz.db"
+    c = sqlite3.connect(path)
+    c.execute("CREATE TABLE transition_timezone (transitioned_at TEXT, to_tz TEXT)")
+    c.execute("INSERT INTO transition_timezone VALUES ('2026-06-11T00:00:00Z', 'America/New_York')")
+    c.commit(); c.close()
+
+    def get_conn(*a, **k):
+        conn = sqlite3.connect(path); conn.row_factory = sqlite3.Row; return conn
+
+    with patch.object(photos_router, "get_conn", get_conn):
+        yield
+
+
+def test_shortcuts_date_text_is_read_in_the_timezone_of_the_trip(tz_db):
+    # 05:19 on 21 Jul in New York (EDT, UTC-4) is 09:19 UTC
+    assert photos_router._parse_date_field("21 Jul 2026 at 05:19") == "2026-07-21T09:19:00Z"
+    assert photos_router._parse_date_field("21 July 2026 at 05:19:30") == "2026-07-21T09:19:30Z"
+
+
+def test_iso_dates_with_and_without_an_offset(tz_db):
+    assert photos_router._parse_date_field("2026-07-21T05:19:00+01:00") == "2026-07-21T04:19:00Z"
+    assert photos_router._parse_date_field("2026-07-21T09:19:00Z") == "2026-07-21T09:19:00Z"
+    assert photos_router._parse_date_field("2026-07-21T05:19:00") == "2026-07-21T09:19:00Z"   # no offset: trip local time
+
+
+def test_unreadable_date_text_is_still_rejected(tz_db):
+    assert photos_router._parse_date_field("yesterday-ish") is None
+    assert photos_router._parse_date_field("") is None

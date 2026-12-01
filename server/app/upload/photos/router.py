@@ -95,13 +95,52 @@ def _parse_taken_at(item: PhotoItem) -> str | None:
     # 2. date_created / taken_at from Shortcuts — carries tz offset, used for Snapchat etc.
     for ts in (item.date_created, item.taken_at):
         if ts:
-            try:
-                dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                return dt.astimezone(dt_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            except ValueError:
-                continue
+            utc = _parse_date_field(ts)
+            if utc:
+                return utc
 
     return None
+
+
+# Shortcuts' own date text (when the Format Date step is missing or set to a "style"), e.g. "21 Jul 2026 at 05:19".
+_NAIVE_FORMATS = ("%d %b %Y at %H:%M:%S", "%d %b %Y at %H:%M", "%d %B %Y at %H:%M:%S", "%d %B %Y at %H:%M",
+                  "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M")
+
+
+def _naive_local_to_utc(naive: "datetime") -> str:
+    """A wall-clock time with no offset: read it in the timezone the trip was in at that moment."""
+    from datetime import timezone as dt_timezone
+    from database.journal import timing
+    try:
+        with get_conn(read_only=True) as conn:
+            transitions = timing.load_transitions(conn)
+    except Exception:
+        transitions = []
+    tz = timing.tz_at(transitions, naive.replace(tzinfo=dt_timezone.utc))
+    guess = naive.replace(tzinfo=tz).astimezone(dt_timezone.utc)
+    tz = timing.tz_at(transitions, guess)          # re-check: the guess may sit across a transition
+    return naive.replace(tzinfo=tz).astimezone(dt_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_date_field(ts: str) -> str | None:
+    """ISO 8601 (with or without offset) or Shortcuts' own date text -> UTC 'Z' string, else None."""
+    from datetime import datetime, timezone as dt_timezone
+    text = ts.strip()
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        dt = None
+        for fmt in _NAIVE_FORMATS:
+            try:
+                dt = datetime.strptime(text, fmt)
+                break
+            except ValueError:
+                continue
+        if dt is None:
+            return None
+    if dt.tzinfo is None:
+        return _naive_local_to_utc(dt)
+    return dt.astimezone(dt_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _resolve_source_app(item: PhotoItem) -> str | None:
