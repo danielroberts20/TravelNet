@@ -11,6 +11,7 @@ from pathlib import Path
 
 from prefect import flow, get_run_logger
 
+from backup_safety import quick_check
 from config.general import DB_FILE
 from config.settings import settings
 from notifications import notify_on_completion, log_on_success, record_flow_result
@@ -41,6 +42,12 @@ def _snapshot_db(dest: Path) -> None:
     src_conn.backup(dst_conn)
     dst_conn.close()
     src_conn.close()
+
+
+def _require_key_file(key_path: str) -> None:
+    """The key is a single-file bind mount; if the drive is missing Docker makes it an empty directory."""
+    if not Path(key_path).is_file():
+        raise RuntimeError("Backup key is missing or not a file: the external drive may be unmounted")
 
 
 def _verify_backup(path: Path) -> int:
@@ -141,6 +148,7 @@ def cloudflare_backup_db_flow(
     verify: bool = False
 ):
     logger = get_run_logger()
+    _require_key_file(settings.age_key_path)
 
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     parts = [p for p in [prefix, timestamp, suffix] if p]
@@ -159,7 +167,8 @@ def cloudflare_backup_db_flow(
         snapshot_size_mb = snapshot_path.stat().st_size / 1_048_576
         logger.info("Snapshot size: %.1f MB", snapshot_size_mb)
 
-        # Step 2 — verify snapshot before compressing
+        # Step 2 — verify snapshot before compressing (quick_check always; full check + row count on request)
+        quick_check(snapshot_path)
         row_count = None
         if verify:
             logger.info("Verifying snapshot integrity…")
