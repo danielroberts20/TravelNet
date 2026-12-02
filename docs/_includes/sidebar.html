@@ -24,11 +24,7 @@
 
   <div class="sidebar-section {% if is_open %}open{% endif %}">
     <div class="sidebar-section-title" onclick="toggleSection(this)">
-      {% if section.external %}
-      <a href="{{ section.url }}" target="_blank" rel="noopener noreferrer">{{ section.title }} &#8599;</a>
-      {% else %}
       <a href="{{ section.url | relative_url }}">{{ section.title }}</a>
-      {% endif %}
       <svg class="sidebar-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5">
         <path d="M4 2l4 4-4 4"/>
       </svg>
