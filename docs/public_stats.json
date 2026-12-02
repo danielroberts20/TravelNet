@@ -5,9 +5,9 @@
   "stopover_countries": 0,
   "total_countries": 0,
   "current_leg": null,
-  "gps_points": 619025,
-  "health_records": 110102,
-  "transactions": 1014,
-  "last_synced": "2026-12-01T19:54:37Z",
-  "generated_at": "2026-12-01T20:00:15Z"
+  "gps_points": 622936,
+  "health_records": 110677,
+  "transactions": 1203,
+  "last_synced": "2026-12-02T19:53:31Z",
+  "generated_at": "2026-12-02T20:00:08Z"
 }
