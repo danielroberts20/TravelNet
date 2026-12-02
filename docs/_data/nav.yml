@@ -106,3 +106,9 @@
       url: /docs/ops/cloudflare-tunnel/
     - title: Remote Recovery
       url: /docs/ops/remote-recovery/
+
+# External entry: opens the live dashboard demo (invented data, read-only). `external: true` makes the sidebar use the
+# address as written instead of treating it as a path on this site.
+- title: Live Demo
+  url: https://dashboard.travelnet.dev
+  external: true
