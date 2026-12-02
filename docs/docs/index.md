@@ -18,10 +18,6 @@ If you're new here, start with the [System Overview](/docs/architecture/) for th
 
 If you're looking for something specific, use the search bar in the sidebar.
 
-## Try the live demo
-
-There is a working copy of the TravelNet dashboard you can click through: [dashboard.travelnet.dev](https://dashboard.travelnet.dev). It is the real dashboard software running on **invented data** (a made-up trip, made-up logs and a made-up Raspberry Pi), so nothing in it is real. It is **read-only**: buttons that would change something only tell you nothing was changed. A session lasts 20 minutes, and if the demo has been idle the first load can take up to a minute while its server wakes up.
-
 ## Content status
 
 These docs are written alongside the project — some sections are complete, others are stubs waiting to be filled in as the relevant work is done.
