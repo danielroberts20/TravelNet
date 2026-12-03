@@ -27,6 +27,10 @@ def _no_syslog():
     ("rebuild-stack", "rebuild-stack", []),
     ("reboot-graceful", "reboot-graceful", []),
     ("restart-container travelnet", "restart-container", ["travelnet"]),
+    ("ping", "ping", []),
+    ("check-prefect-serve", "check-prefect-serve", []),
+    ("logs travelnet", "logs", ["travelnet"]),
+    ("logs prefect-server", "logs", ["prefect-server"]),
     ("restart-container server-prefect-worker-1", "restart-container", ["server-prefect-worker-1"]),
 ])
 def test_valid_requests(raw, verb, args):
@@ -40,6 +44,8 @@ def test_valid_requests(raw, verb, args):
     "restart-container travelnet extra", "restart-container ../travelnet",
     "restart-container travelnet;id", "restart-stack now", "reboot-graceful now",
     "status --help", "rebuild-stack -f", "x" * 200,
+    "ping now", "check-prefect-serve x", "logs", "logs nope", "logs travelnet extra", "logs ../travelnet",
+    "logs travelnet;id", "logs $(id)",
 ])
 def test_refused_requests(raw):
     with pytest.raises(g.Refused):
@@ -107,3 +113,47 @@ def test_status_survives_missing_report(tmp_path, capsys):
          patch.object(g.subprocess, "run", return_value=MagicMock(stdout="", stderr="")):
         assert g.main("status") == 0
     assert "unreadable" in capsys.readouterr().out
+
+
+def test_ping_prints_ok(capsys):
+    assert g.main("ping") == 0
+    assert capsys.readouterr().out.strip() == "ok"
+
+
+@pytest.mark.parametrize("returncode,stdout,expected", [
+    (0, "python\0deployments.py\0", "ok"), (0, "python\0other.py\0", "dead"), (1, "", "dead")])
+def test_check_prefect_serve(returncode, stdout, expected, capsys):
+    with patch.object(g.subprocess, "run", return_value=MagicMock(returncode=returncode, stdout=stdout)) as run:
+        assert g.main("check-prefect-serve") == 0
+    assert capsys.readouterr().out.strip() == expected
+    assert run.call_args[0][0] == ["docker", "exec", "server-prefect-worker-1", "cat", "/proc/1/cmdline"]
+
+
+def test_check_prefect_serve_survives_docker_failure(capsys):
+    with patch.object(g.subprocess, "run", side_effect=OSError):
+        assert g.main("check-prefect-serve") == 0
+    assert capsys.readouterr().out.strip() == "dead"
+
+
+def test_logs_returns_last_200_lines_and_passes_container(capsys):
+    text = "\n".join(f"line {i}" for i in range(500))
+    with patch.object(g.subprocess, "run", return_value=MagicMock(returncode=0, stdout=text, stderr="")) as run:
+        assert g.main("logs trevor") == 0
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 200 and out[-1] == "line 499" and out[0] == "line 300"
+    assert run.call_args[0][0] == ["docker", "logs", "--since", "6m", "trevor"]
+
+
+def test_logs_propagates_docker_failure(capsys):
+    with patch.object(g.subprocess, "run", return_value=MagicMock(returncode=1, stdout="", stderr="No such container")):
+        assert g.main("logs travelnet") == 1
+
+
+def test_read_only_verbs_do_not_take_the_mutation_lock(tmp_path):
+    with patch.object(g, "LOCK_FILE", str(tmp_path / "lock")), \
+         patch.object(g.subprocess, "run", return_value=MagicMock(returncode=0, stdout="", stderr="")):
+        import fcntl
+        with open(tmp_path / "lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            assert g.main("logs travelnet") == 0         # not blocked by a running restart
+            assert g.main("ping") == 0

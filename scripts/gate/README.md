@@ -28,6 +28,11 @@ G2 and the Watchdog Pi's LAN IP:
 
 Audit trail on the main Pi: `journalctl -t tn-watchdog-gate`.
 
+**G1b (gate v2, read-only verbs `ping`, `check-prefect-serve`, `logs <container>`):** re-run the G1 install
+command after pulling, so the installed copy has them. The Watchdog's SSH check, Prefect check and log mirror
+use these when `SSH_TRANSPORT=gate`. If the Watchdog also checks SSH over Tailscale, add its tailnet address to
+the `from=` list of the gate key line (`from="<LAN_IP>,<TAILNET_IP>"`), otherwise that path is refused.
+
 **Later (after the Watchdog code uses the gate, Phase 5):** remove the old Watchdog key line from
 `authorized_keys`. Until then the old key is still a full shell.
 
