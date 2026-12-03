@@ -17,8 +17,18 @@ Usage:
 
 from pathlib import Path
 from typing import Optional
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
+
+
+def lenient_float(value, default=None):
+    """An optional numeric setting must never stop the API from starting: blank or unparseable gives `default`."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
 class Settings(BaseSettings):
@@ -107,6 +117,16 @@ class Settings(BaseSettings):
     openai_credit_start: Optional[float] = Field(default=None, alias="OPENAI_CREDIT_START")
     openai_credit_since: Optional[str] = Field(default=None, alias="OPENAI_CREDIT_SINCE")
     openai_credit_low: float = Field(default=2.0, alias="OPENAI_CREDIT_LOW")
+
+    @field_validator("openai_credit_start", mode="before")
+    @classmethod
+    def _credit_start_lenient(cls, v):
+        return lenient_float(v)
+
+    @field_validator("openai_credit_low", mode="before")
+    @classmethod
+    def _credit_low_lenient(cls, v):
+        return lenient_float(v, 2.0)
 
     # --- Rclone / R2 ---
     age_key_path: str = Field(alias="AGE_KEY_PATH")

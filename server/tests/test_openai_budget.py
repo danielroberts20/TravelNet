@@ -203,3 +203,24 @@ def test_route_is_private_and_token_protected():
         assert r.get_openai_budget() == {"configured": False}
     from config.general import API_ALLOWED_PREFIXES
     assert not any("/metadata/openai-budget".startswith(p) for p in API_ALLOWED_PREFIXES if p != "/metadata/status")
+
+
+# ---- the settings must never stop the API from starting (a blank template line once broke CI) ----
+
+def test_blank_or_garbage_optional_numbers_turn_the_feature_off_not_the_app_off():
+    from config.settings import Settings, lenient_float
+    assert lenient_float("") is None and lenient_float("   ") is None and lenient_float(None) is None
+    assert lenient_float("abc") is None and lenient_float("9.956") == 9.956 and lenient_float(10) == 10.0
+    assert lenient_float("", 2.0) == 2.0 and lenient_float("nope", 2.0) == 2.0
+    v = Settings._credit_start_lenient.__func__
+    assert v(Settings, "") is None and v(Settings, "x") is None and v(Settings, "9.5") == 9.5
+    low = Settings._credit_low_lenient.__func__
+    assert low(Settings, "") == 2.0 and low(Settings, "junk") == 2.0 and low(Settings, "3") == 3.0
+
+
+def test_env_example_has_no_blank_values_for_the_optional_openai_settings():
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1] / ".env.example").read_text()
+    for line in text.splitlines():
+        if line.startswith("OPENAI_ADMIN_KEY") or line.startswith("OPENAI_CREDIT"):
+            assert line.split("=", 1)[1].strip() != "", f"blank value would be parsed from the template: {line}"
