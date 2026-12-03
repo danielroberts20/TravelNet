@@ -81,6 +81,14 @@ def get_watchdog():
     }
 
 
+@router.get("/readiness", dependencies=[Depends(require_upload_token)])
+def get_readiness_endpoint():
+    """Host/DB readiness for the Watchdog. Always 200 when the API is up: the Watchdog
+    must alert on `ready: false`, never power-cycle (liveness stays /metadata/watchdog)."""
+    from metadata.readiness import get_readiness
+    return get_readiness()
+
+
 @router.get("/status")
 def get_status():
     return {

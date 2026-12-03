@@ -27,6 +27,12 @@ DB_FILE = DATA_DIR / "travel.db" # SSD_DIR / "travel.db"
 
 DATA_BACKUP_DIR = DATA_DIR / "backups"
 DATABASE_BACKUP_DIR = DATA_BACKUP_DIR / "db"
+
+# Written by the host health monitor (scripts/check_system_health.py, root cron every 15 min);
+# the host directory is mounted read-only into the container (docker-compose.yml).
+HOST_REPORT_FILE = Path("/host-health/host_report.json")
+HOST_REPORT_STALE_SECONDS = 45 * 60   # three missed cron runs
+READINESS_MIN_FREE_MB = 500
 UPLOADS_BACKUP_DIR = DATA_BACKUP_DIR / "uploads"
 FX_BACKUP_DIR = UPLOADS_BACKUP_DIR / "fx"
 HEALTH_BACKUP_DIR = UPLOADS_BACKUP_DIR / "health"
