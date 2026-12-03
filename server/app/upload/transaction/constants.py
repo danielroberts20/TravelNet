@@ -24,5 +24,8 @@ WISE_SOURCE_MAP = {
     "148256239_VND": "[REMOVED] 🐲 South East Asia (🇻🇳)",
     "140828737_USD": "[REMOVED] 🇦🇺 Australia East Coast (🇺🇸)",
     "149401853_AUD": "[REMOVED] 🇦🇺 Australia East Coast (🇦🇺)",
-    "148084554_AUD": "[REMOVED] 🐲 South East Asia (🇦🇺)"
+    "148084554_AUD": "[REMOVED] 🐲 South East Asia (🇦🇺)",
+    "162504410_GBP": "🇬🇧 Mum & Dad Memories",
+    "172682312_GBP": "🇦🇺 Melbourne Fund (🇬🇧)",
+    "172458071_FJD": "🇫🇯 FJD",
 }
