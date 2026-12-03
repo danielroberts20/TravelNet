@@ -423,3 +423,43 @@ def test_main_pauses_container_mitigation_in_maintenance_and_writes_report(tmp_p
     assert report["maintenance"] is True and report["status"] == "critical"
     assert report["alerts"][0]["kind"] == "container"
     ping.assert_called_once()
+
+
+# --- metrics / overload flag in the report ---
+
+def _proc(tmp_path, load="1.0 0.8 0.5 1/100 1", total=4000, avail=1000, swap_total=2000, swap_free=500):
+    la = tmp_path / "loadavg"
+    la.write_text(load)
+    mi = tmp_path / "meminfo"
+    mi.write_text(f"MemTotal: {total} kB\nMemAvailable: {avail} kB\nSwapTotal: {swap_total} kB\nSwapFree: {swap_free} kB\n")
+    return mi, la
+
+
+def test_collect_metrics_values(tmp_path):
+    mi, la = _proc(tmp_path)
+    m = h.collect_metrics(mi, la, cpus=4)
+    assert m == {"cpus": 4, "load1": 1.0, "load5": 0.8, "mem_pct": 75.0, "swap_pct": 75.0,
+                 "overloaded": False}
+
+
+def test_collect_metrics_overloaded_threshold(tmp_path):
+    mi, la = _proc(tmp_path, load="26.5 26.5 20.0 1/100 1")
+    assert h.collect_metrics(mi, la, cpus=4)["overloaded"] is True
+    mi, la = _proc(tmp_path, load="7.9 7.9 5.0 1/100 1")
+    assert h.collect_metrics(mi, la, cpus=4)["overloaded"] is False
+
+
+def test_collect_metrics_survives_unreadable_files(tmp_path):
+    m = h.collect_metrics(tmp_path / "x", tmp_path / "y", cpus=4)
+    assert m["load5"] is None and m["mem_pct"] is None and m["overloaded"] is False
+
+
+def test_collect_metrics_no_swap(tmp_path):
+    mi, la = _proc(tmp_path, swap_total=0, swap_free=0)
+    assert h.collect_metrics(mi, la, cpus=4)["swap_pct"] == 0.0
+
+
+def test_report_includes_metrics_and_overloaded_flag():
+    r = h.build_report([], False, "t", [], [], {"overloaded": True, "load5": 30.0})
+    assert r["overloaded"] is True and r["metrics"]["load5"] == 30.0
+    assert h.build_report([], False, "t", [], [])["overloaded"] is False

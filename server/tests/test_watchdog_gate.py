@@ -14,6 +14,13 @@ g = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name,
 loader.exec_module(g)
 
 
+@pytest.fixture(autouse=True)
+def _no_syslog():
+    """Tests must not write fake RUN/REFUSED lines into the real audit journal."""
+    with patch.object(g.syslog, "syslog"), patch.object(g.syslog, "openlog"):
+        yield
+
+
 @pytest.mark.parametrize("raw,verb,args", [
     ("status", "status", []),
     ("restart-stack", "restart-stack", []),
