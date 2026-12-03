@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""
+tn-watchdog-gate
+Restricted command gate for the Watchdog Pi's SSH key on the main TravelNet Pi.
+
+Installed as root-owned /usr/local/sbin/tn-watchdog-gate and attached to the Watchdog's key as an
+authorized_keys forced command (see scripts/gate/README.md):
+
+    command="/usr/local/sbin/tn-watchdog-gate",restrict,from="<watchdog LAN IP>" ssh-ed25519 AAAA...
+
+sshd then runs ONLY this script, whatever the client asked for; the requested command arrives in
+SSH_ORIGINAL_COMMAND and must be one of the verbs below. Anything else (unknown verb, extra
+arguments, shell metacharacters, a container not on the allow-list) is refused with exit 126.
+No shell is ever involved: each verb maps to a fixed argv list.
+
+Verbs
+  status                      host_report.json + container states (read-only)
+  restart-container <name>    docker restart, name must be in ALLOWED_CONTAINERS
+  restart-stack               docker compose up -d
+  rebuild-stack               ./build.sh
+  reboot-graceful             graceful_reboot.sh watchdog
+
+Mutating verbs take a lock so two cannot run at once (exit 75 if busy). Every request and
+refusal is written to syslog (journalctl -t tn-watchdog-gate).
+"""
+
+import fcntl
+import re
+import subprocess
+import sys
+import syslog
+from pathlib import Path
+
+COMPOSE_DIR = Path("/home/dan/services/TravelNet/server")
+GRACEFUL_REBOOT = COMPOSE_DIR / "scripts" / "graceful_reboot.sh"
+REPORT_FILE = Path("/var/lib/travelnet-health/host_report.json")
+LOCK_FILE = "/tmp/tn-watchdog-gate.lock"
+
+# prefect-server is deliberately absent: its lifecycle belongs to a systemd unit, so
+# `docker restart` would fight it (and the real fix needs sudo, which the gate never uses).
+ALLOWED_CONTAINERS = frozenset({
+    "travelnet", "travelnet-dashboard", "travelnet-nginx", "travelnet-docker-proxy",
+    "server-prefect-worker-1", "trevor", "constellation",
+})
+
+# Strict whole-request shape: lowercase verb, at most one simple argument.
+REQUEST_RE = re.compile(r"^[a-z][a-z-]*(?: [A-Za-z0-9][A-Za-z0-9_.-]*)?$")
+
+EXIT_REFUSED = 126
+EXIT_BUSY = 75
+
+
+class Refused(Exception):
+    pass
+
+
+def parse_request(raw: str | None) -> tuple[str, list[str]]:
+    """Validate a request and return (verb, args). Raises Refused."""
+    if not raw or not REQUEST_RE.match(raw.strip()) or len(raw) > 100:
+        raise Refused("malformed request")
+    verb, *args = raw.strip().split(" ")
+    if verb == "restart-container":
+        if len(args) != 1:
+            raise Refused("restart-container needs exactly one container name")
+        if args[0] not in ALLOWED_CONTAINERS:
+            raise Refused(f"container not allowed: {args[0]}")
+    elif verb in {"status", "restart-stack", "rebuild-stack", "reboot-graceful"}:
+        if args:
+            raise Refused(f"{verb} takes no arguments")
+    else:
+        raise Refused(f"unknown verb: {verb}")
+    return verb, args
+
+
+# verb -> (argv builder, cwd, timeout seconds, mutating)
+def command_for(verb: str, args: list[str]) -> tuple[list[str], Path | None, int, bool]:
+    if verb == "restart-container":
+        return ["docker", "restart", args[0]], None, 120, True
+    if verb == "restart-stack":
+        return ["docker", "compose", "up", "-d"], COMPOSE_DIR, 120, True
+    if verb == "rebuild-stack":
+        return ["./build.sh"], COMPOSE_DIR, 600, True
+    if verb == "reboot-graceful":
+        return ["bash", str(GRACEFUL_REBOOT), "watchdog"], None, 120, True
+    raise Refused(f"no command for {verb}")
+
+
+def run_status() -> int:
+    try:
+        print(REPORT_FILE.read_text().strip())
+    except OSError as e:
+        print(f'{{"error": "host report unreadable: {type(e).__name__}"}}')
+    out = subprocess.run(["docker", "ps", "-a", "--format", "{{.Names}} {{.Status}}"],
+                         capture_output=True, text=True, timeout=30)
+    print(out.stdout.strip() or out.stderr.strip())
+    return 0
+
+
+def run_locked(argv: list[str], cwd: Path | None, timeout: int) -> int:
+    with open(LOCK_FILE, "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("busy: another gate action is running", file=sys.stderr)
+            return EXIT_BUSY
+        try:
+            return subprocess.run(argv, cwd=cwd, timeout=timeout).returncode
+        except subprocess.TimeoutExpired:
+            print(f"timed out after {timeout}s", file=sys.stderr)
+            return 124
+
+
+def main(raw: str | None) -> int:
+    syslog.openlog("tn-watchdog-gate")
+    try:
+        verb, args = parse_request(raw)
+    except Refused as e:
+        syslog.syslog(syslog.LOG_WARNING, f"REFUSED {raw!r}: {e}")
+        print(f"refused: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    syslog.syslog(syslog.LOG_INFO, f"RUN {verb} {' '.join(args)}".strip())
+    if verb == "status":
+        return run_status()
+    argv, cwd, timeout, _ = command_for(verb, args)
+    rc = run_locked(argv, cwd, timeout)
+    syslog.syslog(syslog.LOG_INFO, f"DONE {verb} rc={rc}")
+    return rc
+
+
+if __name__ == "__main__":
+    import os
+    sys.exit(main(os.environ.get("SSH_ORIGINAL_COMMAND")))
