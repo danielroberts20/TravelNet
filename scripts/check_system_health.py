@@ -289,8 +289,37 @@ def is_storage_trouble(alert: "Alert") -> bool:
         alert.critical and alert.cooldown_key in {"disk", "wal"})
 
 
+# 5-min load per core above which the host counts as overloaded (the 2026-12-03 freeze hit ~6.5/core).
+OVERLOAD_LOAD_PER_CORE = 2.0
+
+
+def collect_metrics(meminfo: Path = Path("/proc/meminfo"), loadavg: Path = Path("/proc/loadavg"),
+                    cpus: int | None = None) -> dict:
+    """Load/memory/swap snapshot for the report. Fields that cannot be read are None."""
+    cpus = cpus or os.cpu_count() or 4
+    m: dict = {"cpus": cpus, "load1": None, "load5": None, "mem_pct": None, "swap_pct": None,
+               "overloaded": False}
+    try:
+        parts = loadavg.read_text().split()
+        m["load1"], m["load5"] = float(parts[0]), float(parts[1])
+        m["overloaded"] = m["load5"] >= OVERLOAD_LOAD_PER_CORE * cpus
+    except Exception as e:
+        print(f"  metrics: load read failed — {e}")
+    try:
+        info = {}
+        for line in meminfo.read_text().splitlines():
+            k, _, v = line.partition(":")
+            info[k.strip()] = int(v.strip().split()[0])
+        m["mem_pct"] = round((info["MemTotal"] - info["MemAvailable"]) / info["MemTotal"] * 100, 1)
+        st = info.get("SwapTotal", 0)
+        m["swap_pct"] = round((st - info.get("SwapFree", 0)) / st * 100, 1) if st > 0 else 0.0
+    except Exception as e:
+        print(f"  metrics: memory read failed — {e}")
+    return m
+
+
 def build_report(alerts: list["Alert"], maintenance: bool, now_iso: str, actions: list[str],
-                 crashed: list[str]) -> dict:
+                 crashed: list[str], metrics: dict | None = None) -> dict:
     status = "critical" if any(a.critical for a in alerts) else ("warn" if alerts else "ok")
     return {
         "schema": 1,
@@ -302,6 +331,8 @@ def build_report(alerts: list["Alert"], maintenance: bool, now_iso: str, actions
                     "kind": a.cooldown_key} for a in alerts],
         "actions": actions,
         "crashed_checks": crashed,
+        "metrics": metrics or {},
+        "overloaded": bool((metrics or {}).get("overloaded")),
     }
 
 
@@ -1054,7 +1085,7 @@ def main(argv: list[str] | None = None) -> None:
 
     if not dry_run:
         saved = save_state(STATE)
-        report = build_report(alerts, maintenance, now, actions, crashed)
+        report = build_report(alerts, maintenance, now, actions, crashed, collect_metrics())
         write_report(report)
         ping_deadman(_read_env("HOST_HEALTH_PING_URL"), report, saved)
     print(f"=== {len(alerts)} alert(s), {fired} notification(s) sent{' (dry run: none)' if dry_run else ''} ===\n")
