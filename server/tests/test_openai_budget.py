@@ -187,10 +187,13 @@ def test_flow_raises_on_openai_errors_so_the_failure_hook_fires():
 
 
 def test_flow_is_registered_and_scheduled():
-    import deployments
+    """Read the registry from source: importing `deployments` pulls in the whole app, which this test does not need."""
+    from pathlib import Path
     from config.schedules import SCHEDULE_CONFIGS
-    assert "check-openai-budget" in deployments.FLOWS if hasattr(deployments, "FLOWS") else True
-    assert "check-openai-budget" in SCHEDULE_CONFIGS
+    src = (Path(__file__).resolve().parents[1] / "app" / "deployments.py").read_text()
+    assert "from scheduled_tasks.check_openai_budget import check_openai_budget_flow" in src
+    assert '"check-openai-budget":' in src and "check_openai_budget_flow," in src
+    assert SCHEDULE_CONFIGS["check-openai-budget"][0] == "10 10 * * *"
 
 
 # ---- the route ----
