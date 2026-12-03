@@ -38,6 +38,11 @@ class PhotoFileRecord:
 # What Trevor (and anything else that must respect "hidden") may read about photos. A hidden or deleted photo is absent,
 # and nothing here points at the stored file (no paths, filename, raw EXIF or note). Photos with no stored image yet
 # (no photo_files row) are visible: only a stored photo can be hidden.
+#
+# `comment` is the owner's own note about the photo, and is shown ONLY when the owner switched "Trevor can read this"
+# on for that photo (photo_comments.trevor_visible = 1); otherwise it is NULL. This view is the single door: a hidden
+# photo has no row here at all, so its comment can never be read, whatever the toggle says. The base table
+# photo_comments must stay unreadable to Trevor outside this view (Trevor's db_client lists it in PHOTO_BASE_TABLES).
 PHOTOS_VISIBLE_VIEW = "photos_visible"
 PHOTOS_VISIBLE_SQL = f"""
     CREATE VIEW {PHOTOS_VISIBLE_VIEW} AS
@@ -45,9 +50,11 @@ PHOTOS_VISIBLE_SQL = f"""
            pm.media_type, pm.photo_type, pm.width, pm.height, pm.duration_s,
            pm.is_screenshot, pm.is_screen_recording, pm.is_favourite,
            pm.source_app, pm.camera_make, pm.camera_model, pm.album,
-           pm.sentiment_score, pm.dominant_emotion
+           pm.sentiment_score, pm.dominant_emotion,
+           CASE WHEN pc.trevor_visible = 1 THEN pc.comment END AS comment
     FROM photo_metadata pm
     LEFT JOIN photo_files pf ON pf.photo_id = pm.id
+    LEFT JOIN photo_comments pc ON pc.photo_id = pm.id
     WHERE COALESCE(pf.hidden, 0) = 0 AND pf.deleted_at IS NULL
 """
 
@@ -72,6 +79,16 @@ class PhotoFilesTable(BaseTable[PhotoFileRecord]):
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_files_sha ON photo_files(sha256)")
+            # The owner's short comment on a photo (set from the Dashboard). Private by default: only a row with
+            # trevor_visible = 1 is ever shown to Trevor, and only through photos_visible below.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS photo_comments (
+                    photo_id       INTEGER PRIMARY KEY REFERENCES photo_metadata(id) ON DELETE CASCADE,
+                    comment        TEXT NOT NULL,
+                    trevor_visible INTEGER NOT NULL DEFAULT 0 CHECK (trevor_visible IN (0, 1)),
+                    updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+                )
+            """)
             # Re-created on every start so the definition always matches this file.
             conn.execute(f"DROP VIEW IF EXISTS {PHOTOS_VISIBLE_VIEW}")
             conn.execute(PHOTOS_VISIBLE_SQL)
