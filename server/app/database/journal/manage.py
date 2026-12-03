@@ -142,6 +142,34 @@ def _downsample(rows: list, limit: int) -> list:
     return [rows[int(i * step)] for i in range(limit)] + [rows[-1]]
 
 
+_DAY_PHOTO_SQL = """
+    SELECT pm.id, pm.taken_at, pm.latitude, pm.longitude, pf.path IS NOT NULL AS has_file,
+           COALESCE(pf.hidden, 0) AS hidden, pf.width, pf.height{extra}
+    FROM photo_metadata pm LEFT JOIN photo_files pf ON pf.photo_id = pm.id{join}
+    WHERE pm.taken_at >= ? AND pm.taken_at < ? AND pm.is_screenshot = 0 AND pm.is_screen_recording = 0
+      AND pf.deleted_at IS NULL
+    ORDER BY pm.taken_at LIMIT 300"""
+
+
+def day_photos(conn, lo: str, hi: str) -> list[dict]:
+    """All of the day's photos (not just geotagged ones): the gallery needs ids and whether an image is stored; the map
+    uses the ones with a location. Deleted photos are excluded; hidden ones are kept so they can be unhidden. Each
+    carries the owner's comment and whether Trevor may read it (for the Dashboard only: Trevor reads photos_visible).
+    If the comments table does not exist (an older database), the photos are still listed, without comments."""
+    with_comments = _DAY_PHOTO_SQL.format(
+        extra=", pc.comment AS comment, COALESCE(pc.trevor_visible, 0) AS comment_trevor",
+        join=" LEFT JOIN photo_comments pc ON pc.photo_id = pm.id")
+    try:
+        return [dict(r) for r in conn.execute(with_comments, (lo, hi))]
+    except sqlite3.OperationalError:
+        pass
+    try:
+        rows = [dict(r) for r in conn.execute(_DAY_PHOTO_SQL.format(extra="", join=""), (lo, hi))]
+    except sqlite3.OperationalError:
+        return []
+    return [{**r, "comment": None, "comment_trevor": 0} for r in rows]
+
+
 def day_detail(conn, day: str) -> dict:
     """Everything the enlarged card shows for one local day."""
     ctx = get_date_context(conn, day)
@@ -175,18 +203,7 @@ def day_detail(conn, day: str) -> dict:
         WHERE t.timestamp >= ? AND t.timestamp < ? AND {_SPEND_FILTER} GROUP BY t.currency""",
         (day, lo, hi)).fetchall()).get(day, [])
 
-    # All of the day's photos (not just geotagged ones): the gallery needs ids and whether an image is stored;
-    # the map uses the ones with a location. Deleted photos are excluded; hidden ones are kept so they can be unhidden.
-    try:
-        photos = [dict(r) for r in conn.execute("""
-            SELECT pm.id, pm.taken_at, pm.latitude, pm.longitude, pf.path IS NOT NULL AS has_file,
-                   COALESCE(pf.hidden, 0) AS hidden, pf.width, pf.height
-            FROM photo_metadata pm LEFT JOIN photo_files pf ON pf.photo_id = pm.id
-            WHERE pm.taken_at >= ? AND pm.taken_at < ? AND pm.is_screenshot = 0 AND pm.is_screen_recording = 0
-              AND pf.deleted_at IS NULL
-            ORDER BY pm.taken_at LIMIT 300""", (lo, hi))]
-    except sqlite3.OperationalError:
-        photos = []
+    photos = day_photos(conn, lo, hi)
 
     flights = [dict(r) for r in conn.execute("""
         SELECT origin_city, destination_city, origin_iata, destination_iata, departed_at, arrived_at

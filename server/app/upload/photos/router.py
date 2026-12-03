@@ -3,7 +3,7 @@ from base64 import b64decode
 from datetime import datetime, timedelta, timezone
 
 from auth import require_upload_token
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import ValidationError, field_validator
 import hashlib
@@ -550,12 +550,51 @@ def photo_info(photo_id: int):
     with get_conn(read_only=True) as conn:
         row = conn.execute("""
             SELECT pm.id, pm.taken_at, pm.latitude, pm.longitude, pf.width, pf.height, pf.hidden, pf.deleted_at,
-                   pf.path IS NOT NULL AS has_file
-            FROM photo_metadata pm LEFT JOIN photo_files pf ON pf.photo_id = pm.id WHERE pm.id = ?""",
+                   pf.path IS NOT NULL AS has_file, pc.comment AS comment, COALESCE(pc.trevor_visible, 0) AS comment_trevor
+            FROM photo_metadata pm LEFT JOIN photo_files pf ON pf.photo_id = pm.id
+            LEFT JOIN photo_comments pc ON pc.photo_id = pm.id WHERE pm.id = ?""",
                            (photo_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Photo not found")
     return dict(row)
+
+
+COMMENT_MAX = 500
+
+
+class CommentBody(BaseModel):
+    comment: str = Field("", max_length=COMMENT_MAX)
+    trevor_visible: bool = False
+
+
+def clean_comment(text: str) -> str:
+    """Trim, drop control characters other than newlines, and cap at COMMENT_MAX."""
+    kept = "".join(ch for ch in (text or "") if ch == "\n" or ch >= " ")
+    return kept.strip()[:COMMENT_MAX]
+
+
+@router.post("/{photo_id}/comment", dependencies=[Depends(require_upload_token)])
+def comment_photo(photo_id: int, body: CommentBody):
+    """Set or clear the owner's comment on a photo. An empty comment deletes it.
+
+    `trevor_visible` is stored per photo and defaults to off. It only takes effect while the photo is not hidden or
+    deleted: Trevor reads comments through photos_visible, which has no row for a hidden photo."""
+    text = clean_comment(body.comment)
+    with get_conn() as conn:
+        row = conn.execute("""SELECT pf.hidden AS hidden, pf.deleted_at AS deleted_at FROM photo_metadata pm
+                              LEFT JOIN photo_files pf ON pf.photo_id = pm.id WHERE pm.id = ?""", (photo_id,)).fetchone()
+        if row is None or row["deleted_at"]:
+            raise HTTPException(status_code=404, detail="No photo with that id")
+        if not text:
+            conn.execute("DELETE FROM photo_comments WHERE photo_id = ?", (photo_id,))
+            return {"status": "success", "photo_id": photo_id, "comment": None, "trevor_visible": False,
+                    "trevor_can_read": False}
+        conn.execute("""INSERT INTO photo_comments (photo_id, comment, trevor_visible, updated_at) VALUES (?,?,?,?)
+                        ON CONFLICT(photo_id) DO UPDATE SET comment = excluded.comment,
+                        trevor_visible = excluded.trevor_visible, updated_at = excluded.updated_at""",
+                     (photo_id, text, int(body.trevor_visible), _now()))
+    return {"status": "success", "photo_id": photo_id, "comment": text, "trevor_visible": body.trevor_visible,
+            "trevor_can_read": bool(body.trevor_visible) and not row["hidden"]}
 
 
 @router.post("/{photo_id}/hide", dependencies=[Depends(require_upload_token)])
@@ -575,6 +614,7 @@ def delete_photo(photo_id: int):
     with get_conn() as conn:
         if not conn.execute("SELECT 1 FROM photo_metadata WHERE id = ?", (photo_id,)).fetchone():
             raise HTTPException(status_code=404, detail="Photo not found")
+        conn.execute("DELETE FROM photo_comments WHERE photo_id = ?", (photo_id,))      # a deleted photo keeps no comment
         row = conn.execute("SELECT path, thumb_path FROM photo_files WHERE photo_id = ?", (photo_id,)).fetchone()
         if row is None:                                           # metadata-only photo: still never re-upload it
             insert_file(conn, PhotoFileRecord(photo_id=photo_id, sha256=f"none:{photo_id}", deleted_at=_now(),

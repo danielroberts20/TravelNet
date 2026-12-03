@@ -64,5 +64,14 @@ def test_hiding_a_photo_removes_it_and_unhiding_restores_it(conn):
 
 def test_no_file_pointers_or_raw_metadata_are_exposed(conn):
     cols = {r[1] for r in conn.execute(f"PRAGMA table_info({PHOTOS_VISIBLE_VIEW})")}
-    assert not cols & {"file_path", "filename", "raw_exif", "note", "path", "thumb_path", "sha256", "hidden"}
-    assert {"photo_id", "taken_at", "latitude", "longitude", "place_id"} <= cols
+    assert not cols & {"file_path", "filename", "raw_exif", "note", "path", "thumb_path", "sha256", "hidden",
+                       "trevor_visible", "updated_at"}
+    assert {"photo_id", "taken_at", "latitude", "longitude", "place_id", "comment"} <= cols
+
+
+def test_comment_is_null_unless_the_owner_shared_it_and_absent_for_hidden_photos(conn):
+    for pid, text, shared in [(1, "shared note", 1), (2, "hidden photo, shared", 1), (5, "private note", 0)]:
+        conn.execute("INSERT INTO photo_comments (photo_id, comment, trevor_visible) VALUES (?,?,?)", (pid, text, shared))
+    rows = {r[0]: r[1] for r in conn.execute(f"SELECT photo_id, comment FROM {PHOTOS_VISIBLE_VIEW}")}
+    assert rows == {1: "shared note", 4: None, 5: None}          # 2 is hidden: absent; 5 is private: NULL; 4 has none
+    assert not [r for r in conn.execute(f"SELECT * FROM {PHOTOS_VISIBLE_VIEW} WHERE comment LIKE '%hidden%'")]
