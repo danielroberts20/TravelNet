@@ -119,3 +119,49 @@ def test_returns_error_entry_for_bad_zip_file(db):
         results, errors = insert(zf, "nonexistent_file.csv", "137103719_GBP")
     assert len(errors) == 1
     assert "nonexistent_file.csv" in errors[0]["file"]
+
+# ---- an account that is not in WISE_SOURCE_MAP yet (it once raised a KeyError AFTER the rows were committed) ----
+
+ROW = {"TransferWise ID": "TW500", "Date Time": "30-11-2026 00:39:00.000", "Amount": "-27.00", "Currency": "GBP",
+       "Description": "Moved 27.00 GBP to GBP", "Transaction Details Type": "CONVERSION", "Total fees": "0"}
+UNMAPPED = "999999999_GBP"
+
+
+def test_unmapped_account_with_rows_is_ingested_without_an_error(db):
+    results, errors = run_insert(db, [ROW], filename=f"statement_{UNMAPPED}_2026-11-01_2026-11-30.csv", source=UNMAPPED)
+    assert errors == []
+    assert results[0]["inserted"] == 1 and row_count(db) == 1
+
+
+def test_unmapped_account_is_logged_as_unknown_not_as_an_error(db, caplog):
+    import logging
+    with caplog.at_level(logging.INFO, logger="database.transaction.ingest.wise"):
+        run_insert(db, [ROW], filename=f"statement_{UNMAPPED}_2026-11-01_2026-11-30.csv", source=UNMAPPED)
+    assert any("Inserting 1 transactions" in r.getMessage() and "Unknown Source" in r.getMessage() for r in caplog.records)
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def test_a_whole_upload_with_an_unmapped_account_reports_no_errors(db):
+    import asyncio
+    from conftest import make_wise_zip, make_wise_csv
+    from upload.transaction import wise_upload
+    name = f"statement_{UNMAPPED}_2026-11-01_2026-11-30.csv"
+    contents = make_wise_zip(name, make_wise_csv([ROW]))
+    with patch("database.transaction.ingest.wise.get_conn", return_value=db), \
+         patch("database.transaction.ingest.wise.convert_to_gbp", return_value=-27.0), \
+         patch("database.transaction.ingest.wise.get_closest_lat_lon_by_timestamp", return_value=(None, None)), \
+         patch("database.transaction.ingest.wise.get_place_id", return_value=1), \
+         patch.object(wise_upload, "send_notification") as notify:
+        received, inserted, skipped, errors = asyncio.run(wise_upload.parse_wise_upload(contents))
+    assert (received, inserted, errors) == (1, 1, [])
+    assert "1 inserted" in notify.call_args.kwargs["body"]
+
+
+def test_every_wise_account_key_looks_like_an_id_and_the_known_new_accounts_are_named():
+    import re
+    from upload.transaction.constants import WISE_SOURCE_MAP
+    assert all(re.fullmatch(r"\d+_[A-Z]{3}", k) for k in WISE_SOURCE_MAP)
+    assert WISE_SOURCE_MAP["162504410_GBP"] == "🇬🇧 Mum & Dad Memories"
+    assert WISE_SOURCE_MAP["172682312_GBP"] == "🇦🇺 Melbourne Fund (🇬🇧)"
+    assert WISE_SOURCE_MAP["172458071_FJD"] == "🇫🇯 FJD"
+    assert len(set(WISE_SOURCE_MAP.values())) == len(WISE_SOURCE_MAP), "two accounts share a friendly name"

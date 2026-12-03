@@ -212,7 +212,9 @@ def insert(zf: ZipFile, csv_filename: str, source: str = "unknown"):
                 "skipped": skipped,
                 "parsed": len(rows),
             })
-            logger.info(f"Inserting {inserted} transactions from Wise-{source} ({WISE_SOURCE_MAP[source]})...")
+            # .get, not []: an account that is not in WISE_SOURCE_MAP yet must still be ingested without an error. The
+            # rows were committed above, so a KeyError here only produced a false ERROR (seen 2026-12-02).
+            logger.info(f"Inserting {inserted} transactions from Wise-{source} ({WISE_SOURCE_MAP.get(source, "Unknown Source")})...")
     except Exception as e:
         errors.append({"file": csv_filename, "error": str(e)})
         logger.error(f"Error when processing account {csv_filename}: {str(e)}")
