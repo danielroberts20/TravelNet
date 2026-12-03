@@ -33,6 +33,14 @@ Mitigations (run automatically on actionable alerts):
   • Service down           — systemctl restart for cloudflared / prefect-server (same budget)
   • WAL large              — PRAGMA wal_checkpoint(TRUNCATE), escalate if still large
   • SMART failure          — emergency backup to healthy drive + R2
+
+Reporting (every real run):
+  • host_report.json       — latest status/alerts/actions in /var/lib/travelnet-health/
+                             (for the API readiness endpoint and the Watchdog)
+  • HOST_HEALTH_PING_URL   — optional Healthchecks.io dead-man ping from .env; /fail when
+                             critical or state could not be saved
+  • Maintenance mode       — when the Watchdog reports it, container/service mitigations and
+                             alerts are paused (checks and the report still run)
 """
 
 import json
@@ -57,7 +65,13 @@ HEALTH_LOG      = Path("/home/dan/services/TravelNet/logs/health_monitor.log")
 PREFECT_DB_FILE = Path("/mnt/ssd/docker/services/prefect/data/prefect.db")
 # Unlike COOLDOWN_DIR (/tmp, cleared at reboot) this survives reboots, so counters
 # such as restart counts and pswpin are not mistaken for jumps after the monthly reboot.
-STATE_FILE      = Path("/var/tmp/travelnet_health_state.json")
+# Root-only directory: /var/tmp is sticky + world-writable, so with fs.protected_regular=2 a
+# stale file owned by another user makes root's own atomic write fail (happened 2026-11).
+STATE_DIR       = Path("/var/lib/travelnet-health")
+STATE_FILE      = STATE_DIR / "state.json"
+LEGACY_STATE_FILE = Path("/var/tmp/travelnet_health_state.json")  # read once as a fallback
+# Machine-readable summary of the latest run, read by the TravelNet API and the Watchdog.
+REPORT_FILE     = STATE_DIR / "host_report.json"
 
 # Filesystems the whole stack depends on (root is covered by the disk check).
 REQUIRED_MOUNTS = ["/mnt/ssd", "/mnt/linux"]
@@ -220,19 +234,99 @@ STATE: dict = {}
 
 
 def load_state() -> dict:
-    try:
-        return json.loads(STATE_FILE.read_text())
-    except Exception:
-        return {}
+    for path in (STATE_FILE, LEGACY_STATE_FILE):
+        try:
+            return json.loads(path.read_text())
+        except Exception:
+            continue
+    return {}
 
 
-def save_state(state: dict) -> None:
+def _atomic_write(path: Path, text: str, mode: int) -> None:
+    """Write via a temp file in the same (root-only) directory, then rename."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.chmod(tmp, mode)
+    tmp.replace(path)
+
+
+def save_state(state: dict) -> bool:
     try:
-        tmp = STATE_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state))
-        tmp.replace(STATE_FILE)
+        _atomic_write(STATE_FILE, json.dumps(state), 0o600)
+        return True
     except Exception as e:
         print(f"  state: save failed — {e}")
+        return False
+
+
+# ── Maintenance awareness, host report and dead-man ping ──────────────────────
+
+# Alerts whose mitigation/notification is deliberately paused while the Watchdog is in
+# maintenance mode (containers are down on purpose during a deploy).
+MAINTENANCE_SUPPRESSED = {"container", "unhealthy", "service"}
+
+# Alerts meaning "a power cycle will not help and may corrupt data".
+STORAGE_TROUBLE_KEYS = {"smart", "mount"}
+
+
+def in_maintenance() -> bool:
+    """True if the Watchdog reports maintenance mode. Fails open (False) when unknown."""
+    url = _read_env("WATCHDOG_MAINTENANCE_URL")
+    if not url:
+        return False
+    try:
+        base = url.rsplit("/", 1)[0]
+        with urllib.request.urlopen(f"{base}/heartbeat", timeout=3) as resp:
+            return str(json.loads(resp.read()).get("maintenance")).lower() == "true"
+    except Exception as e:
+        print(f"  maintenance: unknown ({e})")
+        return False
+
+
+def is_storage_trouble(alert: "Alert") -> bool:
+    return alert.cooldown_key in STORAGE_TROUBLE_KEYS or (
+        alert.critical and alert.cooldown_key in {"disk", "wal"})
+
+
+def build_report(alerts: list["Alert"], maintenance: bool, now_iso: str, actions: list[str],
+                 crashed: list[str]) -> dict:
+    status = "critical" if any(a.critical for a in alerts) else ("warn" if alerts else "ok")
+    return {
+        "schema": 1,
+        "generated_at": now_iso,
+        "status": status,
+        "maintenance": maintenance,
+        "storage_trouble": any(is_storage_trouble(a) for a in alerts),
+        "alerts": [{"key": a.key, "title": a.title, "critical": a.critical,
+                    "kind": a.cooldown_key} for a in alerts],
+        "actions": actions,
+        "crashed_checks": crashed,
+    }
+
+
+def write_report(report: dict) -> bool:
+    try:
+        _atomic_write(REPORT_FILE, json.dumps(report, indent=1), 0o644)
+        return True
+    except Exception as e:
+        print(f"  report: write failed — {e}")
+        return False
+
+
+def ping_deadman(url: str | None, report: dict, state_saved: bool) -> None:
+    """Healthchecks.io dead-man: success ping when healthy, /fail when critical or the
+    state could not be saved. Silence (no ping at all) means this script is not running."""
+    if not url:
+        return
+    bad = report["status"] == "critical" or not state_saved
+    target = url.rstrip("/") + ("/fail" if bad else "")
+    try:
+        with urllib.request.urlopen(urllib.request.Request(target, method="POST",
+                data=b"", headers={"User-Agent": "travelnet-host-health"}), timeout=10):
+            pass
+    except Exception as e:
+        print(f"  deadman ping failed: {e}")
 
 
 def swapin_rate(prev: dict | None, now_t: float, now_v: int) -> float | None:
@@ -849,6 +943,11 @@ def main(argv: list[str] | None = None) -> None:
     if not dry_run:
         COOLDOWN_DIR.mkdir(exist_ok=True)
     STATE = load_state()
+    maintenance = in_maintenance()
+    if maintenance:
+        print("  maintenance mode: container/service mitigations and alerts paused")
+    actions: list[str] = []
+    crashed: list[str] = []
 
     webhook_url = _read_env("WARNING_NOTIFICATION")
     if not webhook_url:
@@ -880,6 +979,7 @@ def main(argv: list[str] | None = None) -> None:
             alerts.extend(fn())
         except Exception as e:
             print(f"  {fn.__name__}: CRASHED — {e}")
+            crashed.append(fn.__name__)
 
     fired = 0
     fired_smart_devices: list[str] = []
@@ -887,6 +987,9 @@ def main(argv: list[str] | None = None) -> None:
     for alert in alerts:
         if dry_run:
             print(f"  ALERT (dry run) {'[CRITICAL] ' if alert.critical else ''}{alert.title}: {alert.body}")
+            continue
+        if maintenance and alert.cooldown_key in MAINTENANCE_SUPPRESSED:
+            print(f"  suppressed (maintenance): {alert.title}")
             continue
         if _in_cooldown(alert.key, alert.cooldown_key):
             print(f"  suppressed (cooldown): {alert.title}")
@@ -928,6 +1031,9 @@ def main(argv: list[str] | None = None) -> None:
             print(f"  wal mitigation: {wal_note}")
             alert.body += f" | Auto: {wal_note}"
 
+        if " | Auto: " in alert.body:
+            actions.append(f"{alert.cooldown_key}: {alert.body.split(' | Auto: ', 1)[1]}"[:200])
+
         # ── Notify ───────────────────────────────────────────────────────────────
 
         print(f"  ALERT {'[CRITICAL] ' if alert.critical else ''}{alert.title}: {alert.body}")
@@ -947,7 +1053,10 @@ def main(argv: list[str] | None = None) -> None:
             _send(webhook_url, "💾 SMART Emergency Backup", backup_result)
 
     if not dry_run:
-        save_state(STATE)
+        saved = save_state(STATE)
+        report = build_report(alerts, maintenance, now, actions, crashed)
+        write_report(report)
+        ping_deadman(_read_env("HOST_HEALTH_PING_URL"), report, saved)
     print(f"=== {len(alerts)} alert(s), {fired} notification(s) sent{' (dry run: none)' if dry_run else ''} ===\n")
 
 

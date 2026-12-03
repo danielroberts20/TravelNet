@@ -242,7 +242,7 @@ def test_prefect_db_size_threshold(tmp_path):
 
 def test_state_round_trips_and_survives_garbage(tmp_path):
     f = tmp_path / "state.json"
-    with patch.object(h, "STATE_FILE", f):
+    with patch.object(h, "STATE_FILE", f), patch.object(h, "LEGACY_STATE_FILE", tmp_path / "none.json"):
         h.save_state({"a": 1})
         assert h.load_state() == {"a": 1}
         f.write_text("not json{")
@@ -257,6 +257,7 @@ def test_dry_run_has_no_side_effects(tmp_path):
     with patch.object(h, "STATE_FILE", state_file), \
          patch.object(h, "COOLDOWN_DIR", tmp_path / "cooldowns"), \
          patch.object(h, "_read_env", return_value="https://example.invalid/hook"), \
+         patch.object(h, "in_maintenance", return_value=False), \
          patch.object(h, "_send") as send, \
          patch.object(h, "mitigate_unhealthy") as mitigate, \
          patch.object(h, "_mark_cooldown") as mark, \
@@ -279,6 +280,7 @@ def test_live_run_mitigates_notifies_and_saves_state(tmp_path):
     with patch.object(h, "STATE_FILE", state_file), \
          patch.object(h, "COOLDOWN_DIR", tmp_path / "cooldowns"), \
          patch.object(h, "_read_env", return_value="https://example.invalid/hook"), \
+         patch.object(h, "in_maintenance", return_value=False), \
          patch.object(h, "_send") as send, \
          patch.object(h, "mitigate_unhealthy", return_value=(True, "restarted")) as mitigate, \
          patch.object(h, "check_mounts", return_value=[alert]), \
@@ -290,3 +292,134 @@ def test_live_run_mitigates_notifies_and_saves_state(tmp_path):
     mitigate.assert_called_once_with("travelnet")
     assert "restarted" in send.call_args.args[2]
     assert state_file.exists()
+
+
+# --- state save, host report, dead-man ping, maintenance (Phase 1) ---
+
+def _alert(kind, critical=False, key=None):
+    return h.Alert(key or kind, f"{kind} title", "body", kind, critical=critical)
+
+
+def test_save_state_writes_atomically_and_survives_stale_tmp(tmp_path):
+    state_file = tmp_path / "d" / "state.json"
+    stale = state_file.with_name("state.json.tmp")
+    stale.parent.mkdir()
+    stale.write_text("stale")
+    with patch.object(h, "STATE_FILE", state_file):
+        assert h.save_state({"a": 1}) is True
+        assert json.loads(state_file.read_text()) == {"a": 1}
+        assert not stale.exists()
+        assert oct(state_file.stat().st_mode & 0o777) == "0o600"
+
+
+def test_save_state_reports_failure(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    with patch.object(h, "STATE_FILE", blocker / "sub" / "state.json"):
+        assert h.save_state({}) is False
+
+
+def test_load_state_falls_back_to_legacy_file(tmp_path):
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text(json.dumps({"restarts": {"x": [1]}}))
+    with patch.object(h, "STATE_FILE", tmp_path / "missing.json"), \
+         patch.object(h, "LEGACY_STATE_FILE", legacy):
+        assert h.load_state() == {"restarts": {"x": [1]}}
+
+
+def test_report_ok_when_no_alerts():
+    r = h.build_report([], False, "t", [], [])
+    assert r["status"] == "ok" and r["storage_trouble"] is False and r["alerts"] == []
+
+
+def test_report_warn_vs_critical():
+    assert h.build_report([_alert("ram")], False, "t", [], [])["status"] == "warn"
+    assert h.build_report([_alert("ram", True)], False, "t", [], [])["status"] == "critical"
+
+
+@pytest.mark.parametrize("alert,expected", [
+    (_alert("smart"), True),
+    (_alert("mount", True), True),
+    (_alert("disk", True), True),
+    (_alert("wal", True), True),
+    (_alert("disk", False), False),
+    (_alert("container", True), False),
+    (_alert("cpu_temp", True), False),
+])
+def test_storage_trouble_flag(alert, expected):
+    assert h.build_report([alert], False, "t", [], [])["storage_trouble"] is expected
+
+
+def test_write_report_is_world_readable_json(tmp_path):
+    f = tmp_path / "r" / "host_report.json"
+    with patch.object(h, "REPORT_FILE", f):
+        assert h.write_report({"status": "ok"}) is True
+    assert json.loads(f.read_text()) == {"status": "ok"}
+    assert oct(f.stat().st_mode & 0o777) == "0o644"
+
+
+def _ping(url, status, saved=True):
+    calls = []
+    cm = MagicMock()
+    cm.__enter__.return_value = cm
+    with patch.object(h.urllib.request, "urlopen",
+                      side_effect=lambda req, timeout=0: calls.append(req.full_url) or cm):
+        h.ping_deadman(url, {"status": status}, saved)
+    return calls
+
+
+def test_deadman_ping_success_and_fail():
+    assert _ping("https://hc.example/abc", "ok") == ["https://hc.example/abc"]
+    assert _ping("https://hc.example/abc", "warn") == ["https://hc.example/abc"]
+    assert _ping("https://hc.example/abc", "critical") == ["https://hc.example/abc/fail"]
+    assert _ping("https://hc.example/abc", "ok", saved=False) == ["https://hc.example/abc/fail"]
+
+
+def test_deadman_ping_skipped_without_url_and_never_raises():
+    assert _ping(None, "ok") == []
+    with patch.object(h.urllib.request, "urlopen", side_effect=OSError("down")):
+        h.ping_deadman("https://hc.example/abc", {"status": "ok"}, True)
+
+
+def test_in_maintenance_reads_heartbeat_and_fails_open():
+    resp = MagicMock()
+    resp.__enter__.return_value = resp
+    resp.read.return_value = b'{"status": "ok", "maintenance": "True"}'
+    with patch.object(h, "_read_env", return_value="http://wd:9001/maintenance"), \
+         patch.object(h.urllib.request, "urlopen", return_value=resp) as u:
+        assert h.in_maintenance() is True
+        assert u.call_args[0][0] == "http://wd:9001/heartbeat"
+    resp.read.return_value = b'{"maintenance": "False"}'
+    with patch.object(h, "_read_env", return_value="http://wd:9001/maintenance"), \
+         patch.object(h.urllib.request, "urlopen", return_value=resp):
+        assert h.in_maintenance() is False
+    with patch.object(h, "_read_env", return_value="http://wd:9001/maintenance"), \
+         patch.object(h.urllib.request, "urlopen", side_effect=OSError):
+        assert h.in_maintenance() is False
+    with patch.object(h, "_read_env", return_value=None):
+        assert h.in_maintenance() is False
+
+
+def test_main_pauses_container_mitigation_in_maintenance_and_writes_report(tmp_path):
+    container_alert = _alert("container", True)
+    container_alert.metadata = {"name": "travelnet"}
+    with patch.object(h, "STATE_FILE", tmp_path / "s.json"), \
+         patch.object(h, "LEGACY_STATE_FILE", tmp_path / "none.json"), \
+         patch.object(h, "REPORT_FILE", tmp_path / "r.json"), \
+         patch.object(h, "COOLDOWN_DIR", tmp_path / "cd"), \
+         patch.object(h, "in_maintenance", return_value=True), \
+         patch.object(h, "_read_env", return_value=None), \
+         patch.object(h, "check_containers", return_value=[container_alert]), \
+         patch.object(h, "mitigate_container") as mit, \
+         patch.object(h, "ping_deadman") as ping:
+        names = ["check_mounts", "check_cpu_temp", "check_disk", "check_memory",
+                 "check_swap_io", "check_load", "check_container_health", "check_services",
+                 "check_wal", "check_oom", "check_smart", "check_zombies",
+                 "check_backups", "check_prefect_db"]
+        with patch.multiple(h, **{n: (lambda: []) for n in names}):
+            h.main([])
+    mit.assert_not_called()
+    report = json.loads((tmp_path / "r.json").read_text())
+    assert report["maintenance"] is True and report["status"] == "critical"
+    assert report["alerts"][0]["kind"] == "container"
+    ping.assert_called_once()
