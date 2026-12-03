@@ -13,7 +13,10 @@ SSH_ORIGINAL_COMMAND and must be one of the verbs below. Anything else (unknown 
 arguments, shell metacharacters, a container not on the allow-list) is refused with exit 126.
 No shell is ever involved: each verb maps to a fixed argv list.
 
-Verbs
+Verbs (read-only first)
+  ping                        prints "ok" (SSH reachability check)
+  check-prefect-serve         prints "ok" or "dead": is the Prefect scheduler process alive in its container
+  logs <container>            last 200 lines of the last 6 minutes of a container's log (allow-listed names)
   status                      host_report.json + container states (read-only)
   restart-container <name>    docker restart, name must be in ALLOWED_CONTAINERS
   restart-stack               docker compose up -d
@@ -46,6 +49,11 @@ ALLOWED_CONTAINERS = frozenset({
 # Strict whole-request shape: lowercase verb, at most one simple argument.
 REQUEST_RE = re.compile(r"^[a-z][a-z-]*(?: [A-Za-z0-9][A-Za-z0-9_.-]*)?$")
 
+# Containers whose logs may be read (the restart allow-list plus prefect-server, which is only ever read).
+LOGGABLE_CONTAINERS = ALLOWED_CONTAINERS | {"prefect-server"}
+PREFECT_CONTAINER = "server-prefect-worker-1"   # runs `python -m deployments` (the scheduler) as PID 1
+READ_ONLY_VERBS = {"ping", "check-prefect-serve", "status"}
+
 EXIT_REFUSED = 126
 EXIT_BUSY = 75
 
@@ -64,7 +72,12 @@ def parse_request(raw: str | None) -> tuple[str, list[str]]:
             raise Refused("restart-container needs exactly one container name")
         if args[0] not in ALLOWED_CONTAINERS:
             raise Refused(f"container not allowed: {args[0]}")
-    elif verb in {"status", "restart-stack", "rebuild-stack", "reboot-graceful"}:
+    elif verb == "logs":
+        if len(args) != 1:
+            raise Refused("logs needs exactly one container name")
+        if args[0] not in LOGGABLE_CONTAINERS:
+            raise Refused(f"container not allowed: {args[0]}")
+    elif verb in {"ping", "check-prefect-serve", "status", "restart-stack", "rebuild-stack", "reboot-graceful"}:
         if args:
             raise Refused(f"{verb} takes no arguments")
     else:
@@ -96,6 +109,29 @@ def run_status() -> int:
     return 0
 
 
+def run_ping() -> int:
+    print("ok")
+    return 0
+
+
+def run_check_prefect_serve() -> int:
+    """Is the Prefect serve() process (PID 1 of its container) still running deployments.py?"""
+    try:
+        out = subprocess.run(["docker", "exec", PREFECT_CONTAINER, "cat", "/proc/1/cmdline"],
+                             capture_output=True, text=True, timeout=20)
+        print("ok" if out.returncode == 0 and "deployments" in out.stdout.replace("\0", " ") else "dead")
+    except Exception:
+        print("dead")
+    return 0
+
+
+def run_logs(container: str) -> int:
+    out = subprocess.run(["docker", "logs", "--since", "6m", container], capture_output=True, text=True, timeout=20)
+    text = (out.stdout + out.stderr).splitlines()[-200:]
+    print("\n".join(text))
+    return out.returncode
+
+
 def run_locked(argv: list[str], cwd: Path | None, timeout: int) -> int:
     with open(LOCK_FILE, "w") as lock:
         try:
@@ -121,6 +157,12 @@ def main(raw: str | None) -> int:
     syslog.syslog(syslog.LOG_INFO, f"RUN {verb} {' '.join(args)}".strip())
     if verb == "status":
         return run_status()
+    if verb == "ping":
+        return run_ping()
+    if verb == "check-prefect-serve":
+        return run_check_prefect_serve()
+    if verb == "logs":
+        return run_logs(args[0])
     argv, cwd, timeout, _ = command_for(verb, args)
     rc = run_locked(argv, cwd, timeout)
     syslog.syslog(syslog.LOG_INFO, f"DONE {verb} rc={rc}")
