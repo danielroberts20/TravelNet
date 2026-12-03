@@ -22,6 +22,8 @@ services:
         source: /mnt/linux/docker/services/travelnet/photos
         target: /data/photos
         bind: {create_host_path: false}   # fail to start if the external drive is not mounted
+      # Latest host health monitor report (root cron writes it); read by /metadata/readiness.
+      - /var/lib/travelnet-health:/host-health:ro
       - ./app:/app
       - /home/dan/.config/rclone:/root/.config/rclone:ro
       - /var/spool/cron/crontabs/dan:/var/spool/cron/crontabs/dan
