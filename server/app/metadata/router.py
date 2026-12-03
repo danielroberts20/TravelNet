@@ -89,6 +89,13 @@ def get_readiness_endpoint():
     return get_readiness()
 
 
+@router.get("/openai-budget", dependencies=[Depends(require_upload_token)])
+def get_openai_budget():
+    """Estimated remaining OpenAI credit (see openai_budget.py). Private route; {"configured": false} when unset."""
+    from openai_budget import get_budget
+    return get_budget()
+
+
 @router.get("/status")
 def get_status():
     return {

@@ -66,6 +66,8 @@ SCHEDULE_CONFIGS = {
 
     "check-flow-freshness":             ("30 9 * * *",              "Daily: alert if any scheduled flow has not succeeded within 3x its normal gap"),
 
+    "check-openai-budget":              ("10 10 * * *",            "Daily: warn when the estimated OpenAI credit drops below OPENAI_CREDIT_LOW"),
+
     # Watchdog
     "check-watchdog":                   ("*/5 * * * *",             "Check for recent Watchdog heartbeat and send alert if stale"),
 

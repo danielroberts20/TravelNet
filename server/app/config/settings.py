@@ -99,6 +99,14 @@ class Settings(BaseSettings):
     # --- LLM / OpenAI ---
     openai_api_key: str = Field(alias="OPENAI_API_KEY")
     openai_model: str = Field(alias="OPENAI_MODEL")
+    # Credit estimate on the Dashboard and the daily low-credit push (openai_budget.py). All optional: unset = off.
+    # The Admin key is separate from OPENAI_API_KEY, can read organisation costs only if given that permission, and
+    # must never be logged. SINCE/START are a calibration pair: the credit balance shown on the OpenAI billing page
+    # on that date, and that date (YYYY-MM-DD, UTC); spend from that date on is subtracted from it.
+    openai_admin_key: Optional[str] = Field(default=None, alias="OPENAI_ADMIN_KEY")
+    openai_credit_start: Optional[float] = Field(default=None, alias="OPENAI_CREDIT_START")
+    openai_credit_since: Optional[str] = Field(default=None, alias="OPENAI_CREDIT_SINCE")
+    openai_credit_low: float = Field(default=2.0, alias="OPENAI_CREDIT_LOW")
 
     # --- Rclone / R2 ---
     age_key_path: str = Field(alias="AGE_KEY_PATH")
