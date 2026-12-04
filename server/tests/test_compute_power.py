@@ -382,3 +382,26 @@ def test_run_sh_logs_off_when_travelnet_is_unreachable_or_unconfigured(tmp_path)
     assert "DRY: /fake/shutdown.exe /l" in run_sh(tmp_path, "")
     assert "DRY: /fake/shutdown.exe /l" in run_sh(tmp_path, json.dumps({"timestamp": None}))
     assert "not set" in run_sh(tmp_path, "{}", env_vars=False)
+
+
+def test_many_admin_logins_in_one_heartbeat_are_one_push():
+    conn = mem_db()
+    logins = [{"time": f"2026-12-04T09:0{i}:00Z", "user": "admin", "address": "100.64.0.9"} for i in range(5)]
+    row = hb_row(conn, T0, deadline="2026-12-05T09:00:00Z", ssh_logins=logins)
+    out, notified = power.plan_notifications(row, T0, pc_reachable=True, silent_minutes=30, include_logins=True)
+    assert [t for t, _ in out] == ["🔐 Admin login to the PC"]
+    assert "5 SSH logins: admin from 100.64.0.9 (2026-12-04T09:00:00Z to 2026-12-04T09:04:00Z)" in out[0][1]
+    power.save_notified(conn, row["id"], notified)
+    more = logins + [{"time": "2026-12-04T09:09:00Z", "user": "admin", "address": "100.64.0.9"}]
+    row = hb_row(conn, T0, deadline="2026-12-05T09:00:00Z", ssh_logins=more)
+    out, _ = power.plan_notifications(row, T0, pc_reachable=True, silent_minutes=30, include_logins=True)
+    assert len(out) == 1 and out[0][1].startswith("1 SSH login: ")
+
+
+def test_guard_does_not_replay_ssh_history_on_its_first_run():
+    """The first run must set its position from the newest event and return no logins, before reading any events."""
+    ps = (REPO / "pc" / "windows" / "power-guard.ps1").read_text()
+    fn = ps[ps.index("function Get-NewSshLogins"):ps.index("try {\n    $cfg = Get-Content")]
+    first_run = fn.index("if ($last -le 0)")
+    assert first_run < fn.index("-MaxEvents 1000")
+    assert "return ,$logins" in fn[first_run:fn.index("-MaxEvents 1000")]

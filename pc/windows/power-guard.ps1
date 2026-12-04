@@ -13,7 +13,7 @@
 param([string]$ConfigPath = "C:\ProgramData\TravelNet\guard\power-guard.json")
 
 $ErrorActionPreference = "Stop"
-$GuardVersion = "1"
+$GuardVersion = "2"
 $GuardDir = Split-Path -Parent $ConfigPath
 $LeaseCache = Join-Path $GuardDir "lease.json"
 $StatePath = Join-Path $GuardDir "state.json"
@@ -49,20 +49,24 @@ function Get-HumanSessions([string]$AutoLogonUser) {
 }
 
 function Get-NewSshLogins($State) {
+    # Successful Windows OpenSSH logins since the last run. On the first run (no saved position) start from the newest
+    # event and report nothing, so the log's history is never replayed as new logins.
     $logins = @()
     $last = [long]($State.last_ssh_record)
+    if ($last -le 0) {
+        try { $State.last_ssh_record = [long](Get-WinEvent -LogName "OpenSSH/Operational" -MaxEvents 1 -ErrorAction Stop).RecordId }
+        catch { $State.last_ssh_record = 0 }
+        return ,$logins
+    }
     try {
-        $events = @(Get-WinEvent -LogName "OpenSSH/Operational" -MaxEvents 200 -ErrorAction Stop |
-            Where-Object { $_.RecordId -gt $last -and $_.Message -match "Accepted \S+ for " } | Sort-Object RecordId)
+        $events = @(Get-WinEvent -LogName "OpenSSH/Operational" -MaxEvents 1000 -ErrorAction Stop |
+            Where-Object { $_.RecordId -gt $last } | Sort-Object RecordId)
     } catch { $events = @() }
     foreach ($e in $events) {
-        $user = $null; $addr = $null
-        if ($e.Message -match "Accepted \S+ for (\S+) from (\S+)") { $user = $Matches[1]; $addr = $Matches[2] }
-        $logins += @{ time = (Format-Utc $e.TimeCreated.ToUniversalTime()); user = $user; address = $addr }
         $last = [Math]::Max($last, [long]$e.RecordId)
-    }
-    if ($last -eq 0) {   # first run: start from the newest event, do not replay history
-        try { $last = [long](Get-WinEvent -LogName "OpenSSH/Operational" -MaxEvents 1 -ErrorAction Stop).RecordId; $logins = @() } catch { }
+        if ($e.Message -match "Accepted \S+ for (\S+) from (\S+)") {
+            $logins += @{ time = (Format-Utc $e.TimeCreated.ToUniversalTime()); user = $Matches[1]; address = $Matches[2] }
+        }
     }
     $State.last_ssh_record = $last
     return ,$logins
