@@ -82,6 +82,10 @@ SCHEDULE_CONFIGS = {
     "daily-summary-location":           (None,                      "Manual: Compute location domain for the daily summary"),
     "daily-summary-pi":                 (None,                      "Manual: Compute Pi domain for the daily summary"),
 
+    # Machine learning (after the daily summary at 08:00 and the health-gap check at 09:00; :40 avoids the
+    # host health monitor's quarter-hour ticks)
+    "compute-feature-correlations":     ("40 9 * * *",              "Daily: feature correlations for the Dashboard's ML page"),
+
     # Sleep reminder
     "sleep-reminder-schedule":          ("0 12 * * *",              "Calculate and schedule sleep reminder for tonight"),
     "sleep-reminder-notify":            (None,                      "Manual: Send sleep reminder. Scheduled by the schedule flow")
