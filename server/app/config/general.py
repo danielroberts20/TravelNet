@@ -520,3 +520,14 @@ ML_CORR_BASELINE_DAYS = editable("ML_CORR_BASELINE_DAYS", "Width in days of the 
 ML_CORR_BASELINE_MIN_DAYS = editable("ML_CORR_BASELINE_MIN_DAYS", "Minimum valid days inside the baseline window before a day gets a day-to-day value.", group="Machine Learning")(10)
 ML_CORR_EXCLUDE_TRANSIT = editable("ML_CORR_EXCLUDE_TRANSIT", "Leave transit (flight) days out of the correlations. They are outliers: little walking and broken sleep.", group="Machine Learning")(True)
 ML_CORR_KEEP_DAILY_RUNS = editable("ML_CORR_KEEP_DAILY_RUNS", "How many of the latest successful correlation runs are kept in full. Older runs keep one per ISO week, same-day rows only.", group="Machine Learning")(7)
+
+
+# ---------------------------------------------------------------------------
+# Compute PC: power guard (compute/power.py, scheduled_tasks/check_compute_power.py, pc/windows/power-guard.ps1)
+# ---------------------------------------------------------------------------
+
+COMPUTE_HARD_LIMIT_HOURS = editable("COMPUTE_HARD_LIMIT_HOURS", "Hours after a TravelNet wake before the PC's power guard shuts it down, unless a lease runs longer.", group="Compute PC")(24)
+COMPUTE_GRACE_MINUTES = editable("COMPUTE_GRACE_MINUTES", "Minutes the power guard waits after a boot that was not a TravelNet wake (power button, power restored, update restart) with nobody signed in before shutting down.", group="Compute PC")(60)
+COMPUTE_LEASE_MAX_HOURS = editable("COMPUTE_LEASE_MAX_HOURS", "Longest single lease (POST /compute/lease) in hours. Leases can be renewed.", group="Compute PC")(168)
+COMPUTE_WAKE_WINDOW_SECONDS = editable("COMPUTE_WAKE_WINDOW_SECONDS", "How recent a TravelNet wake must be for the PC's boot script to treat the boot as a wake and start the compute services.", group="Compute PC")(600)
+COMPUTE_GUARD_SILENT_MINUTES = editable("COMPUTE_GUARD_SILENT_MINUTES", "Minutes without a power-guard heartbeat, while the PC answers on the network, before a push says the guard is silent.", group="Compute PC")(30)

@@ -1,0 +1,247 @@
+{
+ "note": "Shared cases for the power guard's rule: compute/power.py guard_decision() and pc/windows/power-guard.ps1 Get-GuardDecision must both pass them.",
+ "cases": [
+  {
+   "name": "wake, inside the hard limit",
+   "now": "2026-12-04T10:55:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [],
+   "marker_at": "2026-12-04T08:56:25Z",
+   "lease_until": null,
+   "shutdown_requested_at": null,
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "wake",
+    "reason": "hard_limit",
+    "deadline": "2026-12-05T08:55:45Z",
+    "action": "none"
+   }
+  },
+  {
+   "name": "wake, past the hard limit",
+   "now": "2026-12-05T08:56:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [],
+   "marker_at": "2026-12-04T08:56:25Z",
+   "lease_until": null,
+   "shutdown_requested_at": null,
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "wake",
+    "reason": "hard_limit",
+    "deadline": "2026-12-05T08:55:45Z",
+    "action": "shutdown"
+   }
+  },
+  {
+   "name": "wake, exactly at the deadline",
+   "now": "2026-12-05T08:55:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [],
+   "marker_at": "2026-12-04T08:56:25Z",
+   "lease_until": null,
+   "shutdown_requested_at": null,
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "wake",
+    "reason": "hard_limit",
+    "deadline": "2026-12-05T08:55:45Z",
+    "action": "shutdown"
+   }
+  },
+  {
+   "name": "a lease extends past the hard limit",
+   "now": "2026-12-05T09:55:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [],
+   "marker_at": "2026-12-04T08:56:25Z",
+   "lease_until": "2026-12-05T14:55:45Z",
+   "shutdown_requested_at": null,
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "wake",
+    "reason": "lease",
+    "deadline": "2026-12-05T14:55:45Z",
+    "action": "none"
+   }
+  },
+  {
+   "name": "a lease shorter than the hard limit changes nothing",
+   "now": "2026-12-04T14:55:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [],
+   "marker_at": "2026-12-04T08:56:25Z",
+   "lease_until": "2026-12-04T13:55:45Z",
+   "shutdown_requested_at": null,
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "wake",
+    "reason": "hard_limit",
+    "deadline": "2026-12-05T08:55:45Z",
+    "action": "none"
+   }
+  },
+  {
+   "name": "the lease has ended",
+   "now": "2026-12-05T14:56:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [],
+   "marker_at": "2026-12-04T08:56:25Z",
+   "lease_until": "2026-12-05T14:55:45Z",
+   "shutdown_requested_at": null,
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "wake",
+    "reason": "lease",
+    "deadline": "2026-12-05T14:55:45Z",
+    "action": "shutdown"
+   }
+  },
+  {
+   "name": "not a wake, inside the grace",
+   "now": "2026-12-04T09:25:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [],
+   "marker_at": null,
+   "lease_until": null,
+   "shutdown_requested_at": null,
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "not_a_wake",
+    "reason": "grace",
+    "deadline": "2026-12-04T09:55:45Z",
+    "action": "none"
+   }
+  },
+  {
+   "name": "not a wake, past the grace",
+   "now": "2026-12-04T09:56:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [],
+   "marker_at": null,
+   "lease_until": null,
+   "shutdown_requested_at": null,
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "not_a_wake",
+    "reason": "grace",
+    "deadline": "2026-12-04T09:55:45Z",
+    "action": "shutdown"
+   }
+  },
+  {
+   "name": "a marker from an earlier boot is ignored",
+   "now": "2026-12-04T09:56:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [],
+   "marker_at": "2026-12-03T08:55:45Z",
+   "lease_until": null,
+   "shutdown_requested_at": null,
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "not_a_wake",
+    "reason": "grace",
+    "deadline": "2026-12-04T09:55:45Z",
+    "action": "shutdown"
+   }
+  },
+  {
+   "name": "not a wake, but a lease keeps it on",
+   "now": "2026-12-04T10:55:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [],
+   "marker_at": null,
+   "lease_until": "2026-12-04T13:55:45Z",
+   "shutdown_requested_at": null,
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "not_a_wake",
+    "reason": "lease",
+    "deadline": "2026-12-04T13:55:45Z",
+    "action": "none"
+   }
+  },
+  {
+   "name": "a person is signed in: never",
+   "now": "2026-12-08T12:55:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [
+    "owner"
+   ],
+   "marker_at": "2026-12-04T08:56:25Z",
+   "lease_until": null,
+   "shutdown_requested_at": null,
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "person_signed_in",
+    "reason": "person_signed_in",
+    "deadline": null,
+    "action": "none"
+   }
+  },
+  {
+   "name": "a person is signed in beats a shutdown request",
+   "now": "2026-12-04T10:55:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [
+    "owner"
+   ],
+   "marker_at": "2026-12-04T08:56:25Z",
+   "lease_until": null,
+   "shutdown_requested_at": "2026-12-04T09:55:45Z",
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "person_signed_in",
+    "reason": "person_signed_in",
+    "deadline": null,
+    "action": "none"
+   }
+  },
+  {
+   "name": "shutdown requested after this boot",
+   "now": "2026-12-04T10:00:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [],
+   "marker_at": "2026-12-04T08:56:25Z",
+   "lease_until": null,
+   "shutdown_requested_at": "2026-12-04T09:55:45Z",
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "wake",
+    "reason": "shutdown_requested",
+    "deadline": "2026-12-04T09:55:45Z",
+    "action": "shutdown"
+   }
+  },
+  {
+   "name": "a shutdown request from before this boot is ignored",
+   "now": "2026-12-04T09:55:45Z",
+   "boot": "2026-12-04T08:55:45Z",
+   "humans": [],
+   "marker_at": "2026-12-04T08:56:25Z",
+   "lease_until": null,
+   "shutdown_requested_at": "2026-12-04T08:45:45Z",
+   "hard_limit_hours": 24,
+   "grace_minutes": 60,
+   "expect": {
+    "situation": "wake",
+    "reason": "hard_limit",
+    "deadline": "2026-12-05T08:55:45Z",
+    "action": "none"
+   }
+  }
+ ]
+}

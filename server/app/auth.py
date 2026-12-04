@@ -66,6 +66,31 @@ def require_admin_token(authorization: str = Header(None)) -> None:
         )
 
 
+def _bearer_matches(authorization: str | None, token: str | None) -> bool:
+    if not token or not authorization:
+        return False
+    return hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode())
+
+
+def require_compute_or_upload_token(authorization: str = Header(None)) -> None:
+    """FastAPI dependency for the compute routes: the PC's narrow COMPUTE_API_TOKEN, or the upload token."""
+    if not settings.upload_token and not settings.compute_api_token:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                            detail="Server misconfiguration: no token is set")
+    if _bearer_matches(authorization, settings.compute_api_token) or _bearer_matches(authorization, settings.upload_token):
+        return
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+
+
+def require_compute_token(authorization: str = Header(None)) -> None:
+    """FastAPI dependency for routes only the PC calls (the power guard's heartbeat). Disabled until the token is set."""
+    if not settings.compute_api_token:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="COMPUTE_API_TOKEN is not set")
+    if not _bearer_matches(authorization, settings.compute_api_token):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+
+
 def require_watchdog_token(authorization: str = Header(...)) -> None:
     if settings.watchdog_token:
         if not authorization or authorization != f"Bearer {settings.watchdog_token}":

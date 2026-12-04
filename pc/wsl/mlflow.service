@@ -1,0 +1,23 @@
+# MLflow tracking server for experiments on the GPU PC. Off until enabled:
+#   sudo cp mlflow.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now mlflow
+# Settings (the allowed host name) are in /home/compute/.config/mlflow.env, e.g.
+#   MLFLOW_ALLOWED_HOSTS=<pc-tailnet-name>:5000
+# Add authentication before using it for anything sensitive (mlflow --app-name basic-auth).
+[Unit]
+Description=MLflow tracking server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=compute
+EnvironmentFile=/home/compute/.config/mlflow.env
+ExecStartPre=/bin/mkdir -p /home/compute/services/mlflow/mlartifacts
+ExecStart=/home/compute/services/.venv/bin/mlflow server \
+  --backend-store-uri sqlite:////home/compute/services/mlflow/mlflow.db \
+  --default-artifact-root /home/compute/services/mlflow/mlartifacts \
+  --host 0.0.0.0 --port 5000 \
+  --allowed-hosts ${MLFLOW_ALLOWED_HOSTS}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

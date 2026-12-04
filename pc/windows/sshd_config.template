@@ -1,0 +1,25 @@
+# Hardened sshd_config for the GPU PC (Windows OpenSSH). Installed by apply-sshd-config.ps1, which replaces
+# __ADMIN_USER__ and checks the file with `sshd -t` before restarting the service.
+# Reachable only over Tailscale (the firewall rule is Private-profile, tailnet address range only).
+
+Port 22
+PubkeyAuthentication yes
+PasswordAuthentication no
+PermitEmptyPasswords no
+KbdInteractiveAuthentication no
+AllowUsers __ADMIN_USER__
+MaxAuthTries 3
+LoginGraceTime 30
+ClientAliveInterval 300
+ClientAliveCountMax 2
+AllowTcpForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTunnel no
+GatewayPorts no
+
+AuthorizedKeysFile .ssh/authorized_keys
+Subsystem sftp sftp-server.exe
+
+Match Group administrators
+       AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys
