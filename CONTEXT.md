@@ -202,7 +202,8 @@ These came from working together and the owner likes them. Keep them.
   inline `#` comments that a hand parser would keep.
 
 ### Dashboard
-- Flask app plus a React/Vite frontend. The frontend must be built (`npm run build`) and the container restarted for a
+- Flask app plus a React/Vite frontend. The frontend must be built on the host (`npm run build`, or TravelNet's
+  `server/build.sh`, which does it first) and the container restarted for a
   frontend change to reach the real console. Writes go through TravelNet's API; the Dashboard mounts data read-only.
 - **Demo:** the real `app.py` runs against an invented database, with every other service faked, a Turnstile-gated
   signed session cookie, strict limits, and an allow-list of routes (everything else is refused read-only). It has no
@@ -261,7 +262,8 @@ Order matters when privacy is involved. Typical order for a feature that adds a 
 1. Merge and rebuild **Trevor** (so its guard exists), 2. merge and rebuild **TravelNet** (creates the table),
 3. merge and rebuild the **Dashboard** (the UI), 4. run the **D11** demo-schema check, 5. verify, 6. update docs stamps.
 
-For every deploy: `git pull` in each repo, build the Dashboard frontend if it changed, rebuild, then verify by looking
+For every deploy: `git pull` in each repo, build the Dashboard frontend if it changed (`server/build.sh` does this first;
+`--skip-frontend` opts out), rebuild, then verify by looking
 inside the running containers. After a TravelNet schema change run the demo-schema check (D11): copy
 `demo/dump_schema.py` and `demo/schema.sql` into the API container and run `dump_schema.py --check` against the live
 database. It reads only `sqlite_master`. Expect drift *before* the TravelNet rebuild and a clean result after.
@@ -312,7 +314,8 @@ database. It reads only `sqlite_master`. Expect drift *before* the TravelNet reb
 - `.env` values may carry inline `# comments`; hand-parsing keeps them. Use the settings object.
 - A key present but empty (`NAME=`) is passed through as an empty string, not the default.
 - `CLAUDE.md` is gitignored; `app/prompt.py` is gitignored. Neither is reviewed in a PR.
-- `build.sh` stops and removes the API, Dashboard and nginx containers before rebuilding; the API is down meanwhile.
+- `build.sh` builds the Dashboard frontend on the host first (if that fails it exits before stopping anything), then
+  stops and removes the API, Dashboard and nginx containers before rebuilding; the API is down meanwhile.
 - A pytest run that shows `Terminated` after a timeout is not a failure of the code: it was killed. Re-run targeted.
 - GitHub `gh pr merge` says "already merged" if the owner merged it first; pull and continue.
 - Prefect run history only goes back about two weeks, so monthly flows cannot be judged stale by the freshness check.
