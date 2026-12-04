@@ -1,0 +1,222 @@
+"""
+compute/power.py
+~~~~~~~~~~~~~~~~
+The GPU PC's power policy: wake records, leases, shutdown requests, the power guard's heartbeats, and the pushes that
+follow from them. Stored in compute_power (database/compute/power.py). Plan: docs plans/PC_POWER_GUARD.md.
+
+The power guard on the PC (pc/windows/power-guard.ps1) makes the actual decision every 10 minutes, so the PC turns
+itself off even when the Pi is unreachable. guard_decision() below is the same rule in Python: the reference the
+guard must match (both are checked against pc/guard_cases.json).
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+HEARTBEAT_FRESH_MINUTES = 20      # a heartbeat newer than this describes the PC's current state
+OVERDUE_MINUTES = 20              # the guard runs every 10 min; past deadline + this, it should have acted
+SOON_MINUTES = 60                 # "shuts down in N min" window
+NOTIFIED_KEEP = 50
+
+
+# ── time helpers ──────────────────────────────────────────────────────────────
+
+def fmt(dt: Optional[datetime]) -> Optional[str]:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if dt else None
+
+
+def parse(s) -> Optional[datetime]:
+    if not s or not isinstance(s, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+# ── the rule (mirrored by the power guard) ───────────────────────────────────
+
+def guard_decision(*, now: datetime, boot: datetime, humans: list[str], marker_at: Optional[datetime],
+                   lease_until: Optional[datetime], shutdown_requested_at: Optional[datetime],
+                   hard_limit_hours: float, grace_minutes: float) -> dict:
+    """When the PC should shut down.
+
+    - A person signed in (any desktop session other than the automatic-logon account): never.
+    - A shutdown requested after this boot: now.
+    - Otherwise the later of: boot + hard limit (a TravelNet wake, i.e. the boot script's marker is from this boot)
+      or boot + grace (any other boot), and the lease's end.
+    """
+    if humans:
+        return {"situation": "person_signed_in", "reason": "person_signed_in", "deadline": None, "action": "none"}
+    woke = marker_at is not None and marker_at >= boot
+    situation = "wake" if woke else "not_a_wake"
+    if shutdown_requested_at is not None and shutdown_requested_at >= boot:
+        return {"situation": situation, "reason": "shutdown_requested", "deadline": shutdown_requested_at,
+                "action": "shutdown"}
+    base = boot + (timedelta(hours=hard_limit_hours) if woke else timedelta(minutes=grace_minutes))
+    reason = "hard_limit" if woke else "grace"
+    deadline = base
+    if lease_until is not None and lease_until > base:
+        deadline, reason = lease_until, "lease"
+    return {"situation": situation, "reason": reason, "deadline": deadline,
+            "action": "shutdown" if now >= deadline else "none"}
+
+
+# ── storage ───────────────────────────────────────────────────────────────────
+
+def _row(conn: sqlite3.Connection, sql: str, args=()) -> Optional[dict]:
+    conn.row_factory = sqlite3.Row
+    r = conn.execute(sql, args).fetchone()
+    return dict(r) if r else None
+
+
+def latest(conn: sqlite3.Connection) -> Optional[dict]:
+    return _row(conn, "SELECT * FROM compute_power ORDER BY id DESC LIMIT 1")
+
+
+def last_wake(conn: sqlite3.Connection) -> Optional[str]:
+    r = _row(conn, "SELECT woken_at FROM compute_power WHERE woken_at IS NOT NULL ORDER BY id DESC LIMIT 1")
+    return r["woken_at"] if r else None
+
+
+def record_wake(conn: sqlite3.Connection, source: str, now: datetime) -> int:
+    """A new wake starts a new row. A lease that has not ended carries over; a shutdown request does not."""
+    prev = latest(conn)
+    lease = None
+    if prev and parse(prev.get("lease_until")) and parse(prev["lease_until"]) > now:
+        lease = (prev["lease_until"], prev.get("lease_reason"), prev.get("lease_set_at"))
+    cur = conn.execute(
+        "INSERT INTO compute_power (woken_at, source, lease_until, lease_reason, lease_set_at) VALUES (?, ?, ?, ?, ?)",
+        (fmt(now), source, *(lease or (None, None, None))))
+    conn.commit()
+    return int(cur.lastrowid)
+
+
+def _current_id(conn: sqlite3.Connection, now: datetime) -> int:
+    row = latest(conn)
+    if row:
+        return row["id"]
+    cur = conn.execute("INSERT INTO compute_power (source) VALUES ('none')")
+    conn.commit()
+    return int(cur.lastrowid)
+
+
+def set_lease(conn: sqlite3.Connection, hours: float, reason: str, now: datetime, max_hours: float) -> datetime:
+    if not hours or hours <= 0:
+        raise ValueError("hours must be positive")
+    hours = min(float(hours), float(max_hours))
+    until = now + timedelta(hours=hours)
+    conn.execute("UPDATE compute_power SET lease_until = ?, lease_reason = ?, lease_set_at = ? WHERE id = ?",
+                 (fmt(until), (reason or "")[:200], fmt(now), _current_id(conn, now)))
+    conn.commit()
+    return until
+
+
+def end_lease(conn: sqlite3.Connection, now: datetime) -> None:
+    row = latest(conn)
+    if row:
+        conn.execute("UPDATE compute_power SET lease_until = NULL, lease_reason = NULL, lease_set_at = ? WHERE id = ?",
+                     (fmt(now), row["id"]))
+        conn.commit()
+
+
+def request_shutdown(conn: sqlite3.Connection, now: datetime) -> None:
+    conn.execute("UPDATE compute_power SET shutdown_requested_at = ? WHERE id = ?", (fmt(now), _current_id(conn, now)))
+    conn.commit()
+
+
+def lease_view(conn: sqlite3.Connection, now: datetime, limits: dict) -> dict:
+    """What the power guard reads (GET /compute/lease)."""
+    row = latest(conn) or {}
+    lease_until = parse(row.get("lease_until"))
+    return {
+        "woken_at": last_wake(conn),
+        "lease_until": fmt(lease_until) if lease_until and lease_until > now else None,
+        "lease_reason": row.get("lease_reason") if lease_until and lease_until > now else None,
+        "shutdown_requested_at": row.get("shutdown_requested_at"),
+        "server_time": fmt(now),
+        **limits,
+    }
+
+
+def store_heartbeat(conn: sqlite3.Connection, hb: dict, now: datetime) -> dict:
+    row_id = _current_id(conn, now)
+    conn.execute("UPDATE compute_power SET last_heartbeat_at = ?, last_heartbeat_json = ?, booted_at = ? WHERE id = ?",
+                 (fmt(now), json.dumps(hb, sort_keys=True), hb.get("boot_time"), row_id))
+    conn.commit()
+    return latest(conn)
+
+
+# ── pushes ────────────────────────────────────────────────────────────────────
+
+def _heartbeat(row: dict) -> dict:
+    try:
+        return json.loads(row.get("last_heartbeat_json") or "{}")
+    except ValueError:
+        return {}
+
+
+def plan_notifications(row: Optional[dict], now: datetime, *, pc_reachable: Optional[bool], silent_minutes: float,
+                       include_logins: bool = False) -> tuple[list[tuple[str, str]], dict]:
+    """The pushes due for the current row, each at most once. Returns ([(title, body)], updated notified dict).
+
+    include_logins: also report the admin SSH logins in the latest heartbeat (done once, when the heartbeat arrives).
+    """
+    if not row:
+        return [], {}
+    try:
+        notified = json.loads(row.get("notified_json") or "{}")
+    except ValueError:
+        notified = {}
+    out: list[tuple[str, str]] = []
+
+    def once(key: str, title: str, body: str) -> None:
+        if key not in notified:
+            notified[key] = fmt(now)
+            out.append((title, body))
+
+    hb = _heartbeat(row)
+    hb_at = parse(row.get("last_heartbeat_at"))
+    fresh = hb_at is not None and now - hb_at <= timedelta(minutes=HEARTBEAT_FRESH_MINUTES)
+    deadline = parse(hb.get("deadline"))
+    live = hb.get("mode") == "live"
+    reason = hb.get("reason") or "limit"
+
+    if fresh and deadline:
+        left = deadline - now
+        if live and timedelta(0) < left <= timedelta(minutes=SOON_MINUTES):
+            mins = max(1, int(left.total_seconds() // 60))
+            once(f"soon:{fmt(deadline)}", "💻 PC shuts down soon",
+                 f"The power guard turns the PC off in about {mins} min ({reason}). "
+                 "To keep it on, POST /compute/lease with the hours needed.")
+        if now - deadline > timedelta(minutes=OVERDUE_MINUTES) and hb.get("situation") != "person_signed_in":
+            if live:
+                once(f"overdue:{fmt(deadline)}", "💻 PC still on past its deadline",
+                     f"The power guard should have shut the PC down at {fmt(deadline)} ({reason}). Check the guard.")
+            else:
+                once(f"shadow:{fmt(deadline)}", "💻 Power guard (shadow): would shut down",
+                     f"In live mode the PC would have been turned off at {fmt(deadline)} ({reason}).")
+    if fresh and live and hb.get("action") == "shutdown":
+        once(f"off:{fmt(deadline) or hb.get('boot_time')}", "💻 PC turned off by the power guard",
+             f"Reason: {reason}.")
+    if hb_at is not None and not fresh and pc_reachable and now - hb_at > timedelta(minutes=silent_minutes):
+        once(f"silent:{fmt(hb_at)}", "💻 Power guard silent",
+             f"The PC answers on the network but its power guard last reported at {fmt(hb_at)}.")
+    if include_logins:
+        for login in hb.get("ssh_logins") or []:
+            when, user, addr = login.get("time"), login.get("user"), login.get("address")
+            once(f"login:{when}:{user}:{addr}", "🔐 Admin login to the PC",
+                 f"{user} logged in over SSH from {addr} at {when}.")
+
+    if len(notified) > NOTIFIED_KEEP:
+        notified = dict(sorted(notified.items(), key=lambda kv: kv[1])[-NOTIFIED_KEEP:])
+    return out, notified
+
+
+def save_notified(conn: sqlite3.Connection, row_id: int, notified: dict) -> None:
+    conn.execute("UPDATE compute_power SET notified_json = ? WHERE id = ?", (json.dumps(notified, sort_keys=True), row_id))
+    conn.commit()

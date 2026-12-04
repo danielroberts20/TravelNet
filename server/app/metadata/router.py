@@ -9,7 +9,7 @@ from fastapi import APIRouter, Query, HTTPException, Body, Depends  # type: igno
 from fastapi.responses import Response  # type: ignore
 import socket as _socket
 
-from auth import require_upload_token
+from auth import require_compute_or_upload_token, require_upload_token
 from database.exchange.fx import get_api_usage
 from health_gaps import events as health_gap_events
 from database.location.gap_annotations.table import table as gap_annotations_table, GapAnnotationRecord
@@ -345,7 +345,7 @@ def label_location(body):
 class PcStateRequest(BaseModel):
     state: str  # 'checking' | 'remote' | 'clear' | 'off'
 
-@router.post("/display/pc", dependencies=[Depends(require_upload_token)])
+@router.post("/display/pc", dependencies=[Depends(require_compute_or_upload_token)])
 def push_pc_state(body: PcStateRequest):
     """Push PC boot state to the home Pico display."""
     if body.state not in ('checking', 'remote', 'clear', 'off'):

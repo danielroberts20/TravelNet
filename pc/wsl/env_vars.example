@@ -1,0 +1,3 @@
+# ~/.env_vars on the PC's WSL (read by run.sh). Keep it chmod 600.
+TRAVELNET_URL=http://<pi-lan-address>:8000
+TRAVELNET_COMPUTE_TOKEN=<COMPUTE_API_TOKEN>

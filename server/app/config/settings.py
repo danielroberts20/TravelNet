@@ -57,6 +57,14 @@ class Settings(BaseSettings):
     compute_windows_username: Optional[str] = Field(default=None, alias="COMPUTE_WINDOWS_USERNAME")
     # Minutes after a wake before TravelNet tells you the PC is still not reachable over SSH.
     compute_wake_alert_minutes: int = Field(default=5, alias="COMPUTE_WAKE_ALERT_MINUTES")
+    # Narrow token for the PC itself (its boot script, power guard and jobs): accepted only on /compute/* and
+    # /metadata/display/pc, never on uploads or data routes. Unset = the PC must still use the upload token.
+    compute_api_token: Optional[str] = Field(default=None, alias="COMPUTE_API_TOKEN")
+
+    @field_validator("compute_api_token", mode="before")
+    @classmethod
+    def _compute_token_blank_is_unset(cls, v):
+        return v if isinstance(v, str) and v.strip() else None
 
     # --- Notification webhooks ---
     custom_notification_time_sensitive: str = Field(alias="CUSTOM_NOTIFICATION_TIME_SENSITIVE")

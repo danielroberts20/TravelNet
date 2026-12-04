@@ -48,6 +48,7 @@ from database.ml.day_embeddings import table as ml_day_embeddings_table
 from database.ml.destination_profiles import table as ml_destination_profiles_table
 from database.ml.causal_graph import table as ml_causal_graph_table
 from database.ml.correlations import table as ml_correlations_table
+from database.compute.power import table as compute_power_table
 from database.watchdog.table import table as watchdog_table
 from database.power.table import table as power_table
 from database.photos.table import table as photo_table
@@ -85,6 +86,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     ml_destination_profiles_table,
     ml_causal_graph_table,
     ml_correlations_table,
+    compute_power_table,
     noise_table,
     transition_timezone_table,
     transition_country_table,
