@@ -207,10 +207,19 @@ def plan_notifications(row: Optional[dict], now: datetime, *, pc_reachable: Opti
         once(f"silent:{fmt(hb_at)}", "💻 Power guard silent",
              f"The PC answers on the network but its power guard last reported at {fmt(hb_at)}.")
     if include_logins:
+        # One push per heartbeat for all of its new logins: an admin session is many SSH logins, one per command.
+        fresh_logins = []
         for login in hb.get("ssh_logins") or []:
-            when, user, addr = login.get("time"), login.get("user"), login.get("address")
-            once(f"login:{when}:{user}:{addr}", "🔐 Admin login to the PC",
-                 f"{user} logged in over SSH from {addr} at {when}.")
+            key = f"login:{login.get('time')}:{login.get('user')}:{login.get('address')}"
+            if key not in notified:
+                notified[key] = fmt(now)
+                fresh_logins.append(login)
+        if fresh_logins:
+            times = sorted(str(l.get("time")) for l in fresh_logins)
+            who = ", ".join(sorted({f"{l.get('user')} from {l.get('address')}" for l in fresh_logins}))
+            n = len(fresh_logins)
+            span = times[0] if n == 1 else f"{times[0]} to {times[-1]}"
+            out.append(("🔐 Admin login to the PC", f"{n} SSH login{'s' if n > 1 else ''}: {who} ({span})."))
 
     if len(notified) > NOTIFIED_KEEP:
         notified = dict(sorted(notified.items(), key=lambda kv: kv[1])[-NOTIFIED_KEEP:])
