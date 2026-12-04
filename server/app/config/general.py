@@ -509,3 +509,14 @@ WAKING_HOURS = editable("WAKING_HOURS", "Typical hours you are awake and active.
 EXPECTED_POINTS_PER_HOUR = editable("EXPECTED_POINTS_PER_HOUR", "Expected Overland points at typical cadence during waking hours.", group="Daily Summary")(60)
 BACKFILL_MONTHS = editable("BACKFILL_MONTHS", "Number of months to backfill for transaction data", group="Daily Summary")(2)
 BACKFILL_DAYS = editable("BACKFILL_DAYS", "Number of days to backfill for weather data. Must exceed the 40-day weather fetch window", group="Daily Summary")(45)
+
+# ---------------------------------------------------------------------------
+# Machine Learning: feature correlations (flow compute-feature-correlations)
+# ---------------------------------------------------------------------------
+
+ML_CORR_MIN_PAIRS = editable("ML_CORR_MIN_PAIRS", "Minimum number of days two features must share before their correlation is computed. Fewer shows as 'not enough data'.", group="Machine Learning")(30)
+ML_CORR_FDR_Q = editable("ML_CORR_FDR_Q", "False-discovery rate (Benjamini-Hochberg q) below which a correlation counts as significant.", group="Machine Learning")(0.05)
+ML_CORR_BASELINE_DAYS = editable("ML_CORR_BASELINE_DAYS", "Width in days of the centred rolling median that the day-to-day view compares each value with. Use an odd number.", group="Machine Learning")(29)
+ML_CORR_BASELINE_MIN_DAYS = editable("ML_CORR_BASELINE_MIN_DAYS", "Minimum valid days inside the baseline window before a day gets a day-to-day value.", group="Machine Learning")(10)
+ML_CORR_EXCLUDE_TRANSIT = editable("ML_CORR_EXCLUDE_TRANSIT", "Leave transit (flight) days out of the correlations. They are outliers: little walking and broken sleep.", group="Machine Learning")(True)
+ML_CORR_KEEP_DAILY_RUNS = editable("ML_CORR_KEEP_DAILY_RUNS", "How many of the latest successful correlation runs are kept in full. Older runs keep one per ISO week, same-day rows only.", group="Machine Learning")(7)

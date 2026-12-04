@@ -35,6 +35,7 @@ from scheduled_tasks.flag_location_noise import flag_location_noise_flow
 from scheduled_tasks.retroactive_location_scan import retroactive_location_scan_flow
 from scheduled_tasks.check_watchdog import check_watchdog_flow
 from scheduled_tasks.poll_shelly import poll_shelly_flow
+from scheduled_tasks.compute_feature_correlations import compute_feature_correlations_flow
 from scheduled_tasks.daily_summary.compute import compute_daily_summary_flow
 from scheduled_tasks.daily_summary.health import compute_health_flow
 from scheduled_tasks.daily_summary.location import compute_location_flow
@@ -97,6 +98,7 @@ FLOW_REGISTRY = {
     "daily-summary-transactions":  backfill_transactions_in_summary_flow,
     "daily-summary-weather":       backfill_weather_in_summary_flow,
     "categorise-transactions":     categorise_transactions_flow,
+    "compute-feature-correlations": compute_feature_correlations_flow,
     "sleep-reminder-schedule":     sleep_reminder_schedule_flow,
     "sleep-reminder-notify":       sleep_reminder_notify_flow,
 }

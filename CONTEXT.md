@@ -56,6 +56,7 @@ same piece of work. A change is not finished until its docs PR exists.**
 | A database table or view | `travelnet/reference/data-model.md` (table, ER line, view columns) and the demo's recorded schema (see 8) |
 | Photo handling or what Trevor may read | `platform/flows/photo.md`, `platform/privacy.md` (public wording), `platform/trust-boundaries.md`, `trevor/reference/config.md`, `trevor/decisions.md` |
 | Trevor's table policy or tools | `trevor/reference/config.md`, `trevor/decisions.md`, `trevor/guides/operations.md` |
+| The ML feature catalogue or the correlation method (`ml/correlations/`) | `travelnet/reference/correlations.md` (methodology), `travelnet/reference/ml.md`, `plans/ML_CORRELATIONS.md` (progress) |
 | A Dashboard page or control | `dashboard/guides/pages.md`, `dashboard/reference/frontend.md` if components changed |
 | Watchdog behaviour | `watchdog/` : overview, architecture, decisions, limitations, `reference/` (checks, actions, config, endpoints, failure-modes), `guides/operations.md`, glossary |
 | The host health monitor, cron, units | `operations/host-services.md` |
