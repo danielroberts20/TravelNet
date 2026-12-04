@@ -6,6 +6,12 @@
 > sensitive lives in a local, untracked `CLAUDE.md` or in the private docs repo.
 > Last reviewed 2026-12-04. If this file disagrees with the code, the code wins; then the docs; then fix this file.
 
+**How this file reaches Claude.** Each repo's `CLAUDE.md` starts with `@CONTEXT.md`, an import that loads this file
+automatically at session start (run `/memory` in a session to see exactly what loaded). On the production Pi a private,
+untracked `CLAUDE.md` one folder up also loads for every repo; the Watchdog Pi has its own private file in its home folder.
+A cloud or worktree session sees only the committed files, which is why this file is public-safe and complete enough
+on its own.
+
 Contents: 0 Docs rule · 1 System map · 2 Working agreements · 3 Production safety · 4 Verification habits ·
 5 Privacy and security · 6 Service notes · 7 Testing patterns · 8 Deploy cheat-sheet · 9 The docs system ·
 10 Open items · 11 Gotchas · 12 Glossary
@@ -28,7 +34,9 @@ same piece of work. A change is not finished until its docs PR exists.**
 4. Write the docs as you go, not at the end. A "docs phase" bolted on afterwards is how things get missed.
 
 ### Before you call it done
-5. Open a **docs PR** (private docs repo) alongside the code PR, and link them both ways. A code PR body must say
+5. Open a **docs PR** (private docs repo) alongside the code PR, and link them both ways. If the docs repo is not available on
+   the machine you are working on (for example the Watchdog Pi), say so, list the pages that need changing, and hand the
+   list over; the work is not done until the docs PR exists. A code PR body must say
    which pages changed, or "no docs impact" with the reason. The docs PR may merge before or after the code.
 6. State only what you verified. Stamp each touched page's `last_verified` with the commit or date and how it was
    verified. If the change is not deployed yet, say "deploys pending", and replace that with a verified stamp in a
