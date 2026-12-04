@@ -33,5 +33,7 @@ server/schema.sql
 server/app/prompt.py
 server/__init__.py
 
-# Local audit notes
+# Local audit notes and drafts
 AUDIT.md
+AUDIT_*.md
+docs-draft/
