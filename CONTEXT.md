@@ -59,6 +59,7 @@ same piece of work. A change is not finished until its docs PR exists.**
 | The ML feature catalogue or the correlation method (`ml/correlations/`) | `travelnet/reference/correlations.md` (methodology), `travelnet/reference/ml.md`, `plans/ML_CORRELATIONS.md` (progress) |
 | A Dashboard page or control | `dashboard/guides/pages.md`, `dashboard/reference/frontend.md` if components changed |
 | Watchdog behaviour | `watchdog/` : overview, architecture, decisions, limitations, `reference/` (checks, actions, config, endpoints, failure-modes), `guides/operations.md`, glossary |
+| The compute PC (its boot script, wake path, services, firewall) or `compute/` | `operations/compute-pc.md` (PC side), `travelnet/guides/compute-node.md` (Pi side), `operations/hardware.md` |
 | The host health monitor, cron, units | `operations/host-services.md` |
 | Any push notification or alert text | `operations/triage.md` (what it means, first look, fix) |
 | A decision worth remembering | `<service>/decisions.md` (a new D-number row) |
