@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from auth import require_compute_or_upload_token, require_compute_token
 from compute import power
-from compute.ssh import get_last_wol, is_pc_active, shutdown_pc, wake_pc
+from compute.ssh import get_last_wol, reachability, shutdown_pc, wake_pc
 from database.connection import get_conn
 from notifications import send_notification
 
@@ -51,7 +51,8 @@ def wake(source: str = Query("api")):
 
 @router.get("/pc-status", dependencies=[Depends(require_compute_or_upload_token)])
 def pc_status():
-    return {"active": is_pc_active()}
+    """{active, polling, changed_at}: see compute.ssh.reachability()."""
+    return reachability()
 
 
 @router.get("/last-wol", dependencies=[Depends(require_compute_or_upload_token)])

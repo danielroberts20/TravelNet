@@ -26,6 +26,7 @@ logging.getLogger("paramiko").setLevel(41)
 
 # Global state
 pc_active = False
+pc_changed_at: str | None = None   # UTC time the poll last saw reachability change (ISO, Z)
 _poll_thread: threading.Thread | None = None
 
 
@@ -132,6 +133,8 @@ def _poll_ssh(interval: int = 10):
             current_state = False
 
         if current_state != previous_state:
+            global pc_changed_at
+            pc_changed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             if current_state:
                 send_notification(title="💻  PC Online", body="✅ Compute service is now available")
             else:
@@ -182,6 +185,12 @@ def _watch_wake(sleep=time.sleep) -> None:
 
 def is_pc_active() -> bool:
     return pc_active
+
+
+def reachability() -> dict:
+    """SSH reachability as the poll sees it. `polling` is False until the first wake after an API start (the poll
+    thread starts on a wake), so `active` False then says nothing; `changed_at` is when it last flipped."""
+    return {"active": pc_active, "polling": bool(_poll_thread and _poll_thread.is_alive()), "changed_at": pc_changed_at}
 
 
 def shutdown_pc(callback=None) -> threading.Thread:
