@@ -58,15 +58,21 @@ def describe_one(pc, model: str, prompt: str, img: str) -> dict:
                 "seconds": round(time.monotonic() - t0, 1)}
     found = d.problems(parsed)
     rewritten, final = False, parsed
-    if found["words"] or found["opener"]:
+    if d.needs_rewrite(found):
         second = d.parse_reply(pc.chat(model, d.rewrite_request(first, found)))
         rewritten = True
         if second is not None:
             final = second
-    still = d.problems(final)["words"]
-    return {"status": "flagged" if still else "ok", "fields": d.tidy(final), "rewritten": rewritten,
-            "flagged": (found["words"] + (["opener"] if found["opener"] else [])) or None,
-            "first_draft": first[:2000] if rewritten else None, "still_flagged": still,
+    after = d.problems(final)
+    fields = d.tidy(final)
+    if found["sensitive"] or after["sensitive"]:
+        fields = d.keep_summary_keywords(fields)     # a sign or document: drop keywords not in the summary
+        after = d.problems(fields)
+    still = after["words"] + after["codes"]
+    reasons = found["words"] + found["codes"] + (["sign or document"] if found["sensitive"] else []) + \
+        (["opener"] if found["opener"] else [])
+    return {"status": "flagged" if still else "ok", "fields": fields, "rewritten": rewritten,
+            "flagged": reasons or None, "first_draft": first[:2000] if rewritten else None, "still_flagged": still,
             "seconds": round(time.monotonic() - t0, 1)}
 
 
