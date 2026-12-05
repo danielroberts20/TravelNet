@@ -400,3 +400,38 @@ def test_a_code_that_survives_the_rewrite_is_flagged_and_kept_from_trevor():
     coded = J(summary="A receipt with door code 48213 taped to a door.", keywords=["receipt", "door"])
     r = describe_one(FakePC([coded, coded]), "g", "p", "i")
     assert r["status"] == "flagged" and r["still_flagged"] == ["48213"]
+
+
+# ---- bursts when redescribing (the 2026-12-05 bug: two described photos became "bursts of themselves") ---------
+
+def test_a_photo_is_never_a_burst_of_its_own_earlier_row():
+    photo = {"photo_id": 672, "taken_at": "2026-06-11T17:33:06Z", "place_id": 7}
+    keep, skipped = d.skip_bursts([photo], 3, described=[dict(photo)])     # its own v8b row
+    assert keep == [photo] and skipped == []
+
+
+def test_every_described_neighbour_counts_not_only_the_latest():
+    photo = {"photo_id": 1, "taken_at": "2026-06-11T17:33:06Z", "place_id": 7}
+    described = [{"photo_id": 2, "taken_at": "2026-06-11T17:33:08Z", "place_id": 7},     # 2 s after: a burst
+                 {"photo_id": 3, "taken_at": "2026-06-11T17:40:00Z", "place_id": 7}]     # later, far away
+    assert d.skip_bursts([photo], 3, described=described) == ([], [photo])
+
+
+def test_redescribe_ignores_older_versions_and_rechecks_its_own_burst_skips(conn):
+    store.save(conn, 1, "m", "v8b", "ok", fields=_fields())
+    store.save(conn, 5, "m", "v8b", "ok", fields=_fields())
+    store.save(conn, 1, "m", "v8c", "skipped_burst")                                     # the wrong result
+    picked = store.candidates(conn, 10, "v8c", redescribe=True)
+    assert [p["photo_id"] for p in picked] == [1, 5]                                    # 1 is re-checked
+    assert store.described_near(conn, picked, 3, "v8c") == []                          # old v8b rows do not count
+    store.save(conn, 5, "m", "v8c", "ok", fields=_fields())
+    assert [p["photo_id"] for p in store.described_near(conn, picked, 3600, "v8c")] == [5]
+
+
+def test_redescribe_end_to_end_keeps_a_photo_that_was_described_before(conn, tmp_path):
+    from scheduled_tasks.describe_photos import describe_batch
+    _jpeg(tmp_path / "a.jpg"); _jpeg(tmp_path / "e.jpg")
+    store.save(conn, 1, "g", "v8b", "ok", fields=_fields()); store.save(conn, 5, "g", "v8b", "ok", fields=_fields())
+    r = describe_batch(conn, FakePC([J(), J()]), model="g", prompt_version="v8c", limit=10, burst_seconds=3,
+                       image_px=256, photos_dir=tmp_path, redescribe=True, gpu_share=None, log=LOG)
+    assert (r["ok"], r["skipped_burst"]) == (2, 0)

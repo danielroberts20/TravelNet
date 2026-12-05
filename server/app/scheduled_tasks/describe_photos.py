@@ -95,7 +95,7 @@ def describe_batch(conn, pc, *, model: str, prompt_version: str, limit: int, bur
                    photos_dir: Path, redescribe: bool, gpu_share: float, log, stop_after: float = 6 * 3600) -> dict:
     """Select, skip bursts, describe and save. Returns counts and the ids of new 'ok' rows."""
     picked = store.candidates(conn, limit, prompt_version, redescribe=redescribe)
-    keep, bursts = (d.skip_bursts(picked, burst_seconds, store.described_near(conn, picked, burst_seconds))
+    keep, bursts = (d.skip_bursts(picked, burst_seconds, store.described_near(conn, picked, burst_seconds, prompt_version))
                     if burst_seconds > 0 else (picked, []))
     for p in bursts:
         store.save(conn, p["photo_id"], model, prompt_version, "skipped_burst")

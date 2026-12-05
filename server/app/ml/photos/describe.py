@@ -129,23 +129,27 @@ def tidy(d: dict) -> dict:
 def skip_bursts(photos: list[dict], burst_seconds: float, described: Optional[list[dict]] = None) -> tuple[list[dict], list[dict]]:
     """Split candidates (sorted by taken_at) into (to describe, burst skips).
 
-    A photo taken within `burst_seconds` of one already kept (or already described) at the same place_id is a burst
-    shot. Photos without a time or place are never skipped.
+    A photo taken within `burst_seconds` of another photo at the same place_id that is already described, or kept
+    earlier in this batch, is a burst shot. A photo's own earlier rows never count (when redescribing, the photo is
+    in `described` too). Photos without a time or place are never skipped.
     """
+    in_batch = {p["photo_id"] for p in photos}
+    seen: dict = {}
+    for p in described or []:
+        ts = _ts(p.get("taken_at"))
+        if p.get("photo_id") not in in_batch and ts and p.get("place_id") is not None:
+            seen.setdefault(p["place_id"], []).append(ts)
     keep, skipped = [], []
-    last: dict = {}
-    for p in sorted(described or [], key=lambda r: r["taken_at"] or ""):
-        if p.get("place_id") is not None and p.get("taken_at"):
-            last[p["place_id"]] = _ts(p["taken_at"])
     for p in sorted(photos, key=lambda r: r["taken_at"] or ""):
         ts, place = _ts(p.get("taken_at")), p.get("place_id")
-        prev = last.get(place) if place is not None else None
-        if ts and prev and abs((ts - prev).total_seconds()) <= burst_seconds:
+        near = place is not None and ts is not None and any(
+            abs((ts - t).total_seconds()) <= burst_seconds for t in seen.get(place, []))
+        if near:
             skipped.append(p)
             continue
         keep.append(p)
         if ts and place is not None:
-            last[place] = ts
+            seen.setdefault(place, []).append(ts)
     return keep, skipped
 
 
