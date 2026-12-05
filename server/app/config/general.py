@@ -547,3 +547,12 @@ PHOTO_DESC_IMAGE_PX = editable("PHOTO_DESC_IMAGE_PX", "Longest side, in pixels, 
 PHOTO_DESC_MIN_GPU_SHARE = editable("PHOTO_DESC_MIN_GPU_SHARE", "Smallest share of the model that must be on the GPU (0 to 1). Below it the run restarts Ollama once, then stops with an alert.", group="Photo descriptions")(0.5)
 PHOTO_DESC_WAKE_WAIT_MINUTES = editable("PHOTO_DESC_WAKE_WAIT_MINUTES", "Minutes to wait for the PC to answer over SSH after the run wakes it.", group="Photo descriptions")(10)
 PHOTO_DESC_PUSH_TO_TREVOR = editable("PHOTO_DESC_PUSH_TO_TREVOR", "Send new descriptions to Trevor's search index after each run (and reconcile nightly).", group="Photo descriptions")(True)
+
+# ---------------------------------------------------------------------------
+# Documentation index for Trevor (docs_index/, flow index-docs-for-trevor; plan: plans/SEARCH_DOCS.md in the docs)
+# ---------------------------------------------------------------------------
+
+DOCS_INDEX_ENABLED = editable("DOCS_INDEX_ENABLED", "Whether the nightly flow builds the public documentation and sends it to Trevor's search_docs index.", group="Documentation index")(True)
+DOCS_SOURCE_DIR = editable("DOCS_SOURCE_DIR", "Where the docs checkout is mounted (read-only) in the flow worker.", group="Documentation index")("/docs-src")
+DOCS_SITE_URL = editable("DOCS_SITE_URL", "Public documentation site that search results link to.", group="Documentation index")("https://docs.travelnet.dev")
+DOCS_SECTION_MAX_WORDS = editable("DOCS_SECTION_MAX_WORDS", "Longest section, in words, before it is split into overlapping parts.", group="Documentation index")(1200)
