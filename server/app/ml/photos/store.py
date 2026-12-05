@@ -23,11 +23,12 @@ def _now() -> str:
 
 
 def candidates(conn: sqlite3.Connection, limit: int, prompt_version: str, redescribe: bool = False) -> list[dict]:
-    """Visible, stored still photos with no description yet (or none for this prompt version when redescribing),
-    oldest first. Screenshots, screen recordings and videos are never described."""
+    """Visible, stored still photos with no description yet, oldest first. When redescribing: photos with no result
+    for this prompt version, and also its earlier burst skips (re-checked, since the neighbours are re-described too).
+    Screenshots, screen recordings and videos are never described."""
     conn.row_factory = sqlite3.Row
     have = ("SELECT 1 FROM photo_descriptions d WHERE d.photo_id = v.photo_id"
-            + (" AND d.prompt_version = ?" if redescribe else ""))
+            + (" AND d.prompt_version = ? AND d.status != 'skipped_burst'" if redescribe else ""))
     rows = conn.execute(f"""
         SELECT v.photo_id, v.taken_at, v.local_date, v.latitude, v.longitude, v.place_id, f.path
         FROM photos_visible v JOIN photo_files f ON f.photo_id = v.photo_id
@@ -40,8 +41,10 @@ def candidates(conn: sqlite3.Connection, limit: int, prompt_version: str, redesc
     return [dict(r) for r in rows]
 
 
-def described_near(conn: sqlite3.Connection, photos: list[dict], seconds: float) -> list[dict]:
-    """Already-described photos within `seconds` of the batch's time span (for the burst rule)."""
+def described_near(conn: sqlite3.Connection, photos: list[dict], seconds: float, prompt_version: str) -> list[dict]:
+    """Photos already described with THIS prompt version within `seconds` of the batch's time span (for the burst
+    rule). Only the same version counts: when redescribing, an older version's row says nothing about whether the
+    photo is a burst shot in this run (on 2026-12-05 it made two described photos count as bursts)."""
     times = sorted(p["taken_at"] for p in photos if p.get("taken_at"))
     if not times:
         return []
@@ -50,8 +53,9 @@ def described_near(conn: sqlite3.Connection, photos: list[dict], seconds: float)
     rows = conn.execute("""
         SELECT pm.id AS photo_id, pm.taken_at, pm.place_id FROM photo_metadata pm
         WHERE pm.taken_at BETWEEN ? AND ?
-          AND EXISTS (SELECT 1 FROM photo_descriptions d WHERE d.photo_id = pm.id AND d.status = 'ok' AND d.is_current = 1)
-    """, (lo, hi)).fetchall()
+          AND EXISTS (SELECT 1 FROM photo_descriptions d WHERE d.photo_id = pm.id AND d.status = 'ok'
+                      AND d.prompt_version = ?)
+    """, (lo, hi, prompt_version)).fetchall()
     return [dict(r) for r in rows]
 
 
