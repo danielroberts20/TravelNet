@@ -66,6 +66,25 @@ def guard_decision(*, now: datetime, boot: datetime, humans: list[str], marker_a
             "action": "shutdown" if now >= deadline else "none"}
 
 
+def present_humans(*, now: datetime, sessions: list[dict], locked_since: dict, away_minutes: float) -> dict:
+    """Which signed-in people count as present. A session locked for at least away_minutes counts as away.
+
+    sessions: [{"user": name, "locked": bool}] (the automatic-logon account already removed). locked_since maps a user to
+    when their session was first seen locked; it is returned updated (unlocked or gone users dropped, newly locked users
+    added at `now`). Mirrored by Select-PresentHumans in pc/windows/guard-rule.ps1; both pass pc/away_cases.json.
+    """
+    present, away, since = [], [], {}
+    for s in sessions:
+        user = s["user"]
+        if not s.get("locked"):
+            present.append(user)
+            continue
+        first = parse(locked_since.get(user)) or now
+        since[user] = fmt(first)
+        (away if now - first >= timedelta(minutes=away_minutes) else present).append(user)
+    return {"present": sorted(set(present)), "away": sorted(set(away)), "locked_since": since}
+
+
 # ── storage ───────────────────────────────────────────────────────────────────
 
 def _row(conn: sqlite3.Connection, sql: str, args=()) -> Optional[dict]:

@@ -18,3 +18,19 @@ function Get-GuardDecision($Now, $Boot, [string[]]$Humans, $MarkerAt, $LeaseUnti
     return @{ situation = $situation; reason = $reason; deadline = $deadline; action = $action }
 }
 
+
+# Who counts as present. A session locked for at least $AwayMinutes counts as away. Same as present_humans() in
+# server/app/compute/power.py; both must pass pc/away_cases.json.
+#   $Sessions: @(@{ user = "name"; locked = $true/$false }) without the automatic-logon account
+#   $LockedSince: hashtable user -> UTC DateTime first seen locked (returned updated)
+function Select-PresentHumans($Now, $Sessions, $LockedSince, [double]$AwayMinutes) {
+    $present = @(); $away = @(); $since = @{}
+    foreach ($s in @($Sessions)) {
+        $user = [string]$s.user
+        if (-not $s.locked) { $present += $user; continue }
+        $first = if ($LockedSince -and $LockedSince.ContainsKey($user) -and $LockedSince[$user]) { $LockedSince[$user] } else { $Now }
+        $since[$user] = $first
+        if (($Now - $first).TotalMinutes -ge $AwayMinutes) { $away += $user } else { $present += $user }
+    }
+    return @{ present = @($present | Sort-Object -Unique); away = @($away | Sort-Object -Unique); locked_since = $since }
+}
