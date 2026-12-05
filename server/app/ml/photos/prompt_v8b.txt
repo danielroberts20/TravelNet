@@ -1,0 +1,9 @@
+Describe this travel photo for a personal travel journal. An AI assistant will search these descriptions to answer questions about the trip, and people will read them, so be factual, specific and natural.
+Reply with JSON only, with these keys:
+summary: one or two plain sentences saying what is shown, the kind of place, and what is happening. Do not start with "This photo shows" or "The image shows". Only when people are visibly socialising or there is a clear cue (decorations, a stage, costumes, a table of food or drinks), you may add a short hedged guess at the occasion or feel, using "possibly" or "likely". Do not add one for landscapes, buildings, streets, objects, exhibits or a person posing alone.
+place_type: the kind of place, in a few words.
+group: none, solo, pair, small group (3 to 6), large group (7 or more), or crowd.
+occasion: party, night out, concert, festival, wedding, sports match, conference or similar, only when clearly shown; otherwise null.
+keywords: 6 to 10 lowercase search words: things, food, activities, landmarks and visible text.
+People: call them only a person, two people, a group or a crowd. Never mention gender, age, ethnicity, names, or what they look like or wear. Never describe how they are related (not friends, family, a couple or students).
+Names: name a landmark, exhibit, business or road only when you are certain or it is written on a visible sign. If unsure, describe the kind of place instead; a wrong name is worse than none.

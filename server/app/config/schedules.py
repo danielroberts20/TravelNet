@@ -51,6 +51,10 @@ SCHEDULE_CONFIGS = {
     "journal-reminder-notify":          (None,                      "Manual: Send a journal reminder. Scheduled by the schedule flow"),
     "sync-journal-to-trevor":           ("30 4 * * *",             "Nightly full reconcile of journal_entries into Trevor's vector store"),
 
+    # Photo descriptions (GPU PC)
+    "describe-photos":                  ("5 10 * * 0",             "Weekly (Sunday 10:05 UK time): describe new photos on the GPU PC and push the text to Trevor"),
+    "sync-photo-descriptions-to-trevor": ("40 4 * * *",            "Nightly full reconcile of visible photo descriptions into Trevor's index"),
+
     # Notifications & digests
     "send-warn-error-log":              ("0 6 * * *",               "Daily flush and email of WARNING/ERROR log digest"),
     "send-cron-digest":                 ("0 9 * * *",               "Daily safety-net flush of cron job digest"),
@@ -92,4 +96,12 @@ SCHEDULE_CONFIGS = {
     # Sleep reminder
     "sleep-reminder-schedule":          ("0 12 * * *",              "Calculate and schedule sleep reminder for tonight"),
     "sleep-reminder-notify":            (None,                      "Manual: Send sleep reminder. Scheduled by the schedule flow")
+}
+
+
+# Deployments whose schedule stays in a fixed timezone instead of following the trip's timezone. update_timezone.py
+# leaves these alone. describe-photos must run inside the GPU PC's Windows active hours (10:00 to 02:00 UK time), so
+# a Windows Update restart does not cut a run short.
+FIXED_TIMEZONES = {
+    "describe-photos": "Europe/London",
 }

@@ -1,7 +1,7 @@
 from prefect import serve
 from prefect.schedules import Cron
 
-from config.schedules import SCHEDULE_CONFIGS
+from config.schedules import FIXED_TIMEZONES, SCHEDULE_CONFIGS
 
 from scheduled_tasks.get_fx import get_fx_flow
 from scheduled_tasks.geocode_places import geocode_places_flow
@@ -25,6 +25,7 @@ from scheduled_tasks.journal_reminder import (
     journal_reminder_notify_flow,
 )
 from scheduled_tasks.sync_journal_to_trevor import sync_journal_to_trevor_flow
+from scheduled_tasks.describe_photos import describe_photos_flow, sync_photo_descriptions_flow
 from scheduled_tasks.send_transaction_reminder import send_transaction_reminder_flow
 from scheduled_tasks.get_fx_up_to_date import get_fx_up_to_date_flow
 from scheduled_tasks.check_health_gaps import check_health_gaps_flow
@@ -80,6 +81,8 @@ FLOW_REGISTRY = {
     "journal-reminder-schedule":        journal_reminder_schedule_flow,
     "journal-reminder-notify":          journal_reminder_notify_flow,
     "sync-journal-to-trevor":           sync_journal_to_trevor_flow,
+    "describe-photos":             describe_photos_flow,
+    "sync-photo-descriptions-to-trevor": sync_photo_descriptions_flow,
     "send-warn-error-log":         send_warn_error_log_flow,
     "send-cron-digest":            send_cron_digest_flow,
     "backup-db":                   backup_db_flow,
@@ -123,7 +126,7 @@ if __name__ == "__main__":
     deployments = [
         FLOW_REGISTRY[name].to_deployment(
             name=FLOW_REGISTRY[name].name,
-            schedule=Cron(cron, timezone=current_tz) if cron else None,
+            schedule=Cron(cron, timezone=FIXED_TIMEZONES.get(name, current_tz)) if cron else None,
             description=desc,
             tags=_deployment_tags(FLOW_REGISTRY[name]),
         )

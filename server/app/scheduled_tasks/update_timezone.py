@@ -1,3 +1,4 @@
+from config.schedules import FIXED_TIMEZONES
 from prefect import flow
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.schedules import CronSchedule
@@ -84,6 +85,8 @@ async def update_timezones_flow(timezone: str):
     async with get_client() as client:
         deployments = await client.read_deployments()
         for deployment in deployments:
+            if deployment.name in FIXED_TIMEZONES:
+                continue   # pinned to its own timezone (config/schedules.py)
             for sched in deployment.schedules:
                 if hasattr(sched.schedule, "cron"):
                     try:

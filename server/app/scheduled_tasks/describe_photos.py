@@ -1,0 +1,221 @@
+"""
+Describe photos for Trevor on the GPU PC.
+Scheduled: Sundays 10:05 UK time (pinned to Europe/London, see config/schedules.py FIXED_TIMEZONES), inside the PC's
+Windows active hours so an update restart does not cut a run short. Run by hand from Prefect for "describe now"
+(parameter redescribe=true re-describes photos written with an older prompt version).
+
+Steps: wake the PC if it is off (and remember that this run woke it) -> lease -> load the model and check it is on
+the GPU (restart Ollama once if not) -> describe up to PHOTO_DESC_MAX_PER_RUN photos, one row at a time so a stop
+loses at most one -> push the new descriptions to Trevor -> end the lease -> shut the PC down only if this run woke
+it. Photos never leave the Pi and the PC; only text goes to Trevor. Plan: plans/PHOTO_DESCRIPTIONS.md (docs).
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from prefect import flow, get_run_logger
+from config.editable import load_overrides
+
+load_overrides()
+
+import config.general as cfg
+from compute import power
+from database.connection import get_conn
+from ml.photos import describe as d
+from ml.photos import store, trevor_sync
+from ml.photos.pc_client import OllamaOverSSH, PcError
+from notifications import log_on_success, notify_on_completion, record_flow_result
+
+LEASE_REASON = "photo descriptions"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def image_b64(path: Path, max_px: int) -> str:
+    from PIL import Image, ImageOps
+    with Image.open(path) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((max_px, max_px))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=88)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def describe_one(pc, model: str, prompt: str, img: str) -> dict:
+    """One photo: the model's reply, then at most one text-only rewrite. Returns the fields to store."""
+    t0 = time.monotonic()
+    first = pc.chat(model, prompt, img)
+    parsed = d.parse_reply(first)
+    if parsed is None:
+        return {"status": "error", "error": "reply was not a JSON description", "first_draft": first[:2000],
+                "seconds": round(time.monotonic() - t0, 1)}
+    found = d.problems(parsed)
+    rewritten, final = False, parsed
+    if found["words"] or found["opener"]:
+        second = d.parse_reply(pc.chat(model, d.rewrite_request(first, found)))
+        rewritten = True
+        if second is not None:
+            final = second
+    still = d.problems(final)["words"]
+    return {"status": "flagged" if still else "ok", "fields": d.tidy(final), "rewritten": rewritten,
+            "flagged": (found["words"] + (["opener"] if found["opener"] else [])) or None,
+            "first_draft": first[:2000] if rewritten else None, "still_flagged": still,
+            "seconds": round(time.monotonic() - t0, 1)}
+
+
+def check_gpu(pc, model: str, min_share: float, log) -> float:
+    """Load the model, read its GPU share; restart Ollama once if it is mostly on the CPU (a boot can leave the GPU
+    blocked for the container). Raises when it is still on the CPU."""
+    for attempt in (1, 2):
+        pc.chat(model, 'Reply with {"ok": true}')
+        share = d.gpu_share(pc.ollama_ps(), model)
+        log.info("Model %s GPU share: %s (attempt %d)", model, share, attempt)
+        if share is not None and share >= min_share:
+            return share
+        if attempt == 1:
+            log.warning("Model is not on the GPU; restarting %s", "ollama-server")
+            pc.restart_ollama()
+    raise PcError(f"{model} is still not on the GPU after an Ollama restart (share {share})")
+
+
+def describe_batch(conn, pc, *, model: str, prompt_version: str, limit: int, burst_seconds: float, image_px: int,
+                   photos_dir: Path, redescribe: bool, gpu_share: float, log, stop_after: float = 6 * 3600) -> dict:
+    """Select, skip bursts, describe and save. Returns counts and the ids of new 'ok' rows."""
+    picked = store.candidates(conn, limit, prompt_version, redescribe=redescribe)
+    keep, bursts = (d.skip_bursts(picked, burst_seconds, store.described_near(conn, picked, burst_seconds))
+                    if burst_seconds > 0 else (picked, []))
+    for p in bursts:
+        store.save(conn, p["photo_id"], model, prompt_version, "skipped_burst")
+    counts = {"selected": len(picked), "skipped_burst": len(bursts), "ok": 0, "flagged": 0, "error": 0,
+              "rewritten": 0, "seconds": 0.0}
+    ok_ids, started = [], time.monotonic()
+    for p in keep:
+        if time.monotonic() - started > stop_after:
+            log.warning("Stopping early after %.0f s; the rest waits for the next run", stop_after)
+            break
+        ctx = store.context(conn, p)
+        try:
+            img = image_b64(photos_dir / p["path"], image_px)
+            r = describe_one(pc, model, d.build_prompt(ctx), img)
+        except (OSError, PcError, KeyError, ValueError) as e:
+            r = {"status": "error", "error": f"{type(e).__name__}: {e}"}
+        store.save(conn, p["photo_id"], model, prompt_version, r["status"], fields=r.get("fields"), ctx=ctx,
+                   rewritten=r.get("rewritten", False), flagged=r.get("flagged"), first_draft=r.get("first_draft"),
+                   error=r.get("error"), seconds=r.get("seconds"), gpu_share=gpu_share)
+        counts[r["status"]] += 1
+        counts["rewritten"] += int(bool(r.get("rewritten")))
+        counts["seconds"] += r.get("seconds") or 0
+        if r["status"] == "ok":
+            ok_ids.append(p["photo_id"])
+    done = counts["ok"] + counts["flagged"] + counts["error"]
+    counts["seconds_per_photo"] = round(counts.pop("seconds") / done, 1) if done else None
+    return {**counts, "ok_ids": ok_ids}
+
+
+def wait_for_ssh(minutes: float, sleep=time.sleep) -> bool:
+    from compute.ssh import get_ssh_client
+    deadline = time.monotonic() + minutes * 60
+    while time.monotonic() < deadline:
+        try:
+            get_ssh_client().close()
+            return True
+        except Exception:
+            sleep(15)
+    return False
+
+
+def pc_is_up() -> bool:
+    from compute.ssh import get_ssh_client
+    try:
+        get_ssh_client().close()
+        return True
+    except Exception:
+        return False
+
+
+def finish_power(conn, woke: bool, log) -> dict:
+    """End our lease; shut the PC down only if this run woke it and nobody else set a lease meanwhile."""
+    row = power.latest(conn) or {}
+    ours = row.get("lease_reason") == LEASE_REASON
+    if ours:
+        power.end_lease(conn, _now())
+    other_lease = bool(row.get("lease_until")) and not ours and power.parse(row["lease_until"]) > _now()
+    if not woke or other_lease:
+        return {"lease_ended": ours, "shutdown": None}
+    from compute.ssh import shutdown_now
+    power.request_shutdown(conn, _now())      # the power guard carries it out if no SSH route answers
+    route = shutdown_now()["route"]
+    log.info("Shut the PC down (this run woke it): %s", route or "requested; the power guard will act")
+    return {"lease_ended": ours, "shutdown": route or "requested"}
+
+
+@flow(name="describe-photos", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+      on_completion=[log_on_success])
+def describe_photos_flow(redescribe: bool = False, limit: int | None = None) -> dict:
+    log = get_run_logger()
+    if not cfg.PHOTO_DESC_ENABLED:
+        log.info("PHOTO_DESC_ENABLED is off; nothing to do")
+        return {"enabled": False}
+    model, version = str(cfg.PHOTO_DESC_MODEL), d.PROMPT_VERSION
+    limit = int(limit or cfg.PHOTO_DESC_MAX_PER_RUN)
+
+    with get_conn() as conn:
+        if not store.candidates(conn, 1, version, redescribe=redescribe):
+            log.info("No photos waiting for a description")
+            result = {"selected": 0}
+            record_flow_result(result)
+            return result
+        woke = False
+        if not pc_is_up():
+            from compute.ssh import wake_pc
+            power.record_wake(conn, "photos", _now())
+            wake_pc()
+            woke = True
+            log.info("Woke the PC; waiting for SSH")
+            if not wait_for_ssh(float(cfg.PHOTO_DESC_WAKE_WAIT_MINUTES)):
+                raise PcError("The PC did not answer over SSH after the wake")
+        power.set_lease(conn, float(cfg.PHOTO_DESC_LEASE_HOURS), LEASE_REASON, _now(), float(cfg.COMPUTE_LEASE_MAX_HOURS))
+        run_id = store.start_run(conn, version, {"model": model, "limit": limit, "redescribe": redescribe})
+        try:
+            with OllamaOverSSH() as pc:
+                share = check_gpu(pc, model, float(cfg.PHOTO_DESC_MIN_GPU_SHARE), log)
+                result = describe_batch(conn, pc, model=model, prompt_version=version, limit=limit,
+                                        burst_seconds=float(cfg.PHOTO_DESC_BURST_SECONDS),
+                                        image_px=int(cfg.PHOTO_DESC_IMAGE_PX), photos_dir=Path(cfg.PHOTOS_DIR),
+                                        redescribe=redescribe, gpu_share=share, log=log,
+                                        stop_after=float(cfg.PHOTO_DESC_LEASE_HOURS) * 3600 * 0.9)
+            ok_ids = result.pop("ok_ids")
+            result["gpu_share"] = share
+            store.finish_run(conn, run_id, "success", result)
+        except Exception as e:
+            store.finish_run(conn, run_id, "failed", {"error": f"{type(e).__name__}: {e}"[:500]})
+            finish_power(conn, woke, log)
+            raise
+        result["power"] = finish_power(conn, woke, log)
+
+    if cfg.PHOTO_DESC_PUSH_TO_TREVOR and ok_ids:
+        result["pushed_to_trevor"] = trevor_sync.push_ids(ok_ids)
+    log.info("Describe photos: %s", result)
+    record_flow_result(result)
+    return result
+
+
+@flow(name="sync-photo-descriptions-to-trevor", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+      on_completion=[log_on_success])
+def sync_photo_descriptions_flow() -> dict:
+    """Nightly full reconcile: Trevor re-indexes what a failed push missed and drops photos no longer visible."""
+    log = get_run_logger()
+    if not cfg.PHOTO_DESC_PUSH_TO_TREVOR:
+        return {"enabled": False}
+    sent = trevor_sync.reconcile_all()
+    result = {"sent": sent or 0, "reconciled": sent is not None}
+    log.info("Photo descriptions reconcile: %s", result)
+    record_flow_result(result)
+    return result
