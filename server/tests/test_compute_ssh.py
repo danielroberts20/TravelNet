@@ -119,7 +119,7 @@ def test_windows_route_is_off_without_a_key(cfg):
 def test_shutdown_uses_wsl_first_even_when_the_windows_route_is_configured(win_cfg):
     with patch.object(ssh, "settings", win_cfg), patch.object(ssh.paramiko, "SSHClient") as cls, \
          patch.object(ssh.time, "sleep"):
-        ssh.shutdown_pc().join(2)
+        assert ssh.shutdown_now() == {"route": "wsl", "error": None}
     client = cls.return_value
     assert client.connect.call_count == 1 and client.connect.call_args.kwargs["port"] == 2222
     assert "shutdown.exe" in client.exec_command.call_args.args[0]
@@ -137,28 +137,43 @@ def test_shutdown_falls_back_to_windows_ssh_when_wsl_is_unreachable(win_cfg):
 
     with patch.object(ssh, "settings", win_cfg), patch.object(ssh.paramiko, "SSHClient", side_effect=make), \
          patch.object(ssh.time, "sleep"):
-        ssh.shutdown_pc().join(2)
+        assert ssh.shutdown_now() == {"route": "windows", "error": None}
     win = clients[1]
     assert win.connect.call_args.kwargs["port"] == 22 and win.connect.call_args.kwargs["username"] == "dan"
     win.exec_command.assert_called_once_with("shutdown /s /f /t 0", get_pty=False)
 
 
-def test_shutdown_without_a_windows_key_still_raises_when_wsl_is_down(cfg):
+def test_shutdown_reports_no_route_when_wsl_is_down_and_windows_is_not_configured(cfg):
+    """The 2026-12-05 failure: the route said "sent" while nothing reached the PC. Now it says no route answered."""
     cfg.compute_windows_key_path = None
-    errors = []
 
+    def boom(*a, **k):
+        c = MagicMock(); c.connect.side_effect = paramiko_error(); return c
+
+    with patch.object(ssh, "settings", cfg), patch.object(ssh.paramiko, "SSHClient", side_effect=boom):
+        out = ssh.shutdown_now()
+    assert out["route"] is None
+    assert "wsl: SSHException" in out["error"] and "windows: not configured" in out["error"]
+
+
+def test_shutdown_reports_no_route_when_both_routes_fail(win_cfg):
     def boom(*a, **k):
         c = MagicMock(); c.connect.side_effect = OSError("down"); return c
 
-    import threading
-    old = threading.excepthook
-    threading.excepthook = lambda args: errors.append(args.exc_value)
-    try:
-        with patch.object(ssh, "settings", cfg), patch.object(ssh.paramiko, "SSHClient", side_effect=boom):
-            ssh.shutdown_pc().join(2)
-    finally:
-        threading.excepthook = old
-    assert errors and isinstance(errors[0], OSError)
+    with patch.object(ssh, "settings", win_cfg), patch.object(ssh.paramiko, "SSHClient", side_effect=boom):
+        out = ssh.shutdown_now()
+    assert out["route"] is None and "wsl:" in out["error"] and "windows: OSError" in out["error"]
+
+
+def test_a_connection_dropped_by_the_shutdown_still_counts_as_sent(win_cfg):
+    with patch.object(ssh, "settings", win_cfg), patch.object(ssh.paramiko, "SSHClient") as cls, \
+         patch.object(ssh.time, "sleep"):
+        cls.return_value.exec_command.side_effect = EOFError("closed")
+        assert ssh.shutdown_now()["route"] == "wsl"
+
+
+def paramiko_error():
+    return ssh.paramiko.ssh_exception.SSHException("No existing session")
 
 
 def test_wake_alert_says_windows_is_up_but_wsl_is_not(win_cfg):

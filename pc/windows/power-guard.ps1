@@ -13,7 +13,7 @@
 param([string]$ConfigPath = "C:\ProgramData\TravelNet\guard\power-guard.json")
 
 $ErrorActionPreference = "Stop"
-$GuardVersion = "3"
+$GuardVersion = "4"
 $GuardDir = Split-Path -Parent $ConfigPath
 $LeaseCache = Join-Path $GuardDir "lease.json"
 $StatePath = Join-Path $GuardDir "state.json"
@@ -134,8 +134,8 @@ try {
     } catch { Write-GuardLog ("heartbeat failed: {0}" -f $_.Exception.Message) }
     $state | ConvertTo-Json | Set-Content -Path $StatePath -Encoding UTF8
 
-    if ($d.action -eq "shutdown" -and $mode -eq "live") {
-        Write-GuardLog ("shutting down: {0}" -f $d.reason)
+    if (Test-GuardActs -Mode $mode -Decision $d) {
+        Write-GuardLog ("shutting down: {0} (mode {1})" -f $d.reason, $mode)
         & shutdown.exe /s /t 60 /d p:0:0 /c ("TravelNet power guard: {0}" -f $d.reason)
     }
 } catch {

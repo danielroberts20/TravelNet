@@ -1,0 +1,61 @@
+{
+ "note": "Shared cases for whether the power guard acts on a decision: compute/power.py guard_acts() and pc/windows/guard-rule.ps1 Test-GuardActs must both pass them.",
+ "cases": [
+  {
+   "name": "live, past the hard limit",
+   "mode": "live",
+   "action": "shutdown",
+   "reason": "hard_limit",
+   "expect": true
+  },
+  {
+   "name": "live, shutdown requested",
+   "mode": "live",
+   "action": "shutdown",
+   "reason": "shutdown_requested",
+   "expect": true
+  },
+  {
+   "name": "live, nothing due",
+   "mode": "live",
+   "action": "none",
+   "reason": "lease",
+   "expect": false
+  },
+  {
+   "name": "shadow, past the hard limit only reports",
+   "mode": "shadow",
+   "action": "shutdown",
+   "reason": "hard_limit",
+   "expect": false
+  },
+  {
+   "name": "shadow, past the grace period only reports",
+   "mode": "shadow",
+   "action": "shutdown",
+   "reason": "grace",
+   "expect": false
+  },
+  {
+   "name": "shadow, past the lease only reports",
+   "mode": "shadow",
+   "action": "shutdown",
+   "reason": "lease",
+   "expect": false
+  },
+  {
+   "name": "shadow, an owner's shutdown request is carried out",
+   "mode": "shadow",
+   "action": "shutdown",
+   "reason": "shutdown_requested",
+   "expect": true
+  },
+  {
+   "name": "shadow, a person signed in",
+   "mode": "shadow",
+   "action": "none",
+   "reason": "person_signed_in",
+   "expect": false
+  }
+ ]
+}

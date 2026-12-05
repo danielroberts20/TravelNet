@@ -66,6 +66,16 @@ def guard_decision(*, now: datetime, boot: datetime, humans: list[str], marker_a
             "action": "shutdown" if now >= deadline else "none"}
 
 
+def guard_acts(mode: str, decision: dict) -> bool:
+    """Whether the guard turns the PC off for this decision. Live mode acts on every shutdown decision. Shadow mode only
+    reports its automatic decisions (hard limit, grace, lease) but still carries out a shutdown the owner asked for
+    (reason "shutdown_requested"), so a request works even when no SSH route reaches the PC. Mirrored by Test-GuardActs
+    in pc/windows/guard-rule.ps1; both pass pc/act_cases.json."""
+    if decision.get("action") != "shutdown":
+        return False
+    return mode == "live" or decision.get("reason") == "shutdown_requested"
+
+
 def present_humans(*, now: datetime, sessions: list[dict], locked_since: dict, away_minutes: float) -> dict:
     """Which signed-in people count as present. A session locked for at least away_minutes counts as away.
 
@@ -206,6 +216,7 @@ def plan_notifications(row: Optional[dict], now: datetime, *, pc_reachable: Opti
     deadline = parse(hb.get("deadline"))
     live = hb.get("mode") == "live"
     reason = hb.get("reason") or "limit"
+    acts = guard_acts(hb.get("mode") or "shadow", {"action": "shutdown", "reason": reason})  # would it act at its deadline
 
     if fresh and deadline:
         left = deadline - now
@@ -215,13 +226,13 @@ def plan_notifications(row: Optional[dict], now: datetime, *, pc_reachable: Opti
                  f"The power guard turns the PC off in about {mins} min ({reason}). "
                  "To keep it on, POST /compute/lease with the hours needed.")
         if now - deadline > timedelta(minutes=OVERDUE_MINUTES) and hb.get("situation") != "person_signed_in":
-            if live:
+            if acts:
                 once(f"overdue:{fmt(deadline)}", "💻 PC still on past its deadline",
                      f"The power guard should have shut the PC down at {fmt(deadline)} ({reason}). Check the guard.")
             else:
                 once(f"shadow:{fmt(deadline)}", "💻 Power guard (shadow): would shut down",
                      f"In live mode the PC would have been turned off at {fmt(deadline)} ({reason}).")
-    if fresh and live and hb.get("action") == "shutdown":
+    if fresh and acts and hb.get("action") == "shutdown":
         once(f"off:{fmt(deadline) or hb.get('boot_time')}", "💻 PC turned off by the power guard",
              f"Reason: {reason}.")
     if hb_at is not None and not fresh and pc_reachable and now - hb_at > timedelta(minutes=silent_minutes):
