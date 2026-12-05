@@ -183,7 +183,7 @@ def api():
     app.include_router(r.router, prefix="/compute")
     sent = []
     with patch("auth.settings") as s, patch.object(r, "get_conn", get_conn), patch.object(r, "wake_pc") as wake, \
-            patch.object(r, "shutdown_pc") as shut, patch.object(r, "send_notification", lambda **kw: sent.append(kw)), \
+            patch.object(r, "shutdown_now", return_value={"route": "wsl", "error": None}) as shut, patch.object(r, "send_notification", lambda **kw: sent.append(kw)), \
             patch.object(r, "_now", lambda: T0):
         s.upload_token, s.compute_api_token = "upload-token", "compute-token"
         with TestClient(app) as c:
@@ -231,8 +231,23 @@ def test_routes_need_a_token(api):
 
 def test_shutdown_records_the_request_even_if_ssh_fails(api):
     c, conn, _, shut, _ = api
-    shut.side_effect = RuntimeError("WSL down")
-    assert c.post("/compute/shutdown", headers=COMPUTE).status_code == 200
+    shut.side_effect = RuntimeError("unexpected")
+    r = c.post("/compute/shutdown", headers=COMPUTE)
+    assert r.status_code == 200 and r.json() == {"status": "requested", "route": None}
+    assert power.latest(conn)["shutdown_requested_at"] == "2026-12-04T09:00:00Z"
+
+
+def test_shutdown_says_which_route_worked(api):
+    c, conn, _, shut, _ = api
+    shut.return_value = {"route": "windows", "error": None}
+    assert c.post("/compute/shutdown", headers=UPLOAD).json() == {"status": "sent", "route": "windows"}
+
+
+def test_shutdown_says_requested_when_no_route_answered(api):
+    """The 2026-12-05 failure: "shutdown command sent" was returned although nothing reached the PC."""
+    c, conn, _, shut, _ = api
+    shut.return_value = {"route": None, "error": "wsl: SSHException: No existing session"}
+    assert c.post("/compute/shutdown", headers=COMPUTE).json() == {"status": "requested", "route": None}
     assert power.latest(conn)["shutdown_requested_at"] == "2026-12-04T09:00:00Z"
 
 
@@ -450,7 +465,7 @@ def test_powershell_away_rule_has_the_same_branches():
                   "($Now - $first).TotalMinutes -ge $AwayMinutes"):
         assert token in ps, token
     guard = (REPO / "pc" / "windows" / "power-guard.ps1").read_text()
-    assert 'Name=\'LogonUI.exe\'' in guard and "away = @($people.away)" in guard and '$GuardVersion = "3"' in guard
+    assert 'Name=\'LogonUI.exe\'' in guard and "away = @($people.away)" in guard and '$GuardVersion = "4"' in guard
 
 
 def test_lease_view_serves_the_away_minutes(api):
@@ -464,3 +479,40 @@ def test_heartbeat_accepts_and_stores_away(api):
           "humans": [], "away": ["Guest user"]}
     assert c.post("/compute/heartbeat", json=hb, headers=COMPUTE).status_code == 200
     assert json.loads(power.latest(conn)["last_heartbeat_json"])["away"] == ["Guest user"]
+
+
+# ---- whether the guard acts (shared with pc/windows/guard-rule.ps1 Test-GuardActs) ----------------------
+
+ACTS = json.loads((REPO / "pc" / "act_cases.json").read_text())["cases"]
+
+
+@pytest.mark.parametrize("case", ACTS, ids=[c["name"] for c in ACTS])
+def test_guard_acts_shared_cases(case):
+    assert power.guard_acts(case["mode"], {"action": case["action"], "reason": case["reason"]}) is case["expect"]
+
+
+def test_powershell_guard_acts_on_the_same_rule():
+    src = (REPO / "pc" / "windows" / "power-guard.ps1").read_text()
+    assert "Test-GuardActs -Mode $mode -Decision $d" in src
+    assert '$d.action -eq "shutdown" -and $mode -eq "live"' not in src
+
+
+def _hb_row(hb, at):
+    return {"id": 1, "notified_json": "{}", "last_heartbeat_at": at, "last_heartbeat_json": json.dumps(hb)}
+
+
+def test_shadow_request_carried_out_pushes_turned_off_not_would_shut_down():
+    hb = {"mode": "shadow", "boot_time": "2026-12-04T08:00:00Z", "situation": "not_a_wake",
+          "reason": "shutdown_requested", "deadline": "2026-12-04T08:50:00Z", "action": "shutdown", "humans": []}
+    out, _ = power.plan_notifications(_hb_row(hb, "2026-12-04T09:00:00Z"), now=T0, pc_reachable=True, silent_minutes=30)
+    titles = [t for t, _ in out]
+    assert "💻 PC turned off by the power guard" in titles
+    assert not any("would shut down" in t for t in titles)
+
+
+def test_shadow_automatic_decision_still_only_reports():
+    hb = {"mode": "shadow", "boot_time": "2026-12-04T07:00:00Z", "situation": "not_a_wake",
+          "reason": "grace", "deadline": "2026-12-04T08:00:00Z", "action": "shutdown", "humans": []}
+    out, _ = power.plan_notifications(_hb_row(hb, "2026-12-04T09:00:00Z"), now=T0, pc_reachable=True, silent_minutes=30)
+    titles = [t for t, _ in out]
+    assert "💻 Power guard (shadow): would shut down" in titles and "💻 PC turned off by the power guard" not in titles

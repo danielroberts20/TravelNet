@@ -6,7 +6,7 @@ SSH client helpers and Wake-on-LAN utilities for the remote compute (PC) node.
 Provides:
   - ssh_run()       — execute a command on the remote host in a daemon thread
   - wake_pc()       — send a WoL magic packet and start SSH polling
-  - shutdown_pc()   — stop Docker containers then issue a Windows shutdown
+  - shutdown_now()  — shut the PC down over WSL, else Windows OpenSSH; says which route worked
   - is_pc_active()  — check the current SSH reachability state
   - get_last_wol()  — timestamp of the last WoL command sent
 """
@@ -193,39 +193,42 @@ def reachability() -> dict:
     return {"active": pc_active, "polling": bool(_poll_thread and _poll_thread.is_alive()), "changed_at": pc_changed_at}
 
 
-def shutdown_pc(callback=None) -> threading.Thread:
-    """Shut the PC down: through WSL first (stops the Docker containers cleanly), then, if WSL's SSH is not
-    reachable, straight through Windows' own OpenSSH service (when COMPUTE_WINDOWS_KEY_PATH is set)."""
-    def _run():
-        global pc_active
-        try:
-            client = get_ssh_client()
-        except Exception as exc:
-            if not windows_route_enabled():
-                raise
-            logging.getLogger(__name__).warning("WSL shutdown route unreachable (%s); trying Windows SSH", exc)
-            win = get_windows_ssh_client()
-            try:
-                win.exec_command(WINDOWS_SHUTDOWN_COMMAND, get_pty=False)
-                time.sleep(2)
-            finally:
-                win.close()
-        else:
-            try:
-                client.exec_command(
-                    "docker ps -q | xargs -r docker stop; /mnt/c/Windows/System32/shutdown.exe /s /f /t 0",
-                    get_pty=False
-                )
-                time.sleep(2)  # give it a moment to fire before closing
-            finally:
-                client.close()
-        pc_active = False
-        if callback:
-            callback("", "")
+WSL_SHUTDOWN_COMMAND = "docker ps -q | xargs -r docker stop; /mnt/c/Windows/System32/shutdown.exe /s /f /t 0"
 
-    thread = threading.Thread(target=_run, daemon=True)
-    thread.start()
-    return thread
+
+def shutdown_now() -> dict:
+    """Try to shut the PC down straight away and say which route worked.
+
+    WSL first (stops the Docker containers cleanly), then Windows' own OpenSSH service when COMPUTE_WINDOWS_KEY_PATH
+    is set (works after a boot that left WSL down; the PC's key for it is locked to the shutdown command). Each
+    connection gives up after 5 s, so this returns within about 15 s.
+
+    Returns {"route": "wsl" | "windows" | None, "error": None | short text}. None means neither route worked: the
+    request recorded in compute_power is then carried out by the PC's power guard within about 10 minutes.
+    """
+    global pc_active
+    errors = []
+    attempts = [("wsl", get_ssh_client, WSL_SHUTDOWN_COMMAND)]
+    if windows_route_enabled():
+        attempts.append(("windows", get_windows_ssh_client, WINDOWS_SHUTDOWN_COMMAND))
+    for route, connect, command in attempts:
+        try:
+            client = connect()
+        except Exception as exc:
+            errors.append(f"{route}: {type(exc).__name__}: {exc}".strip())
+            continue
+        try:
+            client.exec_command(command, get_pty=False)
+            time.sleep(2)  # give it a moment to fire before closing
+        except Exception as exc:  # the connection may drop as Windows goes down; the command was sent
+            logging.getLogger(__name__).info("PC shutdown over %s: connection ended (%s)", route, exc)
+        finally:
+            client.close()
+        pc_active = False
+        return {"route": route, "error": None}
+    if not windows_route_enabled():
+        errors.append("windows: not configured (COMPUTE_WINDOWS_KEY_PATH)")
+    return {"route": None, "error": "; ".join(errors)[:300]}
 
 
 def get_last_wol():

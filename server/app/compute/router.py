@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from auth import require_compute_or_upload_token, require_compute_token
 from compute import power
-from compute.ssh import get_last_wol, reachability, shutdown_pc, wake_pc
+from compute.ssh import get_last_wol, reachability, shutdown_now, wake_pc
 from database.connection import get_conn
 from notifications import send_notification
 
@@ -66,15 +66,23 @@ def last_wol():
 
 @router.post("/shutdown", dependencies=[Depends(require_compute_or_upload_token)])
 def shutdown():
-    """Ask the power guard to shut down (works even when WSL is down), and also try the immediate SSH route."""
+    """Record the request (the PC's power guard carries it out within ~10 min, even in shadow mode and with WSL
+    down), then try to shut down straight away over SSH and say whether that worked.
+
+    {"status": "sent", "route": "wsl" | "windows"}: a route took the command; the PC is going off now.
+    {"status": "requested", "route": null}: no route answered; the guard will turn the PC off at its next check.
+    """
     with get_conn() as conn:
         power.request_shutdown(conn, _now())
     try:
-        shutdown_pc()
-    except Exception as exc:  # the guard will act within ~10 min
-        logger.warning("Immediate PC shutdown over SSH could not start: %s", exc)
-    logger.info("Shutdown command sent to PC")
-    return {"status": "shutdown command sent"}
+        result = shutdown_now()
+    except Exception as exc:  # never lose the recorded request to an unexpected error
+        result = {"route": None, "error": f"{type(exc).__name__}: {exc}"}
+    if result["route"]:
+        logger.info("PC shutdown sent over %s", result["route"])
+        return {"status": "sent", "route": result["route"]}
+    logger.warning("PC shutdown: no SSH route answered (%s); the power guard will act on the request", result["error"])
+    return {"status": "requested", "route": None}
 
 
 @router.get("/lease", dependencies=[Depends(require_compute_or_upload_token)])

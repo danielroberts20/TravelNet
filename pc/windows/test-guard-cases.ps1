@@ -30,4 +30,11 @@ foreach ($c in $away.cases) {
     if ($got -ne $want) { $aFailed++; Write-Host ("FAIL {0}: got {1}, want {2}" -f $c.name, $got, $want) -ForegroundColor Red }
 }
 Write-Host ("{0} away cases, {1} failed" -f $away.cases.Count, $aFailed)
-if ($failed -or $aFailed) { exit 1 }
+$acts = Get-Content (Join-Path (Split-Path $CasesPath) "act_cases.json") -Raw | ConvertFrom-Json
+$xFailed = 0
+foreach ($c in $acts.cases) {
+    $got = Test-GuardActs -Mode $c.mode -Decision @{ action = $c.action; reason = $c.reason }
+    if ($got -ne [bool]$c.expect) { $xFailed++; Write-Host ("FAIL {0}: got {1}, want {2}" -f $c.name, $got, $c.expect) -ForegroundColor Red }
+}
+Write-Host ("{0} act cases, {1} failed" -f $acts.cases.Count, $xFailed)
+if ($failed -or $aFailed -or $xFailed) { exit 1 }

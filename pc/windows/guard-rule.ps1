@@ -19,6 +19,15 @@ function Get-GuardDecision($Now, $Boot, [string[]]$Humans, $MarkerAt, $LeaseUnti
 }
 
 
+# Whether the guard turns the PC off. Live acts on every shutdown decision; shadow only reports its automatic decisions
+# but still carries out a shutdown the owner asked for. Same as guard_acts() in server/app/compute/power.py; both must
+# pass pc/act_cases.json.
+function Test-GuardActs([string]$Mode, $Decision) {
+    if ($Decision.action -ne "shutdown") { return $false }
+    return ($Mode -eq "live") -or ($Decision.reason -eq "shutdown_requested")
+}
+
+
 # Who counts as present. A session locked for at least $AwayMinutes counts as away. Same as present_humans() in
 # server/app/compute/power.py; both must pass pc/away_cases.json.
 #   $Sessions: @(@{ user = "name"; locked = $true/$false }) without the automatic-logon account
