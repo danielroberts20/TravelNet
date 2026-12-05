@@ -405,3 +405,30 @@ def test_guard_does_not_replay_ssh_history_on_its_first_run():
     first_run = fn.index("if ($last -le 0)")
     assert first_run < fn.index("-MaxEvents 1000")
     assert "return ,$logins" in fn[first_run:fn.index("-MaxEvents 1000")]
+
+
+def test_someone_signing_in_at_the_pc_is_pushed_once_per_boot_and_user():
+    conn = mem_db()
+    row = hb_row(conn, T0, situation="person_signed_in", humans=["Guest user"], deadline=None)
+    out, notified = power.plan_notifications(row, T0, pc_reachable=True, silent_minutes=30)
+    assert [t for t, _ in out] == ["👤 Someone is using the PC"] and "Guest user" in out[0][1]
+    power.save_notified(conn, row["id"], notified)
+    row = hb_row(conn, T0 + timedelta(minutes=10), situation="person_signed_in", humans=["Guest user"], deadline=None)
+    assert pushes(row, T0 + timedelta(minutes=10))[0] == []                       # same boot, same user: quiet
+    row = hb_row(conn, T0, situation="person_signed_in", humans=["Guest user"], deadline=None,
+                 boot_time="2026-12-05T08:00:00Z")
+    assert pushes(row, T0)[0] == ["👤 Someone is using the PC"]                     # next boot: again
+
+
+def test_no_sign_in_push_without_a_person_or_from_a_stale_report():
+    conn = mem_db()
+    assert "👤 Someone is using the PC" not in pushes(hb_row(conn, T0, deadline="2026-12-05T09:00:00Z"), T0)[0]
+    row = hb_row(conn, T0, situation="person_signed_in", humans=["Guest user"], deadline=None)
+    assert "👤 Someone is using the PC" not in pushes(row, T0 + timedelta(hours=1), pc_reachable=False)[0]
+
+
+def test_pc_status_reports_polling_and_last_change():
+    from compute import ssh
+    with patch.object(ssh, "pc_active", True), patch.object(ssh, "pc_changed_at", "2026-12-05T03:07:55Z"), \
+            patch.object(ssh, "_poll_thread", None):
+        assert ssh.reachability() == {"active": True, "polling": False, "changed_at": "2026-12-05T03:07:55Z"}

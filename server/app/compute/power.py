@@ -206,6 +206,10 @@ def plan_notifications(row: Optional[dict], now: datetime, *, pc_reachable: Opti
     if hb_at is not None and not fresh and pc_reachable and now - hb_at > timedelta(minutes=silent_minutes):
         once(f"silent:{fmt(hb_at)}", "💻 Power guard silent",
              f"The PC answers on the network but its power guard last reported at {fmt(hb_at)}.")
+    if fresh and hb.get("situation") == "person_signed_in":
+        for user in hb.get("humans") or []:
+            once(f"signin:{hb.get('boot_time')}:{user}", "👤 Someone is using the PC",
+                 f"{user} is signed in at the PC. The power guard will not shut it down while they are.")
     if include_logins:
         # One push per heartbeat for all of its new logins: an admin session is many SSH logins, one per command.
         fresh_logins = []
