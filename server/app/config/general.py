@@ -531,3 +531,5 @@ COMPUTE_GRACE_MINUTES = editable("COMPUTE_GRACE_MINUTES", "Minutes the power gua
 COMPUTE_LEASE_MAX_HOURS = editable("COMPUTE_LEASE_MAX_HOURS", "Longest single lease (POST /compute/lease) in hours. Leases can be renewed.", group="Compute PC")(168)
 COMPUTE_WAKE_WINDOW_SECONDS = editable("COMPUTE_WAKE_WINDOW_SECONDS", "How recent a TravelNet wake must be for the PC's boot script to treat the boot as a wake and start the compute services.", group="Compute PC")(600)
 COMPUTE_GUARD_SILENT_MINUTES = editable("COMPUTE_GUARD_SILENT_MINUTES", "Minutes without a power-guard heartbeat, while the PC answers on the network, before a push says the guard is silent.", group="Compute PC")(30)
+
+COMPUTE_AWAY_MINUTES = editable("COMPUTE_AWAY_MINUTES", "Minutes a signed-in person's session must stay locked before the power guard treats them as away (the PC's normal shutdown rules then apply). Windows locks a session after its inactivity limit.", group="Compute PC")(120)

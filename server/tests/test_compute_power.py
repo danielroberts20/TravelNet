@@ -432,3 +432,35 @@ def test_pc_status_reports_polling_and_last_change():
     with patch.object(ssh, "pc_active", True), patch.object(ssh, "pc_changed_at", "2026-12-05T03:07:55Z"), \
             patch.object(ssh, "_poll_thread", None):
         assert ssh.reachability() == {"active": True, "polling": False, "changed_at": "2026-12-05T03:07:55Z"}
+
+
+AWAY = json.loads((REPO / "pc" / "away_cases.json").read_text())
+
+
+@pytest.mark.parametrize("case", AWAY["cases"], ids=[c["name"] for c in AWAY["cases"]])
+def test_away_rule_matches_the_shared_cases(case):
+    r = power.present_humans(now=power.parse(AWAY["now"]), sessions=case["sessions"],
+                             locked_since=case["locked_since"], away_minutes=AWAY["away_minutes"])
+    assert r == case["expect"]
+
+
+def test_powershell_away_rule_has_the_same_branches():
+    ps = (REPO / "pc" / "windows" / "guard-rule.ps1").read_text()
+    for token in ("function Select-PresentHumans", "if (-not $s.locked) { $present += $user; continue }",
+                  "($Now - $first).TotalMinutes -ge $AwayMinutes"):
+        assert token in ps, token
+    guard = (REPO / "pc" / "windows" / "power-guard.ps1").read_text()
+    assert 'Name=\'LogonUI.exe\'' in guard and "away = @($people.away)" in guard and '$GuardVersion = "3"' in guard
+
+
+def test_lease_view_serves_the_away_minutes(api):
+    c, *_ = api
+    assert c.get("/compute/lease", headers=COMPUTE).json()["away_minutes"] == 120.0
+
+
+def test_heartbeat_accepts_and_stores_away(api):
+    c, conn, *_ = api
+    hb = {"mode": "shadow", "situation": "wake", "reason": "hard_limit", "deadline": "2026-12-05T09:30:00Z",
+          "humans": [], "away": ["Guest user"]}
+    assert c.post("/compute/heartbeat", json=hb, headers=COMPUTE).status_code == 200
+    assert json.loads(power.latest(conn)["last_heartbeat_json"])["away"] == ["Guest user"]

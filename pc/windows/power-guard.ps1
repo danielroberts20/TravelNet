@@ -13,7 +13,7 @@
 param([string]$ConfigPath = "C:\ProgramData\TravelNet\guard\power-guard.json")
 
 $ErrorActionPreference = "Stop"
-$GuardVersion = "2"
+$GuardVersion = "3"
 $GuardDir = Split-Path -Parent $ConfigPath
 $LeaseCache = Join-Path $GuardDir "lease.json"
 $StatePath = Join-Path $GuardDir "state.json"
@@ -40,12 +40,21 @@ function Format-Utc($Value) {
 
 . (Join-Path $PSScriptRoot "guard-rule.ps1")   # Get-GuardDecision, the rule
 
-function Get-HumanSessions([string]$AutoLogonUser) {
-    $owners = @()
+function Get-PersonSessions([string]$AutoLogonUser) {
+    # Desktop sessions (explorer.exe owners) other than the automatic-logon account, and whether each is locked
+    # (LogonUI.exe runs in a session while its lock screen is up).
+    $lockedIds = @(Get-CimInstance Win32_Process -Filter "Name='LogonUI.exe'" -ErrorAction SilentlyContinue | ForEach-Object { $_.SessionId })
+    $byUser = @{}
     foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" -ErrorAction SilentlyContinue)) {
-        try { $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner; if ($o.User) { $owners += $o.User } } catch { }
+        try {
+            $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner
+            if ($o.User -and ($o.User -ne $AutoLogonUser)) {
+                $locked = $lockedIds -contains $p.SessionId
+                if ($byUser.ContainsKey($o.User)) { $byUser[$o.User] = $byUser[$o.User] -and $locked } else { $byUser[$o.User] = $locked }
+            }
+        } catch { }
     }
-    return @($owners | Where-Object { $_ -and ($_ -ne $AutoLogonUser) } | Sort-Object -Unique)
+    return ,@($byUser.Keys | ForEach-Object { @{ user = $_; locked = $byUser[$_] } })   # the comma keeps an empty list a list
 }
 
 function Get-NewSshLogins($State) {
@@ -79,7 +88,7 @@ try {
 
     $now = (Get-Date).ToUniversalTime()
     $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()
-    $humans = Get-HumanSessions $cfg.automatic_logon_user
+    $sessions = Get-PersonSessions $cfg.automatic_logon_user
     $markerAt = $null
     if (Test-Path $MarkerPath) { try { $markerAt = ConvertTo-Utc ((Get-Content $MarkerPath -Raw | ConvertFrom-Json).woken_at) } catch { } }
 
@@ -96,6 +105,15 @@ try {
     $grace = if ($lease -and $lease.grace_minutes) { [double]$lease.grace_minutes } else { [double]$cfg.grace_minutes }
     $leaseUntil = if ($lease) { ConvertTo-Utc $lease.lease_until } else { $null }
     $requested = if ($lease) { ConvertTo-Utc $lease.shutdown_requested_at } else { $null }
+    $awayMinutes = if ($lease -and $lease.away_minutes) { [double]$lease.away_minutes } elseif ($cfg.away_minutes) { [double]$cfg.away_minutes } else { 120 }
+    $lockedSince = @{}
+    if ($state.PSObject.Properties.Name -contains "locked_since" -and $state.locked_since) {
+        foreach ($pr in $state.locked_since.PSObject.Properties) { $v = ConvertTo-Utc $pr.Value; if ($v) { $lockedSince[$pr.Name] = $v } }
+    }
+    $people = Select-PresentHumans -Now $now -Sessions $sessions -LockedSince $lockedSince -AwayMinutes $awayMinutes
+    $humans = @($people.present)
+    $sinceOut = @{}; foreach ($k in $people.locked_since.Keys) { $sinceOut[$k] = Format-Utc $people.locked_since[$k] }
+    if ($state.PSObject.Properties.Name -contains "locked_since") { $state.locked_since = $sinceOut } else { $state | Add-Member locked_since $sinceOut }
 
     $d = Get-GuardDecision -Now $now -Boot $boot -Humans $humans -MarkerAt $markerAt -LeaseUntil $leaseUntil `
         -ShutdownRequestedAt $requested -HardLimitHours $hard -GraceMinutes $grace
@@ -105,11 +123,11 @@ try {
     $mode = if ($cfg.mode -eq "live") { "live" } else { "shadow" }
     $body = @{
         guard_version = $GuardVersion; mode = $mode; boot_time = (Format-Utc $boot); situation = $d.situation
-        reason = $d.reason; deadline = (Format-Utc $d.deadline); humans = @($humans); wsl_up = $wslUp
+        reason = $d.reason; deadline = (Format-Utc $d.deadline); humans = @($humans); away = @($people.away); wsl_up = $wslUp
         action = $d.action; lease_source = $leaseSource; ssh_logins = @($logins)
     }
     Write-GuardLog ("mode={0} situation={1} reason={2} deadline={3} action={4} lease={5} humans={6}" -f `
-        $mode, $d.situation, $d.reason, (Format-Utc $d.deadline), $d.action, $leaseSource, ($humans -join ","))
+        $mode, $d.situation, $d.reason, (Format-Utc $d.deadline), $d.action, $leaseSource, (($humans -join ",") + $(if ($people.away.Count) { " away=" + ($people.away -join ",") } else { "" })))
     try {
         Invoke-RestMethod -Method Post -Uri "$($cfg.travelnet_url)/compute/heartbeat" -Headers $headers `
             -ContentType "application/json" -Body ($body | ConvertTo-Json -Depth 4) -TimeoutSec 10 | Out-Null

@@ -31,11 +31,12 @@ def _now() -> datetime:
 
 
 def _limits() -> dict:
-    from config.general import (COMPUTE_GRACE_MINUTES, COMPUTE_HARD_LIMIT_HOURS, COMPUTE_LEASE_MAX_HOURS,
-                                COMPUTE_WAKE_WINDOW_SECONDS)
+    from config.general import (COMPUTE_AWAY_MINUTES, COMPUTE_GRACE_MINUTES, COMPUTE_HARD_LIMIT_HOURS,
+                                COMPUTE_LEASE_MAX_HOURS, COMPUTE_WAKE_WINDOW_SECONDS)
     return {"hard_limit_hours": float(COMPUTE_HARD_LIMIT_HOURS), "grace_minutes": float(COMPUTE_GRACE_MINUTES),
             "lease_max_hours": float(COMPUTE_LEASE_MAX_HOURS),
-            "wake_window_seconds": int(COMPUTE_WAKE_WINDOW_SECONDS)}
+            "wake_window_seconds": int(COMPUTE_WAKE_WINDOW_SECONDS),
+            "away_minutes": float(COMPUTE_AWAY_MINUTES)}
 
 
 @router.post("/wake", dependencies=[Depends(require_compute_or_upload_token)])
@@ -119,6 +120,7 @@ class Heartbeat(BaseModel):
     reason: Optional[str] = None
     deadline: Optional[str] = None
     humans: list[str] = []
+    away: list[str] = []          # signed in but locked for at least away_minutes (guard v3)
     wsl_up: Optional[bool] = None
     action: str = "none"
     lease_source: Optional[str] = None

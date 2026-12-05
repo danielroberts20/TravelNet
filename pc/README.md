@@ -86,6 +86,14 @@ Windows OpenSSH, key only and one account (keep the current session open and tes
 .\apply-sshd-config.ps1 -AdminUser <windows-admin-account>
 ```
 
+Lock an idle session after 15 minutes (so the power guard's away rule can see someone has left; it treats a session
+locked for `COMPUTE_AWAY_MINUTES`, 120 by default, as away). This applies to every account; the automatic-logon
+session and WSL keep running while locked:
+
+```powershell
+Set-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name InactivityTimeoutSecs -Value 900 -Type DWord
+```
+
 Fast startup off (also disables hibernation):
 
 ```powershell

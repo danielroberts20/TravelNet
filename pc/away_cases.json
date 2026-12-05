@@ -1,0 +1,145 @@
+{
+ "note": "Shared cases for who counts as present: compute/power.py present_humans() and pc/windows/guard-rule.ps1 Select-PresentHumans must both pass them. now = 2026-12-05T12:00:00Z, away_minutes = 120.",
+ "now": "2026-12-05T12:00:00Z",
+ "away_minutes": 120,
+ "cases": [
+  {
+   "name": "unlocked session is present",
+   "sessions": [
+    {
+     "user": "Guest user",
+     "locked": false
+    }
+   ],
+   "locked_since": {
+    "Guest user": "2026-12-05T03:40:00Z"
+   },
+   "expect": {
+    "present": [
+     "Guest user"
+    ],
+    "away": [],
+    "locked_since": {}
+   }
+  },
+  {
+   "name": "just locked: present, starts the clock",
+   "sessions": [
+    {
+     "user": "Guest user",
+     "locked": true
+    }
+   ],
+   "locked_since": {},
+   "expect": {
+    "present": [
+     "Guest user"
+    ],
+    "away": [],
+    "locked_since": {
+     "Guest user": "2026-12-05T12:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "locked 119 min: still present",
+   "sessions": [
+    {
+     "user": "Guest user",
+     "locked": true
+    }
+   ],
+   "locked_since": {
+    "Guest user": "2026-12-05T10:01:00Z"
+   },
+   "expect": {
+    "present": [
+     "Guest user"
+    ],
+    "away": [],
+    "locked_since": {
+     "Guest user": "2026-12-05T10:01:00Z"
+    }
+   }
+  },
+  {
+   "name": "locked 120 min: away",
+   "sessions": [
+    {
+     "user": "Guest user",
+     "locked": true
+    }
+   ],
+   "locked_since": {
+    "Guest user": "2026-12-05T10:00:00Z"
+   },
+   "expect": {
+    "present": [],
+    "away": [
+     "Guest user"
+    ],
+    "locked_since": {
+     "Guest user": "2026-12-05T10:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "one away, one present",
+   "sessions": [
+    {
+     "user": "Guest user",
+     "locked": true
+    },
+    {
+     "user": "danielroberts",
+     "locked": false
+    }
+   ],
+   "locked_since": {
+    "Guest user": "2026-12-05T07:00:00Z"
+   },
+   "expect": {
+    "present": [
+     "danielroberts"
+    ],
+    "away": [
+     "Guest user"
+    ],
+    "locked_since": {
+     "Guest user": "2026-12-05T07:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "signed out: forgotten",
+   "sessions": [],
+   "locked_since": {
+    "Guest user": "2026-12-05T07:00:00Z"
+   },
+   "expect": {
+    "present": [],
+    "away": [],
+    "locked_since": {}
+   }
+  },
+  {
+   "name": "an empty session entry is ignored",
+   "sessions": [
+    {
+     "user": "",
+     "locked": false
+    },
+    {
+     "user": null,
+     "locked": true
+    }
+   ],
+   "locked_since": {},
+   "expect": {
+    "present": [],
+    "away": [],
+    "locked_since": {}
+   }
+  }
+ ]
+}
