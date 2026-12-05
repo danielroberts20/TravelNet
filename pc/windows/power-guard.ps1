@@ -54,7 +54,7 @@ function Get-PersonSessions([string]$AutoLogonUser) {
             }
         } catch { }
     }
-    return @($byUser.Keys | ForEach-Object { @{ user = $_; locked = $byUser[$_] } })
+    return ,@($byUser.Keys | ForEach-Object { @{ user = $_; locked = $byUser[$_] } })   # the comma keeps an empty list a list
 }
 
 function Get-NewSshLogins($State) {

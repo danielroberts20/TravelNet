@@ -75,7 +75,9 @@ def present_humans(*, now: datetime, sessions: list[dict], locked_since: dict, a
     """
     present, away, since = [], [], {}
     for s in sessions:
-        user = s["user"]
+        user = (s or {}).get("user")
+        if not user:            # an empty entry is never a person (PowerShell can produce one from an empty list)
+            continue
         if not s.get("locked"):
             present.append(user)
             continue

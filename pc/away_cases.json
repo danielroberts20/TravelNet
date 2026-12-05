@@ -121,6 +121,25 @@
     "away": [],
     "locked_since": {}
    }
+  },
+  {
+   "name": "an empty session entry is ignored",
+   "sessions": [
+    {
+     "user": "",
+     "locked": false
+    },
+    {
+     "user": null,
+     "locked": true
+    }
+   ],
+   "locked_since": {},
+   "expect": {
+    "present": [],
+    "away": [],
+    "locked_since": {}
+   }
   }
  ]
 }

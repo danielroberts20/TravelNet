@@ -26,6 +26,7 @@ function Get-GuardDecision($Now, $Boot, [string[]]$Humans, $MarkerAt, $LeaseUnti
 function Select-PresentHumans($Now, $Sessions, $LockedSince, [double]$AwayMinutes) {
     $present = @(); $away = @(); $since = @{}
     foreach ($s in @($Sessions)) {
+        if (-not $s -or -not $s.user) { continue }   # PowerShell turns an empty list into $null: never a person
         $user = [string]$s.user
         if (-not $s.locked) { $present += $user; continue }
         $first = if ($LockedSince -and $LockedSince.ContainsKey($user) -and $LockedSince[$user]) { $LockedSince[$user] } else { $Now }
