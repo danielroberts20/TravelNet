@@ -15,8 +15,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-PROMPT_VERSION = "v8b"
-PROMPT = (Path(__file__).with_name("prompt_v8b.txt")).read_text().strip()
+# v8c = v8b plus one rule: never copy passwords, codes, numbers, people's names or addresses from signs and documents
+# (the first supervised run on 2026-12-05 copied a hostel's Wi-Fi name into the keywords). prompt_v8b.txt stays as
+# the revert point.
+PROMPT_VERSION = "v8c"
+PROMPT = (Path(__file__).with_name(f"prompt_{PROMPT_VERSION}.txt")).read_text().strip()
 
 GROUPS = ("none", "solo", "pair", "small group", "large group", "crowd")
 OCCASIONS = ("party", "night out", "meal out", "concert", "festival", "wedding", "sports match", "conference")
@@ -25,10 +28,16 @@ MAX_KEYWORDS = 10
 # Words that describe what a person looks like or wears, or how people are related. The prompt forbids them; a reply
 # that still uses one is rewritten once, and a row still flagged after that is kept out of Trevor's view.
 BANNED = re.compile(
-    r"\b(wearing|wears|wore|dressed|glasses|sunglasses|shirt|t-shirt|dress|hat|jacket|beard|hair|blonde|"
+    r"\b(wearing|wears|wore|dressed|glasses|sunglasses|shirt|t-shirt|dress|hat|jacket|beard|hair|blonde|clothing|clothes|outfits?|"
     r"man|men|woman|women|girl|girls|boy|boys|guy|guys|lady|ladies|gentleman|"
     r"friend|friends|family|couple|boyfriend|girlfriend|husband|wife|students?|young|elderly|teenagers?|kids?)\b",
     re.I)
+# Something copied off a sign or document that looks like a code: letters mixed with digits (5+ characters), or a run
+# of 5+ digits (years and model numbers like 1776 or 747, and words like 10-minute, are fine).
+CODE_LIKE = re.compile(r"\b(?=[a-z0-9]*[a-z])(?=[a-z0-9]*\d)[a-z0-9]{5,}\b|\b\d{5,}\b", re.I)
+# A photo of a sign, screen or document: the place where passwords, codes and names get copied.
+SENSITIVE = re.compile(r"\b(wi-?fi|password|passcode|pin|door code|access code|code|booking|reservation|receipt|"
+                       r"invoice|ticket|boarding pass|passport|check-?in|check-?out|confirmation|login|qr)\b", re.I)
 # A summary that talks about the photo instead of what it shows ("This photo shows ...", "... is captured in this photo").
 OPENER = re.compile(
     r"^((this|the) (\w+ )?(photo|image|picture|shot|view|scene) (shows|captures|depicts|features|is of)\b|"
@@ -72,10 +81,17 @@ def parse_reply(text: str) -> Optional[dict]:
 
 
 def problems(d: dict) -> dict:
-    """What the rewrite has to fix: banned words (summary and keywords) and a 'This photo shows' opener."""
+    """What the rewrite has to fix: banned words and code-like strings (summary and keywords), a photo of a sign or
+    document (copied text is likely), and a 'This photo shows' opener."""
     text = str(d.get("summary") or "") + " " + " ".join(str(k) for k in (d.get("keywords") or []))
     words = sorted({m.group(0).lower() for m in BANNED.finditer(text)})
-    return {"words": words, "opener": bool(OPENER.search(str(d.get("summary") or "")))}
+    codes = sorted({m.group(0) for m in CODE_LIKE.finditer(text)})
+    return {"words": words, "codes": codes, "sensitive": bool(SENSITIVE.search(text)),
+            "opener": bool(OPENER.search(str(d.get("summary") or "")))}
+
+
+def needs_rewrite(found: dict) -> bool:
+    return bool(found["words"] or found["codes"] or found["sensitive"] or found["opener"])
 
 
 def rewrite_request(reply: str, found: dict) -> str:
@@ -83,6 +99,11 @@ def rewrite_request(reply: str, found: dict) -> str:
     if found["words"]:
         asks.append("does not use these words: " + ", ".join(found["words"]) +
                     ", and says nothing about how people look, what they wear or how they are related")
+    if found["codes"] or found["sensitive"]:
+        asks.append("removes anything copied from a sign, screen or document that could be private (passwords, "
+                    "network names, codes, booking or reference numbers, phone numbers, email addresses, names of "
+                    "people, street addresses)" + (": " + ", ".join(found["codes"]) if found["codes"] else "") +
+                    ", keeping only ordinary words in the keywords")
     if found["opener"]:
         asks.append("rewrites only the first sentence of the summary so it starts with what is shown and does not "
                     "mention the photo, image or picture at all, as a full natural sentence")
@@ -152,4 +173,13 @@ def gpu_share(ps_output: str, model: str) -> Optional[float]:
 
 
 __all__ = ["PROMPT_VERSION", "PROMPT", "GROUPS", "OCCASIONS", "context_line", "build_prompt", "place_name",
-           "parse_reply", "problems", "rewrite_request", "tidy", "skip_bursts", "gpu_share"]
+           "parse_reply", "problems", "needs_rewrite", "rewrite_request", "tidy", "keep_summary_keywords", "skip_bursts", "gpu_share"]
+
+
+def keep_summary_keywords(fields: dict) -> dict:
+    """Backstop for photos of signs, screens and documents: keep only keywords whose words all appear in the summary,
+    so a copied network name or code in the keywords (seen 2026-12-05) is dropped even if the rewrite missed it."""
+    summary = re.sub(r"[^a-z0-9 ]", " ", fields.get("summary", "").lower().replace("-", ""))
+    words = set(summary.split())
+    kept = [k for k in fields.get("keywords", []) if all(w in words for w in re.sub(r"[^a-z0-9 ]", " ", k.replace("-", "")).split())]
+    return {**fields, "keywords": kept}

@@ -26,10 +26,17 @@ LOG = logging.getLogger("test")
 # ---- pure logic ------------------------------------------------------------------------------------------------
 
 def test_the_prompt_is_the_chosen_wording_with_its_people_and_naming_rules():
-    assert d.PROMPT_VERSION == "v8b"
+    assert d.PROMPT_VERSION == "v8c"
     assert d.PROMPT.startswith("Describe this travel photo for a personal travel journal.")
     assert "Never describe how they are related (not friends, family, a couple or students)." in d.PROMPT
     assert "a wrong name is worse than none" in d.PROMPT
+    assert "never copy passwords, network names, codes" in d.PROMPT
+
+
+def test_v8c_is_v8b_plus_one_rule_and_v8b_is_kept_to_revert_to():
+    v8b = (APP / "ml" / "photos" / "prompt_v8b.txt").read_text().strip().splitlines()
+    v8c = (APP / "ml" / "photos" / "prompt_v8c.txt").read_text().strip().splitlines()
+    assert v8c[:-1] == v8b and v8c[-1].startswith("Text on signs, screens and documents:")
 
 
 def test_location_line_has_coordinates_place_and_label_and_its_rules():
@@ -61,12 +68,12 @@ def test_place_name_skips_blanks_and_repeats():
 ])
 def test_problems_find_appearance_relationship_words_and_photo_openers(summary, words, opener):
     found = d.problems({"summary": summary, "keywords": []})
-    assert found == {"words": words, "opener": opener}
+    assert (found["words"], found["opener"]) == (words, opener)
 
 
 def test_keywords_are_checked_too_and_the_rewrite_request_names_both_fixes():
     found = d.problems({"summary": "This photo shows a bar.", "keywords": ["bar", "friends"]})
-    assert found == {"words": ["friends"], "opener": True}
+    assert found == {"words": ["friends"], "codes": [], "sensitive": False, "opener": True}
     req = d.rewrite_request('{"summary": "x"}', found)
     assert "does not use these words: friends" in req and "does not mention the photo" in req and req.endswith('{"summary": "x"}')
 
@@ -348,3 +355,48 @@ def test_the_flow_names_match_their_deployments():
     src = (APP / "scheduled_tasks" / "describe_photos.py").read_text()
     assert '@flow(name="describe-photos"' in src and '@flow(name="sync-photo-descriptions-to-trevor"' in src
     assert src.count("on_failure=[notify_on_completion], on_crashed=[notify_on_completion]") == 2
+
+
+# ---- signs, screens and documents (v8c, after the first supervised run on 2026-12-05) --------------------------
+
+@pytest.mark.parametrize("text, codes", [
+    ("A door code 48213 on a receipt", ["48213"]),
+    ("Network bluepelican7 and pass sunny2026x", ["bluepelican7", "sunny2026x"]),
+    ("A Boeing 747 and a 1776 date stone", []),
+    ("A 10-minute walk", []),
+])
+def test_code_like_strings_are_found(text, codes):
+    assert d.problems({"summary": text, "keywords": []})["codes"] == codes
+
+
+def test_signs_and_documents_and_clothing_are_caught():
+    assert d.problems({"summary": "A Wi-Fi sign at a reception desk.", "keywords": []})["sensitive"] is True
+    assert d.problems({"summary": "A receipt taped to a door.", "keywords": []})["sensitive"] is True
+    assert d.problems({"summary": "A lake at dusk.", "keywords": []})["sensitive"] is False
+    assert d.problems({"summary": "Part of their clothing is visible.", "keywords": []})["words"] == ["clothing"]
+    assert d.needs_rewrite(d.problems({"summary": "A Wi-Fi sign.", "keywords": []}))
+
+
+def test_the_backstop_keeps_only_keywords_found_in_the_summary():
+    f = {"summary": "A sign showing free Wi-Fi network names and a password at a hostel reception desk.",
+         "keywords": ["wifi", "hostel", "password", "reception desk", "bluepelican", "harbourhostels"]}
+    assert d.keep_summary_keywords(f)["keywords"] == ["wifi", "hostel", "password", "reception desk"]
+
+
+def test_a_copied_network_name_is_dropped_even_if_the_rewrite_keeps_it():
+    """The 2026-12-05 case, with invented values: a hostel's Wi-Fi sign put its network name into the keywords."""
+    from scheduled_tasks.describe_photos import describe_one
+    copied = J(summary="A sign displaying free Wi-Fi network names and password at a hostel reception desk.",
+               keywords=["wifi", "hostel", "password", "reception", "bluepelican"])
+    pc = FakePC([copied, copied])                   # the rewrite changes nothing
+    r = describe_one(pc, "g", "p", "i")
+    assert r["rewritten"] and "sign or document" in r["flagged"]
+    assert "bluepelican" not in r["fields"]["keywords"] and r["status"] == "ok"
+    assert "names of people" in pc.calls[1][0]          # the rewrite asked for copied private text to go
+
+
+def test_a_code_that_survives_the_rewrite_is_flagged_and_kept_from_trevor():
+    from scheduled_tasks.describe_photos import describe_one
+    coded = J(summary="A receipt with door code 48213 taped to a door.", keywords=["receipt", "door"])
+    r = describe_one(FakePC([coded, coded]), "g", "p", "i")
+    assert r["status"] == "flagged" and r["still_flagged"] == ["48213"]
