@@ -13,6 +13,7 @@ from typing import Optional
 import config.general as cfg
 from database.connection import get_conn
 from database.photos.files import PhotoFileRecord, insert_file
+from ml.photos.trevor_sync import reconcile_after_change
 from database.photos.table import table as photos_table, PhotoMetadataRecord
 from upload.photos import storage
 from upload.photos.imaging import UnsupportedImage, process_image
@@ -598,23 +599,26 @@ def comment_photo(photo_id: int, body: CommentBody):
 
 
 @router.post("/{photo_id}/hide", dependencies=[Depends(require_upload_token)])
-def hide_photo(photo_id: int, body: HideBody):
-    """Hidden photos stay on disk but are kept out of the dashboard galleries, Trevor and any release."""
+def hide_photo(photo_id: int, body: HideBody, background_tasks: BackgroundTasks):
+    """Hidden photos stay on disk but are kept out of the dashboard galleries, Trevor and any release.
+    Trevor's photo-description index is reconciled straight away (it also re-checks visibility on every search)."""
     with get_conn() as conn:
         n = conn.execute("UPDATE photo_files SET hidden = ? WHERE photo_id = ? AND deleted_at IS NULL",
                          (int(body.hidden), photo_id)).rowcount
     if not n:
         raise HTTPException(status_code=404, detail="No stored photo with that id")
+    background_tasks.add_task(reconcile_after_change)
     return {"status": "success", "photo_id": photo_id, "hidden": body.hidden}
 
 
 @router.delete("/{photo_id}", dependencies=[Depends(require_upload_token)])
-def delete_photo(photo_id: int):
+def delete_photo(photo_id: int, background_tasks: BackgroundTasks):
     """Remove the files and keep a tombstone, so the Shortcut never uploads this photo again."""
     with get_conn() as conn:
         if not conn.execute("SELECT 1 FROM photo_metadata WHERE id = ?", (photo_id,)).fetchone():
             raise HTTPException(status_code=404, detail="Photo not found")
         conn.execute("DELETE FROM photo_comments WHERE photo_id = ?", (photo_id,))      # a deleted photo keeps no comment
+        conn.execute("DELETE FROM photo_descriptions WHERE photo_id = ?", (photo_id,))  # nor any description
         row = conn.execute("SELECT path, thumb_path FROM photo_files WHERE photo_id = ?", (photo_id,)).fetchone()
         if row is None:                                           # metadata-only photo: still never re-upload it
             insert_file(conn, PhotoFileRecord(photo_id=photo_id, sha256=f"none:{photo_id}", deleted_at=_now(),
@@ -627,4 +631,5 @@ def delete_photo(photo_id: int):
                                       (row["path"], photo_id)).fetchone()
                 if not shared:                                    # another photo may use the same content
                     storage.remove(row["path"]); storage.remove(row["thumb_path"])
+    background_tasks.add_task(reconcile_after_change)
     return {"status": "success", "photo_id": photo_id}

@@ -533,3 +533,17 @@ COMPUTE_WAKE_WINDOW_SECONDS = editable("COMPUTE_WAKE_WINDOW_SECONDS", "How recen
 COMPUTE_GUARD_SILENT_MINUTES = editable("COMPUTE_GUARD_SILENT_MINUTES", "Minutes without a power-guard heartbeat, while the PC answers on the network, before a push says the guard is silent.", group="Compute PC")(30)
 
 COMPUTE_AWAY_MINUTES = editable("COMPUTE_AWAY_MINUTES", "Minutes a signed-in person's session must stay locked before the power guard treats them as away (the PC's normal shutdown rules then apply). Windows locks a session after its inactivity limit.", group="Compute PC")(120)
+
+# ---------------------------------------------------------------------------
+# Photo descriptions (ml/photos, flow describe-photos; plan: plans/PHOTO_DESCRIPTIONS.md in the docs)
+# ---------------------------------------------------------------------------
+
+PHOTO_DESC_ENABLED = editable("PHOTO_DESC_ENABLED", "Whether the weekly describe-photos run does anything. Off: it exits at once without waking the PC.", group="Photo descriptions")(True)
+PHOTO_DESC_MODEL = editable("PHOTO_DESC_MODEL", "Ollama vision model on the GPU PC that writes the descriptions.", group="Photo descriptions")("gemma3:12b-it-qat")
+PHOTO_DESC_MAX_PER_RUN = editable("PHOTO_DESC_MAX_PER_RUN", "Most photos described in one run (about 17 s each, so 600 is about 3 hours).", group="Photo descriptions")(600)
+PHOTO_DESC_LEASE_HOURS = editable("PHOTO_DESC_LEASE_HOURS", "Hours of lease the run sets so the power guard keeps the PC on while it works. Ended when the run finishes.", group="Photo descriptions")(4)
+PHOTO_DESC_BURST_SECONDS = editable("PHOTO_DESC_BURST_SECONDS", "Photos taken within this many seconds of one already described at the same place are skipped as burst shots. 0 describes every photo.", group="Photo descriptions")(3)
+PHOTO_DESC_IMAGE_PX = editable("PHOTO_DESC_IMAGE_PX", "Longest side, in pixels, of the copy sent to the PC (the stored photo is resized on the Pi first).", group="Photo descriptions")(1024)
+PHOTO_DESC_MIN_GPU_SHARE = editable("PHOTO_DESC_MIN_GPU_SHARE", "Smallest share of the model that must be on the GPU (0 to 1). Below it the run restarts Ollama once, then stops with an alert.", group="Photo descriptions")(0.5)
+PHOTO_DESC_WAKE_WAIT_MINUTES = editable("PHOTO_DESC_WAKE_WAIT_MINUTES", "Minutes to wait for the PC to answer over SSH after the run wakes it.", group="Photo descriptions")(10)
+PHOTO_DESC_PUSH_TO_TREVOR = editable("PHOTO_DESC_PUSH_TO_TREVOR", "Send new descriptions to Trevor's search index after each run (and reconcile nightly).", group="Photo descriptions")(True)

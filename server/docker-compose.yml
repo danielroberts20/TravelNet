@@ -188,6 +188,13 @@ services:
         read_only: true
         bind: {create_host_path: false}   # fail to start if the external drive is not mounted
       - /var/spool/cron/crontabs/dan:/var/spool/cron/crontabs/dan
+      # describe-photos (ml/photos): reads stored photos to resize them for the GPU PC, and reaches the PC over SSH.
+      - type: bind
+        source: /mnt/linux/docker/services/travelnet/photos
+        target: /data/photos
+        read_only: true
+        bind: {create_host_path: false}   # fail to start if the external drive is not mounted
+      - /home/dan/.config/travelnet-compute:/run/secrets/compute:ro
     restart: unless-stopped
     depends_on:
       ingest:
