@@ -12,18 +12,11 @@
     "test": "node --test tests/"
   },
   "dependencies": {
-    "@deck.gl/core": "^9.0.0",
-    "@deck.gl/layers": "^9.0.0",
-    "@deck.gl/react": "^9.0.0",
-    "d3": "^7.9.0",
-    "maplibre-gl": "^3.6.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-map-gl": "^7.1.7",
     "react-router-dom": "^6.26.2"
   },
   "devDependencies": {
-    "@types/d3": "^7.4.3",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^18.0.0",
     "@types/react": "^18.3.5",

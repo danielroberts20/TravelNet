@@ -1,57 +1,55 @@
-# TravelNet — Demo Site
+# TravelNet — public website
 
-Public demo dashboard for the TravelNet travel data platform.
+The public website for TravelNet, served at the project's main domain by Cloudflare Pages. It introduces the trip
+and the platform, shows live counts, and links into the public documentation. Full description:
+`platform/website.md` in the documentation (public site: docs.travelnet.dev).
 
 ## Local development
 
 ```bash
 npm install
-npm run dev
-# → http://localhost:5173
+npm run dev      # http://localhost:5173
 ```
 
-## Build
+## Checks (CI runs all of them in the `web` job)
 
 ```bash
-npm run build   # outputs to dist/
-npm run preview # preview production build locally
+npm test               # node:test on the pure helpers in src/trevor/ and the replay data
+npm run check:public   # public-text check on src/
+npm run build          # type check + production build to dist/
+npm run check:dist     # public-text check on the built site
 ```
+
+`scripts/check_public.mjs` fails on ports, IP addresses, private hostnames, host paths, email addresses, the place
+names in `scripts/blocked-terms.txt`, and any link to a documentation page not listed in
+`scripts/public-docs.txt` (regenerate that list from the docs repo when pages move; the command is in the file).
 
 ## Structure
 
 ```
 src/
-  main.tsx          # React entry point
-  App.tsx           # Router (6 routes)
-  components/
-    Layout.tsx      # Navbar, footer, Trevor chat widget
-    GPSCanvas.tsx   # Animated deck.gl + MapLibre map preview
-    ComingSoon.tsx  # Shared stub for unreleased pages
-  pages/
-    Home.tsx        # Hero, countdown, stats, features, trip timeline
-    Journey.tsx     # Trip legs, build status
-    Explorer.tsx    # Coming soon (late 2026)
-    ML.tsx          # Coming soon (2027)
-    Trevor.tsx      # AI assistant showcase
-    About.tsx       # Architecture & data sources
-  hooks/
-    useStats.ts     # Fetches live stats from API with fallback
-  data/
-    travel.ts       # Build-time constants from travel.yml
-assets/
-  css/main.css      # Full design system — edit CSS variables to retheme
-public/
-  public_stats.json # Fallback stats if API unavailable
+  App.tsx              routes; /ai redirects to /ml#roadmap
+  components/          Layout (nav, footer, Trevor panel), DocsLink, StatusTag, GitHubIcon
+  pages/               Home, Explorer, Journey, ML, Trevor, About
+  trevor/              the Trevor replay: data (invented), Markdown reader, timeline, bar chart
+  data/travel.ts       trip constants (from travel.yml at build time)
+  data/docs.ts         every public docs link, in one map
+  hooks/               useStats (live counts with a fallback), useReveal
+assets/css/main.css    the design system
+public/_headers        security headers (CSP) for Cloudflare Pages
+tests/                 node:test files
 ```
 
-## Trip data
+## Data
 
-All trip metadata lives in `travel.yml` at the repo root — leg dates, map route stops, display strings. The Vite build reads it via a virtual module plugin and bakes it into the bundle.
-
-## Stats API
-
-Live stats are fetched from `https://api.travelnet.dev/public/stats` at runtime. If the API is unreachable (pre-departure, network error), `public/public_stats.json` is used as a fallback.
+- **Live counts:** `GET https://public.travelnet.dev/public/stats`, falling back to
+  `https://danielroberts20.github.io/TravelNet/public_stats.json`, which a TravelNet flow commits daily to the repo's
+  `docs/` folder. Both hosts must stay in the CSP's `connect-src`.
+- **Itinerary:** the Vite plugin in `vite.config.ts` reads `../travel.yml` but exports only the trip start date and
+  each leg's id, name, emoji and stopover flag. Nothing else from that file may reach the bundle.
+- **Trevor:** the site never calls Trevor. `src/trevor/replay-data.json` holds invented answers copied from the
+  console demo.
 
 ## Deploying
 
-Deployed via Netlify. Push to `main` — Netlify builds automatically. SPA routing is handled by `public/_redirects`.
+Cloudflare Pages builds `main` on every merge (`npm run build`, output `dist/`). SPA routing: `public/_redirects`.
