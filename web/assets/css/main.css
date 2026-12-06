@@ -2139,3 +2139,60 @@ section {
   }
   .reveal { opacity: 1; transform: none; }
 }
+
+/* --- Explorer views (2026-12) ------------------------------- */
+.ex-status { text-align: center; color: var(--text-secondary); font-size: 14px; padding: var(--space-6) 0; }
+.ex-views { display: flex; flex-direction: column; gap: var(--space-5); }
+.ex-toolbar { display: flex; flex-direction: column; gap: var(--space-3); }
+.ex-source { font-size: 13px; color: var(--text-secondary); line-height: 1.6; }
+.ex-filter { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.ex-chip {
+  font: inherit; font-size: 13px; color: var(--text-primary); cursor: pointer;
+  background: var(--bg-raised); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px;
+}
+.ex-chip[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.ex-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-3); font-size: 12px; color: var(--text-secondary); }
+.ex-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.ex-swatch { width: 14px; height: 10px; border-radius: 3px; display: inline-block; border: 1px solid var(--border); }
+.ex-card {
+  background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: var(--space-4) var(--space-5);
+}
+.ex-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
+.ex-card-head h3 { font-size: 18px; margin: 0; }
+.ex-card-head .tr-link-btn { margin-left: auto; }
+.ex-badge { font-family: var(--font-mono); font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; }
+.ex-badge--real { color: var(--accent-teal); }
+.ex-badge--invented { color: var(--trevor-text); }
+.ex-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); margin-top: var(--space-2); }
+.ex-grid2 .ex-wide { grid-column: 1 / -1; }
+.ex-card figure { margin: 0; }
+.ex-card figcaption { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; }
+.ex-chart { position: relative; }
+.ex-chart svg { width: 100%; height: auto; display: block; }
+.ex-chart rect[tabindex]:focus { outline: none; }
+.ex-chart rect[tabindex]:focus-visible { outline: 2px solid var(--accent); }
+.ex-grid { stroke: var(--border); }
+.ex-zero { stroke: var(--text-tertiary); }
+.ex-baseline { stroke: var(--text-secondary); stroke-dasharray: 4 3; }
+.ex-label { font-size: 11px; fill: var(--text-secondary); }
+.ex-ring { stroke: var(--bg-raised); stroke-width: 2; }
+.ex-tip {
+  position: absolute; top: 0; transform: translateX(-50%); pointer-events: none; white-space: nowrap; z-index: 2;
+  background: var(--bg-raised); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px;
+  font-size: 12px; line-height: 1.4; box-shadow: 0 4px 16px rgba(0,0,0,.18);
+}
+.ex-caption { font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin: var(--space-3) 0 var(--space-2); }
+.ex-empty { font-size: 13px; color: var(--text-secondary); padding: var(--space-4) 0; }
+.ex-table { max-height: 360px; overflow: auto; }
+.ex-hbars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ex-hbars li { display: grid; grid-template-columns: minmax(90px, 140px) 1fr 64px; align-items: center; gap: var(--space-2); font-size: 13px; }
+.ex-hbar-label { color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-hbar-track { position: relative; height: 12px; background: var(--bg-sunken); border-radius: 6px; }
+.ex-hbar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; }
+.ex-hbar-base { position: absolute; top: -3px; bottom: -3px; width: 0; border-left: 2px dashed var(--text-secondary); }
+.ex-hbar-value { text-align: right; font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
+@media (max-width: 720px) {
+  .ex-grid2 { grid-template-columns: 1fr; }
+  .ex-card { padding: var(--space-3); }
+}

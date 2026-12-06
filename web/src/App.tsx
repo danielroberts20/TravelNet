@@ -1,12 +1,14 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { useEffect } from 'react';
+import { useEffect, lazy, Suspense } from 'react';
 import Layout from './components/Layout';
 import Home from './pages/Home';
 import About from './pages/About';
 import Journey from './pages/Journey';
-import Explorer from './pages/Explorer';
 import ML from './pages/ML';
 import Trevor from './pages/Trevor';
+
+// The Explorer carries its charts and data; load it only when visited.
+const Explorer = lazy(() => import('./pages/Explorer'));
 
 function ScrollToTop() {
   const { pathname, hash } = useLocation();
@@ -27,7 +29,7 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/about" element={<About />} />
           <Route path="/journey" element={<Journey />} />
-          <Route path="/explorer" element={<Explorer />} />
+          <Route path="/explorer" element={<Suspense fallback={<p className="ex-status" role="status">Loading the Explorer…</p>}><Explorer /></Suspense>} />
           <Route path="/ml" element={<ML />} />
           {/* The old AI Features page was merged into ML & AI; keep its links working. */}
           <Route path="/ai" element={<Navigate to="/ml#roadmap" replace />} />
