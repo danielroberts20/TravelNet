@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "check:public": "node scripts/check_public.mjs src",
-    "check:dist": "node scripts/check_public.mjs dist"
+    "check:dist": "node scripts/check_public.mjs dist",
+    "test": "node --test tests/"
   },
   "dependencies": {
     "@deck.gl/core": "^9.0.0",

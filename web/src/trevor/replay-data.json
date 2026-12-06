@@ -1,0 +1,76 @@
+{
+  "_source": "Invented. Adapted from CANNED_ANSWERS and INTERVIEW_QUESTIONS in TravelNet-Dashboard demo/upstream.py (the public demo's canned Trevor). Exampleland, Example City and Sample Harbour are made up; no real data belongs in this file.",
+  "conversations": [
+    {
+      "id": "feelings",
+      "label": "How have I been feeling?",
+      "tag": "journal + mood",
+      "question": "How have I been feeling lately?",
+      "reply": "Mostly good. The mood check-ins have been pleasant, and the journal is upbeat:\n\n- *Settled into Example City*: a slow morning and a long walk by the water.\n- *Left Example City by road*: tired but happy.\n\nThe lowest point was the travel day, which is usual.",
+      "steps": [
+        { "tool": "search_journal", "what": "how I felt", "result": "2 entries" },
+        { "tool": "query_db", "what": "SELECT valence FROM state_of_mind ORDER BY start_ts DESC LIMIT 10", "result": "5 rows" }
+      ],
+      "sources": [
+        { "kind": "journal", "label": "Journal · the first day in Example City" },
+        { "kind": "doc", "label": "How Trevor reads the journal", "url": "https://docs.travelnet.dev/trevor/guides/journal-features/" }
+      ],
+      "figure": null
+    },
+    {
+      "id": "chart",
+      "label": "Chart my spending per week",
+      "tag": "chart",
+      "question": "Can you chart my spending per week?",
+      "reply": "Here is the weekly spending. **Week 5** was the most expensive (a ferry and two dinners out); week 6 was the cheapest.\n\nThe chart is drawn from a database query; open *How Trevor answered* to see it.",
+      "steps": [
+        { "tool": "create_figure", "what": "bar chart: Spending per week · SELECT week, SUM(amount) AS total FROM transactions GROUP BY week", "result": "8 points" }
+      ],
+      "sources": [],
+      "figure": {
+        "title": "Spending per week (GBP, invented)",
+        "x": "Week",
+        "y": "GBP",
+        "points": [
+          { "x": "Wk 1", "y": 52.4 }, { "x": "Wk 2", "y": 38.9 }, { "x": "Wk 3", "y": 61.2 }, { "x": "Wk 4", "y": 44.0 },
+          { "x": "Wk 5", "y": 70.5 }, { "x": "Wk 6", "y": 33.1 }, { "x": "Wk 7", "y": 48.7 }, { "x": "Wk 8", "y": 57.3 }
+        ]
+      }
+    },
+    {
+      "id": "places",
+      "label": "Where have I spent the most time?",
+      "tag": "places",
+      "question": "Where have I spent the most time?",
+      "reply": "Time spent at each place so far:\n\n| Place | Visits | Hours |\n|---|---:|---:|\n| Example City | 3 | 41.5 |\n| Sample Harbour | 2 | 22.0 |\n| Midway Point | 1 | 1.5 |\n\nMost of the trip so far has been in **Example City**.",
+      "steps": [
+        { "tool": "query_db", "what": "SELECT label, COUNT(*) AS visits, SUM(duration_mins)/60.0 AS hours FROM place_visits_cleaned JOIN known_places … GROUP BY label ORDER BY hours DESC", "result": "3 rows" }
+      ],
+      "sources": [],
+      "figure": null
+    },
+    {
+      "id": "photos",
+      "label": "Find my photos by the water",
+      "tag": "photos",
+      "question": "Find my photos by the water.",
+      "reply": "One photo matches: a day by the water in Sample Harbour. Trevor searches the short descriptions written for each photo, and only ever sees photos the owner has not hidden.",
+      "steps": [
+        { "tool": "search_photos", "what": "by the water", "result": "1 photo" }
+      ],
+      "sources": [
+        { "kind": "photo", "label": "Photo · Sample Harbour (placeholder)" }
+      ],
+      "figure": null
+    }
+  ],
+  "interview": {
+    "day": "a day in Sample Harbour",
+    "turns": [
+      { "trevor": "I can see two stops and one purchase that day. What was the best part of it?", "you": "The walk along the harbour in the morning, before it got busy." },
+      { "trevor": "Was there anything you ate or bought that you'd want to remember?", "you": "Fish and chips on the pier. Overpriced, worth it." },
+      { "trevor": "And how were you feeling by the evening?", "you": "Tired, in a good way. Early night." }
+    ],
+    "draft": "Walked the harbour first thing, before the crowds, and had the water almost to myself. Fish and chips on the pier for lunch: overpriced, worth it. By the evening I was tired in the good way, and had an early night."
+  }
+}

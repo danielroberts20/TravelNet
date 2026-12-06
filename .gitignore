@@ -37,3 +37,8 @@ server/__init__.py
 AUDIT.md
 AUDIT_*.md
 docs-draft/
+
+# Public website build output and dependencies
+web/node_modules/
+web/node_modules
+web/dist/

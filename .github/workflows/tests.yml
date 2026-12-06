@@ -49,6 +49,9 @@ jobs:
       - name: Public-text check (source)
         run: npm run check:public
 
+      - name: Unit tests (pure helpers)
+        run: npm test
+
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
