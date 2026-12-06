@@ -197,6 +197,8 @@ services:
       - /home/dan/.config/travelnet-compute:/run/secrets/compute:ro
       # index-docs-for-trevor: the private docs checkout, read-only. Only its public edition is built and sent.
       - /home/dan/services/DOCS/site:/docs-src:ro
+      # push-public-stats: the itinerary, read-only (trip status, current leg and day count in the pushed file).
+      - /home/dan/services/TravelNet/travel.yml:/travel.yml:ro
     restart: unless-stopped
     depends_on:
       ingest:
