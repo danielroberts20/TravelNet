@@ -21,7 +21,7 @@ ExecStart=/usr/bin/docker run \
   --name prefect-server \
   --network travelnet \
   --env-file /etc/prefect-server.env \
-  -e PREFECT_UI_API_URL=http://travelnet.tail186ff8.ts.net:4200/api \
+  -e PREFECT_UI_API_URL=http://<pi-tailnet-hostname>:4200/api \
   -e PREFECT_HOME=/prefect \
   -e PREFECT_SQLALCHEMY_POOL_SIZE=5 \
   -e PREFECT_SQLALCHEMY_MAX_OVERFLOW=0 \

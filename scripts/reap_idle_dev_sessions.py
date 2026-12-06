@@ -28,7 +28,7 @@ Safety:
   * --dry-run reports (once per session) what it WOULD stop and kills nothing
 
 Meant to run every 30 minutes from a systemd user timer; see
-docs/drafts/dev-session-reaper.{service,timer}.
+scripts/systemd/dev-session-reaper.{service,timer}.
 """
 
 from __future__ import annotations
