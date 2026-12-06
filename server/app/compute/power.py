@@ -225,7 +225,13 @@ def plan_notifications(row: Optional[dict], now: datetime, *, pc_reachable: Opti
             once(f"soon:{fmt(deadline)}", "💻 PC shuts down soon",
                  f"The power guard turns the PC off in about {mins} min ({reason}). "
                  "To keep it on, POST /compute/lease with the hours needed.")
-        if now - deadline > timedelta(minutes=OVERDUE_MINUTES) and hb.get("situation") != "person_signed_in":
+        # Not overdue if the guard's latest report says it shut the PC down (in a mode where it acts; in shadow mode
+        # "shutdown" only means "would"), or TravelNet cannot reach the PC: the report stays "fresh" for
+        # HEARTBEAT_FRESH_MINUTES after the shutdown, longer than OVERDUE_MINUTES past a deadline the guard met on its
+        # next 10-minute run (a false "still on" push on 2026-12-06).
+        shut_down = (hb.get("action") == "shutdown" and acts) or pc_reachable is False
+        if (now - deadline > timedelta(minutes=OVERDUE_MINUTES) and hb.get("situation") != "person_signed_in"
+                and not shut_down):
             if acts:
                 once(f"overdue:{fmt(deadline)}", "💻 PC still on past its deadline",
                      f"The power guard should have shut the PC down at {fmt(deadline)} ({reason}). Check the guard.")
