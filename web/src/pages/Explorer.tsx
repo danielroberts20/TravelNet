@@ -2,6 +2,7 @@ import { useStats, fmt, fmtDate } from '../hooks/useStats';
 import { useReveal } from '../hooks/useReveal';
 import { DEMO_URL } from '../data/travel';
 import DocsLink from '../components/DocsLink';
+import ExplorerViews from '../explorer/ExplorerViews';
 import StatusTag from '../components/StatusTag';
 
 const STREAMS = [
@@ -47,11 +48,11 @@ const STREAMS = [
   },
 ];
 
-const VIEWS = [
-  { title: 'Where the days went', text: 'Time per country and per kind of place, distance travelled, and how the pace of the trip changes over time.' },
-  { title: 'What it costs', text: 'Spending by category and country in one currency: the real cost of living on the road, leg by leg.' },
-  { title: 'Body and routine', text: 'Sleep, steps and heart rate across the trip, with each move between countries marked.' },
-  { title: 'How it all relates', text: 'The correlation matrix on this site: which daily measures move together, day by day.' },
+const STILL_TO_COME = [
+  { title: 'The trip at a glance', text: 'A world map with the countries shaded by days spent, and the order of the legs.' },
+  { title: 'How it relates', text: 'The correlation matrix for the public measures: which ones move together, week in, week out.' },
+  { title: 'A day up close', text: 'One invented day in detail: a GPS track, stays and visits, steps by hour, spending and weather.' },
+  { title: 'Mood and heart', text: 'Weekly mood and resting heart rate, on invented data until the end-of-trip dataset.' },
 ];
 
 export default function Explorer() {
@@ -69,15 +70,23 @@ export default function Explorer() {
             <span className="accent-teal">Built to be explored.</span>
           </h1>
           <p className="section-subtitle reveal">
-            This is where the trip&apos;s data becomes interactive: maps, timelines and comparisons across every
-            stream. The pages open in stages. A cleaned public dataset follows towards the end of the trip; until
-            then, views use coarse real totals (per country or per week) where they reveal nothing precise, and
-            invented data for the rest. Each view says which.
+            Weekly figures from the trip so far: how active I&apos;ve been, how much ground I&apos;ve covered, what it
+            costs and what the weather did. They come from a file the platform publishes every day: whole weeks only,
+            at least a week behind, countries but never cities, and no amounts of money. More views open in stages; a
+            cleaned public dataset follows towards the end of the trip. Every chart says whether it shows real or
+            invented data.
           </p>
           <p className="reveal" style={{ marginTop: 'var(--space-4)', display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap', alignItems: 'center' }}>
-            <StatusTag status="planned" />
-            <DocsLink to="privacy">What will and will not be public</DocsLink>
+            <StatusTag status="built" />
+            <DocsLink to="privacy">What is and is not public</DocsLink>
           </p>
+        </div>
+      </section>
+
+      {/* The views */}
+      <section id="views" style={{ paddingTop: 0 }}>
+        <div className="section-inner">
+          <ExplorerViews />
         </div>
       </section>
 
@@ -116,10 +125,10 @@ export default function Explorer() {
       {/* What the Explorer will show */}
       <section>
         <div className="section-inner">
-          <p className="section-eyebrow reveal">Coming to this page</p>
-          <h2 className="section-title reveal">Questions you will be able to ask.</h2>
+          <p className="section-eyebrow reveal">Still to come</p>
+          <h2 className="section-title reveal">The next views.</h2>
           <div className="journey-build-grid" style={{ marginTop: 'var(--space-5)' }}>
-            {VIEWS.map(v => (
+            {STILL_TO_COME.map(v => (
               <div key={v.title} className="journey-build-card journey-build-card--future reveal">
                 <div className="journey-build-card-top">
                   <span className="journey-build-title">{v.title}</span>
@@ -132,7 +141,7 @@ export default function Explorer() {
           <p style={{ marginTop: 'var(--space-5)' }} className="reveal">
             Want to see the shape of it now? The{' '}
             <a className="docs-link" href={DEMO_URL} target="_blank" rel="noopener">console demo<span aria-hidden="true"> →</span></a>{' '}
-            shows the private maps and charts on invented data.
+            shows the private console's maps and charts on invented data.
           </p>
         </div>
       </section>

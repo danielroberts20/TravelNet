@@ -7,12 +7,12 @@ import DocsLink from '../components/DocsLink';
 import StatusTag, { type Status } from '../components/StatusTag';
 
 /* What the Explorer will let a visitor dig into: the flagship of the site. */
-const EXPLORE = [
-  { icon: '🗺️', accent: 'teal',   title: 'Movement and places', text: 'Where the days went: routes, stays and visits, time per country, how far and how fast.' },
-  { icon: '❤️', accent: 'red',    title: 'Health and sleep',    text: 'Steps, heart rate, sleep and workouts from a smartwatch, and how they change with each move.' },
-  { icon: '💳', accent: 'orange', title: 'Spending',            text: 'Daily spending in one currency, by category and country: what life actually costs on the road.' },
-  { icon: '🌤️', accent: 'blue',   title: 'Weather and context', text: 'Daily weather for wherever the trip is, joined to everything else.' },
-  { icon: '🔗', accent: 'purple', title: 'How it all relates',  text: 'Which habits move together, day by day, measured against each day’s own baseline.' },
+const EXPLORE: { icon: string; accent: string; title: string; text: string; status: Status }[] = [
+  { icon: '🗺️', accent: 'teal',   title: 'On the move',         status: 'built',   text: 'Ground covered each week, new places and travel days, shaded by country. A world map is next.' },
+  { icon: '❤️', accent: 'red',    title: 'Weekly rhythm',       status: 'built',   text: 'Steps, distance, active energy and sleep from a smartwatch, week by week, and how they shift with each move.' },
+  { icon: '💳', accent: 'orange', title: 'What it costs',       status: 'built',   text: 'A spending index by week and by country, and where the money goes. Comparisons only, never amounts.' },
+  { icon: '🌤️', accent: 'blue',   title: 'Weather on the road', status: 'built',   text: 'Temperature and rain for wherever the trip was, week by week.' },
+  { icon: '🔗', accent: 'purple', title: 'How it all relates',  status: 'planned', text: 'Which habits move together, day by day, measured against each day\u2019s own baseline.' },
 ];
 
 /* The parts of the platform that exist today. */
@@ -146,8 +146,9 @@ export default function Home() {
           <p className="section-eyebrow reveal">Explore</p>
           <h2 className="section-title reveal">Dig into the trip.</h2>
           <p className="section-subtitle reveal">
-            The heart of this site: interactive pages over the trip&apos;s data. They open in stages as the public
-            dataset is prepared. Until then, views use coarse real totals or invented data, and say which.
+            The heart of this site: interactive pages over the trip&apos;s data, from weekly figures published every
+            day. More views open in stages as the public dataset is prepared, and every chart says whether it shows
+            real or invented data.
           </p>
 
           <div className="feature-grid">
@@ -157,7 +158,7 @@ export default function Home() {
                 <h3 className="feature-title">{item.title}</h3>
                 <p className="feature-desc">{item.text}</p>
                 <div className="card-links">
-                  <StatusTag status="planned" />
+                  <StatusTag status={item.status} />
                   <Link to="/explorer" className="docs-link">Explorer<span aria-hidden="true"> →</span></Link>
                 </div>
               </div>
