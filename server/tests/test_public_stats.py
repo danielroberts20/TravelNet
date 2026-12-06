@@ -26,7 +26,9 @@ Covers get_countries_visited():
   - total = full + stopover
 """
 
+import re
 from datetime import date
+from pathlib import Path
 import pytest
 from unittest.mock import patch
 
@@ -294,3 +296,29 @@ class TestGetCountriesVisited:
         with _patch_today(today):
             result = get_countries_visited(data)
         assert result["total"] == 1
+
+
+# ---------------------------------------------------------------------------
+# The daily push-public-stats flow runs in the Prefect worker, not the API. Both
+# containers must see the itinerary at /travel.yml, or the pushed file says
+# "pre_departure" while the live route says "travelling" (found 2026-12-06).
+# ---------------------------------------------------------------------------
+
+def _service_block(compose: str, name: str) -> str:
+    start = compose.index(f"\n  {name}:\n")
+    rest = compose[start + 1:]
+    nxt = re.search(r"\n  [a-z][\w-]*:\n", rest[len(name) + 4:])
+    return rest if nxt is None else rest[: len(name) + 4 + nxt.start()]
+
+
+def test_stats_reads_travel_yml_at_container_root():
+    # /app/public/stats.py inside both containers: five parents up is "/".
+    from pathlib import PurePosixPath
+    assert PurePosixPath("/app/public/stats.py").parent.parent.parent.parent.parent / "travel.yml" == PurePosixPath("/travel.yml")
+
+
+def test_api_and_worker_both_mount_travel_yml():
+    compose = (Path(__file__).resolve().parents[1] / "docker-compose.yml").read_text()
+    mount = re.compile(r"^\s*- \S*/travel\.yml:/travel\.yml(:r[ow])?\s*$", re.M)
+    assert mount.search(_service_block(compose, "ingest")), "API container must mount travel.yml"
+    assert mount.search(_service_block(compose, "prefect-worker")), "worker must mount travel.yml (push-public-stats)"
