@@ -1,13 +1,18 @@
 {
-  "status": "pre_departure",
-  "days_travelling": 0,
-  "countries_visited": 0,
-  "stopover_countries": 0,
-  "total_countries": 0,
-  "current_leg": null,
-  "gps_points": 632913,
-  "health_records": 112217,
+  "status": "travelling",
+  "days_travelling": 178,
+  "countries_visited": 2,
+  "stopover_countries": 1,
+  "total_countries": 3,
+  "current_leg": {
+    "id": "australia",
+    "name": "Australia",
+    "emoji": "🇦🇺",
+    "stopover": false
+  },
+  "gps_points": 636482,
+  "health_records": 112596,
   "transactions": 1203,
-  "last_synced": "2026-12-05T17:20:35Z",
-  "generated_at": "2026-12-05T20:00:12Z"
+  "last_synced": "2026-12-06T10:05:49Z",
+  "generated_at": "2026-12-06T10:09:55Z"
 }
