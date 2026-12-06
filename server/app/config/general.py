@@ -234,6 +234,13 @@ PUBLIC_LOCATION_HISTORY_MAX_DAYS = editable(
     group="Location"
 )(31)
 
+PUBLIC_EXPLORER_PUSH = editable(
+    "PUBLIC_EXPLORER_PUSH",
+    "Publish the public website's Explorer file. Off (shadow): build-public-explorer builds and checks the file and "
+    "writes it to the data folder only. On: it also commits it to the public repo, where GitHub Pages serves it.",
+    group="Location"
+)(False)
+
 
 # ---------------------------------------------------------------------------
 # Weather

@@ -91,6 +91,9 @@ SCHEDULE_CONFIGS = {
     # host health monitor's quarter-hour ticks)
     "compute-feature-correlations":     ("40 9 * * *",              "Daily: feature correlations for the Dashboard's ML page"),
 
+    # Public website Explorer file (after the correlations; :50 avoids the health monitor's ticks)
+    "build-public-explorer":            ("50 9 * * *",              "Daily: build and check the public Explorer file (weekly aggregates); push it when PUBLIC_EXPLORER_PUSH is on"),
+
     # Compute PC power guard (minutes clear of the health monitor's quarter-hour ticks)
     "check-compute-power":              ("7,22,37,52 * * * *",      "Every 15 min: push when the PC's power guard is silent, or the PC nears or passes its deadline"),
 
