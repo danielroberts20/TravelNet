@@ -41,7 +41,7 @@ def require_upload_token(authorization: str = Header(None)) -> None:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Server misconfiguration: UPLOAD_TOKEN is not set",
         )
-    if not authorization or authorization != f"Bearer {settings.upload_token}":
+    if not _bearer_matches(authorization, settings.upload_token):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Unauthorized",
@@ -91,13 +91,12 @@ def require_compute_token(authorization: str = Header(None)) -> None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
 
 
-def require_watchdog_token(authorization: str = Header(...)) -> None:
-    if settings.watchdog_token:
-        if not authorization or authorization != f"Bearer {settings.watchdog_token}":
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Unauthorized",
-            )
+def require_watchdog_token(authorization: str = Header(None)) -> None:
+    """The Watchdog's heartbeat. Fails closed: without WATCHDOG_TOKEN every request is refused (it used to allow all)."""
+    if not settings.watchdog_token:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="WATCHDOG_TOKEN is not set")
+    if not _bearer_matches(authorization, settings.watchdog_token):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
 
 def verify_overland_token(authorization: str = Header(...)) -> None:
     """FastAPI dependency: enforce the OVERLAND_TOKEN bearer check.
@@ -105,8 +104,10 @@ def verify_overland_token(authorization: str = Header(...)) -> None:
     Used exclusively on Overland GPS app endpoints.  Raises HTTP 401 if the
     Authorization header is missing or does not match the expected token.
     """
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or token != settings.overland_token:
+    scheme, _, token = (authorization or "").partition(" ")
+    expected = settings.overland_token or ""
+    # Fail closed on an empty OVERLAND_TOKEN (an empty bearer would otherwise match); compare in constant time.
+    if scheme.lower() != "bearer" or not expected or not hmac.compare_digest(token.encode(), expected.encode()):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing bearer token",

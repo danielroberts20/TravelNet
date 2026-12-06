@@ -109,3 +109,41 @@ class TestVerifyOverlandToken:
         """Scheme matching is case-insensitive (bearer vs Bearer)."""
         with patch("auth.settings", _settings(overland_token="gps-token")):
             verify_overland_token(authorization="bearer gps-token")  # no exception
+
+
+# ---- remediation 3.1: constant-time comparisons, fail closed (2026-12-06) -----------------------------------------
+
+import auth as _auth
+
+
+def test_token_checks_use_constant_time_comparison():
+    """No token check compares with != or == any more (timing leak)."""
+    src = open(_auth.__file__).read()
+    assert "authorization != " not in src and "token != settings" not in src
+    assert src.count("compare_digest") >= 3
+
+
+def test_watchdog_token_fails_closed_when_unset():
+    s = MagicMock(watchdog_token="")
+    with patch("auth.settings", s):
+        with pytest.raises(HTTPException) as e:
+            _auth.require_watchdog_token("Bearer anything")
+    assert e.value.status_code == 503
+
+
+def test_watchdog_token_accepts_the_right_bearer_only():
+    s = MagicMock(watchdog_token="w-secret")
+    with patch("auth.settings", s):
+        _auth.require_watchdog_token("Bearer w-secret")
+        for bad in ("Bearer nope", "w-secret", None, ""):
+            with pytest.raises(HTTPException) as e:
+                _auth.require_watchdog_token(bad)
+            assert e.value.status_code == 401
+
+
+def test_overland_fails_closed_on_an_empty_token():
+    """An empty OVERLAND_TOKEN used to accept a bare 'Bearer ' header."""
+    with patch("auth.settings", _settings(overland_token="")):
+        for header in ("Bearer ", "Bearer x"):
+            with pytest.raises(HTTPException):
+                verify_overland_token(header)
