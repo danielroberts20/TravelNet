@@ -137,6 +137,27 @@ def test_overdue_live_and_shadow_would_have():
         ["💻 Power guard (shadow): would shut down"]
 
 
+def test_no_overdue_after_the_guard_shut_the_pc_down():
+    """2026-12-06: the guard met a 06:02 deadline at its 06:06 run (action=shutdown, PC off at 06:07). That report
+    stayed fresh for 20 minutes, so at 06:23 the overdue rule pushed "still on past its deadline" for a PC that was off."""
+    conn = mem_db()
+    deadline = T0
+    reported = deadline + timedelta(minutes=4)
+    row = hb_row(conn, reported, deadline="2026-12-04T09:00:00Z", reason="grace", action="shutdown")
+    titles, notified = pushes(row, reported)
+    assert titles == ["💻 PC turned off by the power guard"]
+    power.save_notified(conn, row["id"], notified)
+    later = deadline + timedelta(minutes=21)            # past OVERDUE_MINUTES, report still fresh
+    assert pushes(power.latest(conn), later)[0] == []
+    assert pushes(power.latest(conn), later, pc_reachable=None)[0] == []
+
+
+def test_no_overdue_when_the_pc_cannot_be_reached():
+    conn = mem_db()
+    now = T0 + timedelta(minutes=30)
+    assert pushes(hb_row(conn, now - timedelta(minutes=5), deadline="2026-12-04T09:00:00Z"), now, pc_reachable=False)[0] == []
+
+
 def test_no_overdue_while_a_person_is_signed_in():
     conn = mem_db()
     now = T0 + timedelta(minutes=30)
