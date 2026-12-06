@@ -8,7 +8,7 @@ build_public_explorer() turns the database into coarse aggregates that are safe 
   - a domain's weekly values only when the week has at least PUBLIC_EXPLORER_MIN_DAYS complete days of it;
   - countries as ISO codes, never a region, city, place or coordinate;
   - health: steps, distance, active energy and sleep hours only;
-  - spending as an index (the average published day = 100) and category shares, never an amount;
+  - spending as an index (the average published day = 100) and shares of categorised spending, never an amount;
   - correlation coefficients only between public features.
 
 validate_public_explorer() is the backstop: an allow-list of every key and a check of every value. The flow
@@ -46,8 +46,10 @@ PUBLIC_CORR_FEATURES = frozenset({
     "temp_avg_c", "precipitation_mm", "uv_index_max", "sunshine_duration_s", "relative_humidity_avg_pct",
 })
 
-# Transaction categories folded into a short public list. Anything not named here (transfers, income, cash,
-# friends and family, gifts, healthcare, ...) counts as "Other".
+# Transaction categories folded into a short public list. Categories in SHARE_EXCLUDED are not spending by category
+# (money moved, cash taken out) or not categorised yet, so they are left out of the shares; categorised_pct says how
+# much of the spending the shares cover. Anything else not named here (friends and family, gifts, healthcare,
+# miscellaneous, ...) counts as "Other".
 CATEGORY_FOLD = {
     "Food & Dining": "Eating out",
     "Groceries": "Groceries",
@@ -60,10 +62,11 @@ CATEGORY_FOLD = {
     "Personal Care": "Shopping",
 }
 PUBLIC_CATEGORIES = frozenset(set(CATEGORY_FOLD.values()) | {"Other"})
+SHARE_EXCLUDED = frozenset({"", "Transfers", "Cash Withdrawal", "Income"})
 
 _ROUND = {  # field -> step
     "steps": 100, "distance_km": 0.1, "active_energy_kcal": 10, "sleep_hours": 0.1,
-    "distinct_places": 0.1, "movement_entropy": 0.01, "temp_avg_c": 0.1, "precipitation_mm": 0.1,
+    "cells_a_day": 1, "movement_entropy": 0.01, "temp_avg_c": 0.1, "precipitation_mm": 0.1,
 }
 
 
@@ -128,7 +131,9 @@ def _week_record(monday: date, days: list[dict]) -> dict:
         "active_energy_kcal": h("active_energy_kcal"),
         "sleep_hours": (_round(_mean([d["sleep_hours"] for d in sleep_days]), 0.1)
                         if len(sleep_days) >= MIN_DAYS else None),
-        "distinct_places": loc("distinct_places"),
+        # distinct_places counts distinct ~111 m grid cells a day (location_unified.place_id), not named places.
+        "cells_a_day": (_round(_mean([d["distinct_places"] for d in location]), _ROUND["cells_a_day"])
+                        if len(location) >= MIN_DAYS else None),
         "new_places": (sum(d["new_places_visited"] or 0 for d in location) if len(location) >= MIN_DAYS else None),
         "travel_days": (sum(1 for d in location if d["was_in_transit"]) if len(location) >= MIN_DAYS else None),
         "movement_entropy": loc("movement_entropy"),
@@ -179,9 +184,12 @@ def _countries(by_week: dict[date, list[dict]], base: float | None) -> list[dict
     return out
 
 
-def _categories(conn: sqlite3.Connection, spend_days: list[dict]) -> list[dict]:
-    """Share of spending by folded category over the published spend-complete days (percent, whole numbers)."""
+def _categories(conn: sqlite3.Connection, spend_days: list[dict]) -> tuple[list[dict], Optional[int]]:
+    """Shares of categorised spending by folded category over the published spend-complete days (whole percent),
+    and the share of all spending those categories cover. Transfers, cash withdrawals, income and uncategorised
+    spending are left out of the shares."""
     totals: Counter = Counter()
+    everything = 0.0
     for d in spend_days:
         rows = conn.execute(
             "SELECT category, SUM(ABS(amount_gbp)) FROM transactions "
@@ -190,11 +198,15 @@ def _categories(conn: sqlite3.Connection, spend_days: list[dict]) -> list[dict]:
             (d["utc_start"], d["utc_end"]),
         ).fetchall()
         for category, total in rows:
-            totals[CATEGORY_FOLD.get(category or "", "Other")] += total or 0
+            everything += total or 0
+            if (category or "") in SHARE_EXCLUDED:
+                continue
+            totals[CATEGORY_FOLD.get(category, "Other")] += total or 0
     grand = sum(totals.values())
     if not grand:
-        return []
-    return [{"category": c, "share_pct": int(round(100 * v / grand))} for c, v in totals.most_common()]
+        return [], None
+    shares = [{"category": c, "share_pct": int(round(100 * v / grand))} for c, v in totals.most_common()]
+    return shares, int(round(100 * grand / everything))
 
 
 def _correlations(conn: sqlite3.Connection) -> list[dict]:
@@ -244,6 +256,7 @@ def build_public_explorer(conn: sqlite3.Connection, today: date, travel: dict, n
     days = load_days(conn)
     weeks, by_week = _published_weeks(days, today)
     base, spend_days = _apply_spend_index(weeks, by_week)
+    categories, categorised_pct = _categories(conn, spend_days)
     through = date.fromisoformat(weeks[-1]["week_start"]) if weeks else None
     return {
         "schema": SCHEMA_VERSION,
@@ -251,7 +264,8 @@ def build_public_explorer(conn: sqlite3.Connection, today: date, travel: dict, n
         "through_week": through.isoformat() if through else None,
         "weeks": weeks,
         "countries": _countries(by_week, base),
-        "categories": _categories(conn, spend_days),
+        "categories": categories,
+        "categorised_pct": categorised_pct,
         "correlations": _correlations(conn),
         "legs": _legs(travel, through),
     }
@@ -261,13 +275,14 @@ def build_public_explorer(conn: sqlite3.Connection, today: date, travel: dict, n
 # Validator: the allow-list. Anything not described here fails.
 # ---------------------------------------------------------------------------
 
-_TOP = {"schema", "generated_at", "through_week", "weeks", "countries", "categories", "correlations", "legs"}
-_WEEK_NUMBERS = {"steps", "distance_km", "active_energy_kcal", "sleep_hours", "distinct_places", "new_places",
+_TOP = {"schema", "generated_at", "through_week", "weeks", "countries", "categories", "categorised_pct",
+        "correlations", "legs"}
+_WEEK_NUMBERS = {"steps", "distance_km", "active_energy_kcal", "sleep_hours", "cells_a_day", "new_places",
                  "travel_days", "movement_entropy", "spend_index", "temp_avg_c", "precipitation_mm"}
 _WEEK_COUNTS = {"days", "health_days", "location_days", "spend_days", "weather_days"}
 _WEEK_KEYS = {"week_start", "country_code"} | _WEEK_NUMBERS | _WEEK_COUNTS
 _DOMAIN_OF = {"steps": "health_days", "distance_km": "health_days", "active_energy_kcal": "health_days",
-              "sleep_hours": "health_days", "distinct_places": "location_days", "new_places": "location_days",
+              "sleep_hours": "health_days", "cells_a_day": "location_days", "new_places": "location_days",
               "travel_days": "location_days", "movement_entropy": "location_days", "spend_index": "spend_days",
               "temp_avg_c": "weather_days", "precipitation_mm": "weather_days"}
 _COUNTRY = re.compile(r"^[A-Z]{2}$")
@@ -333,6 +348,9 @@ def validate_public_explorer(doc: Any, today: date) -> list[str]:
         if c["spend_index"] is not None and not isinstance(c["spend_index"], int):
             p.append(f"countries[{i}]: spend_index must be a whole number")
 
+    cp = doc.get("categorised_pct")
+    if cp is not None and not (isinstance(cp, int) and not isinstance(cp, bool) and 0 <= cp <= 100):
+        p.append("categorised_pct out of range")
     for i, c in enumerate(doc.get("categories") or []):
         if not isinstance(c, dict) or set(c) != {"category", "share_pct"}:
             p.append(f"categories[{i}]: keys do not match the allow-list"); continue

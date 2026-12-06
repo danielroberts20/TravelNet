@@ -91,6 +91,7 @@ def test_weekly_means_are_rounded():
     assert wk["steps"] == 10_000 and wk["distance_km"] == 7.5 and wk["active_energy_kcal"] == 510
     assert wk["sleep_hours"] == 7.2 and wk["temp_avg_c"] == 21.3 and wk["movement_entropy"] == 1.23
     assert wk["new_places"] == 7 and wk["travel_days"] == 0 and wk["days"] == 7
+    assert wk["cells_a_day"] == 3 and "distinct_places" not in wk     # 111 m cells, named as such
     assert wk["country_code"] == "AU"
 
 
@@ -138,14 +139,36 @@ def test_categories_are_folded_shares_of_spending_only():
     txns = [
         ("Groceries", -60, 0, 0, "COMPLETED", "2026-03-03T10:00:00Z"),
         ("Food & Dining", -30, 0, 0, None, "2026-03-04T10:00:00Z"),
-        ("Transfers", -10, 0, 0, "COMPLETED", "2026-03-05T10:00:00Z"),        # folded into Other
+        ("Transfers", -10, 0, 0, "COMPLETED", "2026-03-05T10:00:00Z"),        # not spending by category: left out
+        ("Friends & Family", -10, 0, 0, "COMPLETED", "2026-03-05T10:30:00Z"), # folded into Other
         ("Income", 500, 0, 0, "COMPLETED", "2026-03-05T11:00:00Z"),           # not spending
         ("Shopping", -99, 1, 0, "COMPLETED", "2026-03-05T12:00:00Z"),         # internal: left out
         ("Shopping", -99, 0, 0, "REVERTED", "2026-03-05T13:00:00Z"),          # failed: left out
         ("Groceries", -99, 0, 0, "COMPLETED", "2026-03-27T10:00:00Z"),        # too recent: left out
     ]
-    cats = {c["category"]: c["share_pct"] for c in _build(_db(_weeks(date(2026, 3, 2), 1), txns=txns))["categories"]}
+    doc = _build(_db(_weeks(date(2026, 3, 2), 1), txns=txns))
+    cats = {c["category"]: c["share_pct"] for c in doc["categories"]}
     assert cats == {"Groceries": 60, "Eating out": 30, "Other": 10}
+    assert doc["categorised_pct"] == 91                 # 100 of the 110 spent is categorised spending
+
+
+def test_uncategorised_cash_and_transfers_are_not_shares():
+    txns = [
+        ("Groceries", -50, 0, 0, "COMPLETED", "2026-03-03T10:00:00Z"),
+        (None, -30, 0, 0, "COMPLETED", "2026-03-03T11:00:00Z"),               # not categorised yet
+        ("", -5, 0, 0, "COMPLETED", "2026-03-03T11:30:00Z"),
+        ("Cash Withdrawal", -10, 0, 0, "COMPLETED", "2026-03-04T10:00:00Z"),
+        ("Transfers", -5, 0, 0, "COMPLETED", "2026-03-04T11:00:00Z"),
+    ]
+    doc = _build(_db(_weeks(date(2026, 3, 2), 1), txns=txns))
+    assert doc["categories"] == [{"category": "Groceries", "share_pct": 100}]
+    assert doc["categorised_pct"] == 50
+    assert validate_public_explorer(doc, TODAY) == []
+
+
+def test_nothing_categorised_gives_no_shares():
+    doc = _build(_db(_weeks(date(2026, 3, 2), 1), txns=[(None, -30, 0, 0, "COMPLETED", "2026-03-03T11:00:00Z")]))
+    assert doc["categories"] == [] and doc["categorised_pct"] is None
 
 
 # --------------------------------------------------------------------------- correlations and legs
@@ -206,6 +229,8 @@ def test_a_real_build_validates():
     (lambda d: d["legs"][0].update(name="Flat 3, 12 Example Street"), "unexpected text"),
     (lambda d: d["legs"][0].update(first_week="2026-03-23"), "not a published week"),
     (lambda d: d.update(schema=2), "schema"),
+    (lambda d: d.update(categorised_pct=140), "categorised_pct"),
+    (lambda d: d["weeks"][0].update(distinct_places=3), "allow-list"),
     (lambda d: d["weeks"].extend([dict(d["weeks"][0]) for _ in range(1500)]), "cap"),
 ])
 def test_the_validator_refuses(mutate, expect):
