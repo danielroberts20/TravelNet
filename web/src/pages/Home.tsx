@@ -8,11 +8,11 @@ import StatusTag, { type Status } from '../components/StatusTag';
 
 /* What the Explorer will let a visitor dig into: the flagship of the site. */
 const EXPLORE: { icon: string; accent: string; title: string; text: string; status: Status }[] = [
-  { icon: '🗺️', accent: 'teal',   title: 'On the move',         status: 'built',   text: 'Ground covered each week, new places and travel days, shaded by country. A world map is next.' },
+  { icon: '🗺️', accent: 'teal',   title: 'On the move',         status: 'built',   text: 'A world map of the countries so far, ground covered each week, new places and travel days.' },
   { icon: '❤️', accent: 'red',    title: 'Weekly rhythm',       status: 'built',   text: 'Steps, distance, active energy and sleep from a smartwatch, week by week, and how they shift with each move.' },
   { icon: '💳', accent: 'orange', title: 'What it costs',       status: 'built',   text: 'A spending index by week and by country, and where the money goes. Comparisons only, never amounts.' },
   { icon: '🌤️', accent: 'blue',   title: 'Weather on the road', status: 'built',   text: 'Temperature and rain for wherever the trip was, week by week.' },
-  { icon: '🔗', accent: 'purple', title: 'How it all relates',  status: 'planned', text: 'Which habits move together, day by day, measured against each day\u2019s own baseline.' },
+  { icon: '🔗', accent: 'purple', title: 'How it all relates',  status: 'built',   text: 'Which habits move together, day by day, measured against each day\u2019s own baseline.' },
 ];
 
 /* The parts of the platform that exist today. */

@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { makeInvented } from '../scripts/make_invented.mjs';
+import { makeInvented, makeInventedExtra } from '../scripts/make_invented.mjs';
 
 const committed = JSON.parse(readFileSync(new URL('../src/explorer/invented.json', import.meta.url), 'utf8'));
 
 test('the generator is deterministic and the committed file is current', () => {
   assert.deepEqual(makeInvented(), makeInvented());
   assert.deepEqual(makeInvented(), committed);
+  const extra = JSON.parse(readFileSync(new URL('../src/explorer/invented_extra.json', import.meta.url), 'utf8'));
+  assert.deepEqual(makeInventedExtra(), extra);
 });
 
 test('the invented trip uses only user-assigned country codes', () => {

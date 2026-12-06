@@ -48,12 +48,6 @@ const STREAMS = [
   },
 ];
 
-const STILL_TO_COME = [
-  { title: 'The trip at a glance', text: 'A world map with the countries shaded by days spent, and the order of the legs.' },
-  { title: 'How it relates', text: 'The correlation matrix for the public measures: which ones move together, week in, week out.' },
-  { title: 'A day up close', text: 'One invented day in detail: a GPS track, stays and visits, steps by hour, spending and weather.' },
-  { title: 'Mood and heart', text: 'Weekly mood and resting heart rate, on invented data until the end-of-trip dataset.' },
-];
 
 export default function Explorer() {
   const stats = useStats();
@@ -70,8 +64,8 @@ export default function Explorer() {
             <span className="accent-teal">Built to be explored.</span>
           </h1>
           <p className="section-subtitle reveal">
-            Weekly figures from the trip so far: how active I&apos;ve been, how much ground I&apos;ve covered, what it
-            costs and what the weather did. They come from a file the platform publishes every day: whole weeks only,
+            The trip so far: where it has been, how active I&apos;ve been, how much ground I&apos;ve covered, what it
+            costs, what the weather did and which habits move together. They come from a file the platform publishes every day: whole weeks only,
             at least a week behind, countries but never cities, and no amounts of money. More views open in stages; a
             cleaned public dataset follows towards the end of the trip. Every chart says whether it shows real or
             invented data.
@@ -122,26 +116,16 @@ export default function Explorer() {
         </div>
       </section>
 
-      {/* What the Explorer will show */}
+      {/* What comes next */}
       <section>
         <div className="section-inner">
-          <p className="section-eyebrow reveal">Still to come</p>
-          <h2 className="section-title reveal">The next views.</h2>
-          <div className="journey-build-grid" style={{ marginTop: 'var(--space-5)' }}>
-            {STILL_TO_COME.map(v => (
-              <div key={v.title} className="journey-build-card journey-build-card--future reveal">
-                <div className="journey-build-card-top">
-                  <span className="journey-build-title">{v.title}</span>
-                  <StatusTag status="planned" />
-                </div>
-                <p className="journey-build-text">{v.text}</p>
-              </div>
-            ))}
-          </div>
-          <p style={{ marginTop: 'var(--space-5)' }} className="reveal">
-            Want to see the shape of it now? The{' '}
+          <p className="section-eyebrow reveal">Next</p>
+          <h2 className="section-title reveal">The public dataset.</h2>
+          <p className="section-subtitle reveal">
+            Towards the end of the trip, a cleaned public dataset will replace the invented views above with real
+            detail: days rather than weeks, and the measures that are private today. Until then, the{' '}
             <a className="docs-link" href={DEMO_URL} target="_blank" rel="noopener">console demo<span aria-hidden="true"> →</span></a>{' '}
-            shows the private console's maps and charts on invented data.
+            shows the private console&apos;s maps and charts on invented data.
           </p>
         </div>
       </section>
