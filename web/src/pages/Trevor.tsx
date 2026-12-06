@@ -1,19 +1,6 @@
-import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { TREVOR_REPO, GITHUB_REPO } from '../data/travel';
-
-function useReveal() {
-  useEffect(() => {
-    const els = document.querySelectorAll<HTMLElement>('.reveal');
-    if (!els.length) return;
-    const observer = new IntersectionObserver(
-      entries => entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('visible'); observer.unobserve(e.target); } }),
-      { threshold: 0.1, rootMargin: '0px 0px -40px 0px' },
-    );
-    els.forEach(el => observer.observe(el));
-    return () => observer.disconnect();
-  });
-}
+import { TREVOR_REPO, GITHUB_REPO, DEMO_URL } from '../data/travel';
+import { useReveal } from '../hooks/useReveal';
+import DocsLink from '../components/DocsLink';
 
 const GITHUB_SVG = (
   <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
@@ -22,12 +9,12 @@ const GITHUB_SVG = (
 );
 
 const EXAMPLE_QUERIES = [
-  { q: 'Summarise how I felt during Southeast Asia',           tag: 'journal'       },
-  { q: 'Did my step count drop in weeks I overspent?',        tag: 'cross-stream'  },
-  { q: 'What triggered the spending spike in week 14?',       tag: 'anomaly'       },
-  { q: 'Which country had the highest average mood?',         tag: 'journal + db'  },
-  { q: 'How did my sleep change after leaving Japan?',        tag: 'health'        },
-  { q: 'What was I spending most on when least active?',      tag: 'cross-stream'  },
+  { q: 'How was I feeling in my first month here?',           tag: 'journal + mood' },
+  { q: 'Chart my spending per week',                          tag: 'chart'          },
+  { q: 'Where did I spend the most time?',                    tag: 'places'         },
+  { q: 'Find my photos by the water',                         tag: 'photos'         },
+  { q: 'Did my step count drop in weeks I overspent?',        tag: 'cross-stream'   },
+  { q: 'How does TravelNet back up its data?',                tag: 'docs'           },
 ];
 
 const ARCH_STEPS = [
@@ -35,19 +22,19 @@ const ARCH_STEPS = [
     icon: '💬',
     label: 'search_journal',
     title: 'Journal Search',
-    text: 'Semantic search over Apple Journal entries embedded in a vector store, enriched with GPS, mood, and HealthKit metadata.',
+    text: 'Semantic search over journal entries in a vector store, with time, place and mood attached to each entry.',
   },
   {
     icon: '🗄️',
     label: 'query_db',
     title: 'Structured Query',
-    text: 'Text-to-SQL against TravelNet\'s database — precise answers on spending, steps, sleep, location history, and ML model outputs.',
+    text: 'Read-only SQL against TravelNet\'s database for spending, steps, sleep and places. A guard refuses private tables, and photos are reachable only through a filtered view.',
   },
   {
-    icon: '🔀',
-    label: 'hybrid',
-    title: 'Hybrid Retrieval',
-    text: 'Both tools in a single turn for cross-stream questions. The LLM decides what to call — no hardcoded router.',
+    icon: '📊',
+    label: 'photos · docs · charts',
+    title: 'And three more',
+    text: 'Search photos by their descriptions, search the public documentation, and draw a chart from a query. The model decides what to call, with no hard-coded router.',
   },
 ];
 
@@ -66,7 +53,7 @@ function TechTable({ rows }: { rows: [string, string][] }) {
             fontWeight: 600, whiteSpace: 'nowrap',
           }}>{label}</div>
           <div style={{
-            background: 'var(--surface)', padding: 'var(--space-2) var(--space-4)',
+            background: 'var(--bg-raised)', padding: 'var(--space-2) var(--space-4)',
             fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5,
           }}>{detail}</div>
         </div>
@@ -75,58 +62,14 @@ function TechTable({ rows }: { rows: [string, string][] }) {
   );
 }
 
-function AgentGraph({ lines }: { lines: string }) {
-  return (
-    <div style={{
-      fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-secondary)',
-      background: 'var(--bg-sunken)', borderRadius: 'var(--radius-md)',
-      padding: 'var(--space-4) var(--space-5)', lineHeight: 1.8,
-      overflowX: 'auto', marginTop: 'var(--space-6)', whiteSpace: 'pre',
-    }}>{lines}</div>
-  );
-}
-
-const RAG_CARDS = [
-  {
-    icon: '🔍',
-    label: 'retrieval',
-    title: 'Retrieval',
-    text: 'Journal entries are embedded at ingestion time and stored in a Chroma vector store. When a query arrives, Trevor performs semantic search to retrieve the most relevant entries — matching by meaning, not keywords. Structured data (health, spend, location, weather) is retrieved via SQL tool calls against TravelNet\'s SQLite database.',
-  },
-  {
-    icon: '🔀',
-    label: 'orchestration',
-    title: 'Orchestration',
-    text: 'Trevor\'s LLM decides which tools to call based on the query. For a question about a specific day it might call one SQL tool. For a complex cross-domain question it might call several — or delegate to a specialist sub-agent. The number of steps is not fixed; the model determines the path at runtime.',
-  },
-  {
-    icon: '✦',
-    label: 'generation',
-    title: 'Generation',
-    text: 'Once Trevor has retrieved sufficient context, it generates an answer grounded in the actual data. Responses cite specific dates, amounts, and journal excerpts rather than generalisations. If the data doesn\'t support a confident answer, Trevor says so.',
-  },
-];
-
-const AGENT_DIAGRAM = `User query
-     ↓
-Trevor (orchestrator agent)
-     ├── Semantic search  →  Chroma vector store (journal entries)
-     ├── SQL tools        →  TravelNet SQLite (health, spend, location, weather)
-     └── Sub-agent tools (when deep domain reasoning needed)
-           ├── BudgetAgent   — spending, CoL normalisation, budget trajectory
-           ├── HealthAgent   — HRV, sleep, training load, recovery
-           └── ActivityAgent — movement, location clusters, transport modes
-     ↓
-Synthesised answer grounded in retrieved data`;
-
 const TECH_STACK: [string, string][] = [
-  ['Vector store',       'Chroma (persistent, Docker volume)'],
-  ['Embeddings',         'OpenAI text-embedding-3-small'],
-  ['LLM',               'GPT-4o-mini (swappable — Haiku 3.5 planned)'],
-  ['Framework',         'FastAPI, LangChain tool-calling'],
-  ['Sub-agents',        'LangGraph StateGraph (planned)'],
-  ['Data access',       'Direct SQLite read-only bind mount'],
-  ['Ingestion trigger', 'iOS Shortcut → TravelNet API → Trevor pipeline'],
+  ['Model',          'OpenAI chat completions with tool calling (a provider layer keeps it swappable)'],
+  ['Tools',          'search_journal · query_db · search_photos · search_docs · create_figure'],
+  ['Vector store',   'Chroma, persistent'],
+  ['Embeddings',     'OpenAI text-embedding-3-small'],
+  ['Service',        'FastAPI, in its own container'],
+  ['Data access',    'SQLite opened read-only, with a table-by-table guard, a time limit and a row cap'],
+  ['Journal feed',   'TravelNet pushes each new entry to Trevor, and reconciles nightly'],
 ];
 
 const FEATURES = [
@@ -141,9 +84,9 @@ const FEATURES = [
     text: '"Did my step count drop in weeks I overspent?" Trevor joins structured telemetry with narrative journal context to answer questions no single dataset could.',
   },
   {
-    icon: '🚨',
-    title: 'Anomaly Explainer',
-    text: 'TravelNet flags a statistical anomaly in the data. Trevor pulls surrounding journal context and returns a plain-English explanation of what likely happened.',
+    icon: '📝',
+    title: 'Journal Interview',
+    text: 'For a day that was never written up, Trevor looks at what the data says about it, asks one question at a time, then drafts an entry to edit.',
   },
 ];
 
@@ -160,14 +103,14 @@ export default function Trevor() {
 
         <div className="trevor-page-badge reveal">
           <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--accent-purple)', display: 'inline-block' }} />
-          Coming soon
+          Private beta
         </div>
 
         <h1 className="trevor-page-title reveal">Trevor</h1>
 
         <p className="trevor-page-subtitle reveal">
-          A RAG-based conversational AI that lets you have a conversation with three years of
-          personal travel data &mdash; GPS tracks, health metrics, spending logs, and daily journal entries.
+          A conversational assistant over years of personal travel data: the journal, places, health,
+          spending and photos. Built and used privately; it opens to the public with the trip&apos;s dataset.
         </p>
 
         <div className="trevor-page-ctas reveal">
@@ -209,7 +152,7 @@ export default function Trevor() {
           <p className="section-eyebrow reveal">Preview</p>
           <h2 className="section-title reveal">See it in action.</h2>
           <p className="section-subtitle reveal">
-            A snapshot of the kind of conversation Trevor enables once deployed.
+            An illustration of the kind of conversation Trevor has. The figures are invented.
           </p>
 
           <div className="trevor-page-chat-wide reveal">
@@ -233,14 +176,14 @@ export default function Trevor() {
               </div>
               <div className="trevor-msg trevor-msg-user">
                 <span className="trevor-msg-label">You</span>
-                <div className="trevor-msg-bubble">What caused the spending spike in week 14?</div>
+                <div className="trevor-msg-bubble">Why was week 14 so expensive?</div>
               </div>
               <div className="trevor-msg trevor-msg-ai">
                 <span className="trevor-msg-label">Trevor</span>
                 <div className="trevor-msg-bubble">
-                  TravelNet flagged a 3.1σ spending outlier that week. Your entry from that day
-                  mentions an unexpected flight rebook and two unplanned nights in a new city —
-                  consistent with the transaction breakdown showing two large transport charges.
+                  Week 14 cost about twice a usual week. Two large transport charges stand out, and
+                  your journal that week mentions an unexpected flight rebook and two unplanned nights
+                  somewhere new.
                 </div>
               </div>
               <div className="trevor-msg trevor-msg-user">
@@ -260,10 +203,10 @@ export default function Trevor() {
             <div className="trevor-chat-overlay">
               <span className="trevor-overlay-badge">
                 <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent-purple)', display: 'inline-block' }} />
-                Coming soon
+                Private beta
               </span>
-              <a href={TREVOR_REPO} className="btn btn-secondary" style={{ fontSize: 13, padding: '10px var(--space-4)' }} target="_blank" rel="noopener">
-                Follow the build on GitHub &rarr;
+              <a href={DEMO_URL} className="btn btn-secondary" style={{ fontSize: 13, padding: '10px var(--space-4)' }} target="_blank" rel="noopener">
+                Try it on invented data in the demo &rarr;
               </a>
             </div>
           </div>
@@ -274,10 +217,10 @@ export default function Trevor() {
       <section style={{ background: 'var(--bg-sunken)' }}>
         <div className="section-inner">
           <p className="section-eyebrow reveal">Architecture</p>
-          <h2 className="section-title reveal">Tool-calling retrieval.</h2>
+          <h2 className="section-title reveal">One model, five tools.</h2>
           <p className="section-subtitle reveal">
-            Instead of a hardcoded router, the LLM decides which tools to invoke based on what the
-            question requires. Cross-stream queries trigger both in a single turn.
+            The model decides which tools a question needs and can call several in one answer. Retrieval is
+            what keeps it grounded: answers come from the data, not from the model&apos;s memory.
           </p>
 
           <div className="trevor-arch-steps">
@@ -291,66 +234,11 @@ export default function Trevor() {
               </div>
             ))}
           </div>
-        </div>
-      </section>
-
-      {/* ── Multi-agent architecture ──────────────────────── */}
-      <section>
-        <div className="section-inner">
-          <p className="section-eyebrow reveal">How It Works</p>
-          <h2 className="section-title reveal">A RAG-Based Multi-Agent System</h2>
-          <p className="section-subtitle reveal">
-            Trevor is not a wrapper around an LLM. It is a multi-agent system: an orchestrator agent
-            that retrieves relevant context from two sources &mdash; a Chroma vector store for journal
-            entries, and TravelNet&apos;s SQLite database for structured telemetry &mdash; then
-            synthesises across both to answer a question. The retrieval step is what makes it RAG
-            (Retrieval-Augmented Generation): rather than asking the LLM to recall facts from
-            training, Trevor fetches the actual data and puts it in context.
+          <p className="reveal" style={{ marginTop: 'var(--space-5)', display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
+            <DocsLink to="trevorArchitecture">Architecture</DocsLink>
+            <DocsLink to="trevorTools">The tools</DocsLink>
+            <DocsLink to="trevorEgress">What leaves the server</DocsLink>
           </p>
-
-          <div className="trevor-arch-steps" style={{ marginTop: 'var(--space-7)' }}>
-            {RAG_CARDS.map(step => (
-              <div key={step.label} className="trevor-arch-step reveal">
-                <div className="trevor-arch-step-icon">{step.icon}</div>
-                <div className="trevor-arch-step-label">{step.label}</div>
-                <div className="trevor-arch-step-title">{step.title}</div>
-                <p className="trevor-arch-step-text">{step.text}</p>
-              </div>
-            ))}
-          </div>
-
-          <div className="reveal">
-            <AgentGraph lines={AGENT_DIAGRAM} />
-          </div>
-
-          <div className="reveal" style={{
-            marginTop: 'var(--space-7)', paddingTop: 'var(--space-6)',
-            borderTop: '1px solid var(--border)',
-          }}>
-            <p style={{
-              fontSize: 11, color: 'var(--accent-purple)', fontWeight: 700,
-              textTransform: 'uppercase', letterSpacing: '0.1em',
-              marginBottom: 'var(--space-3)',
-            }}>Planned Extension &mdash; Specialist Sub-Agents</p>
-            <p style={{ fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.7, maxWidth: 680 }}>
-              Trevor&apos;s tool list is designed to be extended with sub-agents for queries that
-              require more than fetching a value. Each sub-agent is a LangGraph sub-graph that
-              receives a natural language query, makes multiple tool calls within its domain, and
-              returns a domain-level conclusion &mdash; for example, &ldquo;Melbourne was 1.4&times;
-              your trip average spend, but 0.9&times; when adjusted for accommodation type and cost
-              of living.&rdquo; Trevor&apos;s system prompt describes when to prefer a sub-agent over
-              a direct SQL tool.
-            </p>
-            <p style={{ fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.7, maxWidth: 680, marginTop: 'var(--space-3)' }}>
-              This is the agent-as-tool pattern: from Trevor&apos;s perspective, calling a sub-agent
-              is identical to calling a SQL tool. The complexity is encapsulated inside the sub-graph.
-            </p>
-            <p style={{ fontSize: 13, color: 'var(--text-tertiary)', marginTop: 'var(--space-4)' }}>
-              <Link to="/ai" style={{ color: 'var(--accent-purple)', textDecoration: 'none' }}>
-                &rarr; See the AI Features page for implementation detail
-              </Link>
-            </p>
-          </div>
         </div>
       </section>
 
@@ -392,10 +280,15 @@ export default function Trevor() {
       <section style={{ background: 'var(--bg-sunken)' }}>
         <div className="section-inner" style={{ textAlign: 'center' }}>
           <div className="trevor-page-avatar-lg reveal" style={{ margin: '0 auto var(--space-4)' }}>✦</div>
-          <h2 className="section-title reveal" style={{ marginBottom: 'var(--space-3)' }}>Follow the build.</h2>
+          <h2 className="section-title reveal" style={{ marginBottom: 'var(--space-3)' }}>Read more.</h2>
           <p className="section-subtitle reveal" style={{ marginBottom: 'var(--space-6)', marginLeft: 'auto', marginRight: 'auto' }}>
-            Trevor is under active development alongside TravelNet. The data collection stage is
-            underway — journal entries and telemetry are being gathered throughout the trip.
+            Trevor is in daily private use alongside TravelNet. The documentation covers how it works, what it
+            can read, and what it cannot.
+          </p>
+          <p className="reveal" style={{ marginBottom: 'var(--space-5)', display: 'flex', gap: 'var(--space-4)', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <DocsLink to="trevorOverview">Trevor overview</DocsLink>
+            <DocsLink to="trevorJournal">Journal features</DocsLink>
+            <DocsLink to="trevorLimitations">Limitations</DocsLink>
           </p>
           <div className="trevor-page-ctas reveal">
             <a href={TREVOR_REPO} className="btn btn-primary" target="_blank" rel="noopener">

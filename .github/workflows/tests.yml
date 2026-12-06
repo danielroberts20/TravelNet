@@ -32,3 +32,28 @@ jobs:
 
       - name: Run tests
         run: pytest -m "not slow"
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Public-text check (source)
+        run: npm run check:public
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Type check and build
+        run: npm run build
+
+      - name: Public-text check (built site)
+        run: npm run check:dist

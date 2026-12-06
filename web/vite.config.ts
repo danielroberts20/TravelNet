@@ -14,8 +14,8 @@ const TRAVEL_YML = resolve(__dirname, '../travel.yml');
  * Usage in source files:
  *   import travelData from 'virtual:travel-yaml';
  *
- * The file is parsed at build time (and during dev HMR).  travel.ts is the
- * bridge between this raw parsed object and typed TypeScript exports.
+ * The file is parsed at build time (and during dev HMR). Only the trip start date and
+ * the legs' id, name, emoji and stopover flag are exported; travel.ts types them.
  */
 function travelYamlPlugin() {
   const VIRTUAL_ID = 'virtual:travel-yaml';
@@ -30,8 +30,17 @@ function travelYamlPlugin() {
       if (id === RESOLVED_ID) {
         this.addWatchFile(TRAVEL_YML); // re-run on travel.yml changes
         const raw = readFileSync(TRAVEL_YML, 'utf-8');
-        const data = yaml.load(raw);
-        return `export default ${JSON.stringify(data)};`;
+        const data = yaml.load(raw) as {
+          meta: { trip_start: string };
+          legs: { id: string; name: string; emoji: string; stopover: boolean }[];
+        };
+        // Export only what the site uses. travel.yml also holds cities, flights and visa notes,
+        // which must not end up in the public bundle.
+        const publicData = {
+          meta: { trip_start: String(data.meta.trip_start) },
+          legs: data.legs.map(l => ({ id: l.id, name: l.name, emoji: l.emoji, stopover: Boolean(l.stopover) })),
+        };
+        return `export default ${JSON.stringify(publicData)};`;
       }
     },
   };

@@ -1,96 +1,148 @@
 import { Link } from 'react-router-dom';
-import { GITHUB_REPO, PLANNED_COUNTRIES, PLANNED_KM } from '../data/travel';
+import { GITHUB_REPO, TREVOR_REPO, DEMO_URL, PLANNED_COUNTRIES } from '../data/travel';
+import { docsUrl, type DocsKey } from '../data/docs';
+import DocsLink from '../components/DocsLink';
+
+const LAYERS: { name: string; what: string; docs: DocsKey }[] = [
+  { name: 'Collection', docs: 'pipelines',
+    what: 'A GPS tracking app and phone shortcuts, a smartwatch with a health exporter, bank and card exports, a journal, photos and a weather API.' },
+  { name: 'Ingest', docs: 'travelnetArchitecture',
+    what: 'A FastAPI service: authenticated upload routes that validate each payload, answer at once, and write in the background.' },
+  { name: 'Storage', docs: 'dataModel',
+    what: 'One SQLite database with dozens of tables and views; nightly encrypted backups kept off-site, with a monthly restore test.' },
+  { name: 'Scheduling', docs: 'jobs',
+    what: 'Prefect runs dozens of flows: enrichment, detection, daily summaries, backups, reminders. Every failure raises an alert.' },
+  { name: 'Analysis', docs: 'ml',
+    what: 'Rule-based detection of stays, visits, countries and flights, and a nightly correlation analysis across daily features.' },
+  { name: 'Assistant', docs: 'trevorArchitecture',
+    what: 'Trevor: a tool-calling language model, a vector store for the journal, and a read-only database connection guarded table by table.' },
+  { name: 'Console', docs: 'dashboardOverview',
+    what: 'A Flask and React admin console for the data, the journal, photos, jobs, logs and settings, and a public demo of it on invented data.' },
+  { name: 'Reliability', docs: 'watchdogArchitecture',
+    what: 'A host health monitor on the server, and the Watchdog: a second small computer that checks the server every minute and recovers it in careful steps, up to a smart-plug power cycle.' },
+  { name: 'Hosting and docs', docs: 'conventions',
+    what: 'Containers behind a reverse proxy on a home server; a CDN for the public sites; a documentation site built in a public and a private edition, with a leak guard on the public one.' },
+];
+
+/* A plain diagram of the parts and how data flows between them. No hostnames, no addresses. */
+function ArchitectureDiagram() {
+  const box = (x: number, y: number, w: number, label: string, sub: string, tone: string) => (
+    <g>
+      <rect x={x} y={y} width={w} height={54} rx={10} fill="var(--bg-raised)" stroke={tone} strokeWidth={1.5} />
+      <text x={x + w / 2} y={y + 23} textAnchor="middle" fontSize={13} fontWeight={600} fill="var(--text-primary)">{label}</text>
+      <text x={x + w / 2} y={y + 40} textAnchor="middle" fontSize={10.5} fill="var(--text-secondary)">{sub}</text>
+    </g>
+  );
+  const arrow = (x1: number, y1: number, x2: number, y2: number) => (
+    <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--text-secondary)" strokeWidth={1.2} markerEnd="url(#arrowhead)" />
+  );
+  return (
+    <svg viewBox="0 0 720 330" role="img" aria-labelledby="arch-title arch-desc" style={{ width: '100%', height: 'auto', margin: 'var(--space-4) 0 var(--space-6)' }}>
+      <title id="arch-title">How the parts of TravelNet fit together</title>
+      <desc id="arch-desc">Phone, watch and bank exports upload to the ingest API, which writes one database. Scheduled flows enrich it. The admin console and Trevor read it. The Watchdog watches the server. Public counts go to this website.</desc>
+      <defs>
+        <marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--text-secondary)" />
+        </marker>
+      </defs>
+
+      {box(20, 20, 170, 'Phone and watch', 'GPS · health · journal · photos', 'var(--accent-teal)')}
+      {box(20, 100, 170, 'Exports and APIs', 'bank · currency · weather', 'var(--accent-orange)')}
+
+      {box(260, 60, 180, 'Ingest API', 'checks, then writes', 'var(--accent)')}
+      {box(260, 160, 180, 'Database', 'one SQLite file', 'var(--accent)')}
+      {box(260, 260, 180, 'Scheduled flows', 'enrich · detect · back up', 'var(--accent)')}
+
+      {box(510, 20, 190, 'Admin console', 'private · demo on invented data', 'var(--accent-teal)')}
+      {box(510, 100, 190, 'Trevor', 'reads only, through a guard', 'var(--accent-purple)')}
+      {box(510, 180, 190, 'This website', 'counts only', 'var(--accent-orange)')}
+      {box(510, 260, 190, 'Watchdog', 'checks and recovers the server', 'var(--accent-red)')}
+
+      {arrow(190, 47, 258, 80)}
+      {arrow(190, 127, 258, 95)}
+      {arrow(350, 114, 350, 158)}
+      {arrow(350, 258, 350, 216)}
+      {arrow(440, 175, 508, 52)}
+      {arrow(440, 182, 508, 127)}
+      {arrow(440, 192, 508, 205)}
+      {arrow(508, 285, 442, 230)}
+    </svg>
+  );
+}
 
 export default function About() {
   return (
     <section style={{ padding: 'var(--space-10) var(--space-6) var(--space-8)' }}>
-      <div className="section-inner" style={{ maxWidth: 760 }}>
+      <div className="section-inner" style={{ maxWidth: 820 }}>
 
         <p className="section-eyebrow">About the project</p>
         <h1 className="section-title">Why I built this</h1>
 
         <p style={{ fontSize: 18, color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 'var(--space-5)' }}>
-          I&apos;m Dan — a CS graduate about to spend 2–3 years travelling across four continents
-          on working holiday visas. Before I left, I wanted to answer a question:{' '}
-          <em style={{ color: 'var(--text-primary)' }}>what does long-term nomadic life actually look like in data?</em>
+          I&apos;m Dan, a CS graduate spending about three years travelling on working holiday visas. Before I
+          left, I wanted to answer a question:{' '}
+          <em style={{ color: 'var(--text-primary)' }}>what does long-term life on the road actually look like in data?</em>
         </p>
 
         <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 'var(--space-5)' }}>
-          TravelNet is the answer. A Raspberry Pi 4B runs unattended throughout the trip, ingesting
-          GPS traces, health metrics, financial transactions, and weather data around the clock.
-          By the time I return, there will be a continuous, multi-year personal dataset unlike
-          anything that typically ends up in a portfolio.
+          TravelNet is the answer. It collects location, health, spending, weather, photos and a journal every day,
+          across {PLANNED_COUNTRIES} planned countries, and keeps it all in one place. By the end of the trip it
+          will be a continuous, multi-year personal dataset, and this site is where it becomes explorable.
         </p>
 
         <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 'var(--space-5)' }}>
-          The trip spans {PLANNED_COUNTRIES} countries across roughly {(PLANNED_KM / 1000).toFixed(0)}k km
-          of planned travel — USA, Fiji, Australia, New Zealand, SE Asia, and Canada. The
-          ML pipeline kicks off from Australia, using the pre-departure London baseline for
-          comparison. The public demo here is the live output of the system during the
-          pre-departure phase.
+          The hard constraint was that nobody is home. Everything has to run unattended for years, survive power
+          cuts and bad networks, tell me when something breaks, and recover by itself where it safely can. That
+          constraint shaped every decision, and each one is written down in the{' '}
+          <a className="docs-link" href={docsUrl('platformDecisions')} target="_blank" rel="noopener">decision log<span aria-hidden="true"> →</span></a>
         </p>
 
         <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 'var(--space-7)' }}>
-          The infrastructure had to be solid enough to run completely unattended on a Raspberry Pi
-          for three years before I left. That constraint drove the entire design — no cloud
-          dependencies for data storage, encrypted remote backups, fault-tolerant ingest with
-          email alerting, and a comprehensive test suite to catch regressions before deployment.
+          The data collection started months before departure, so the time at home is a baseline: every change
+          after it is measured against how things were before the trip.
         </p>
 
         <hr className="divider" />
 
         <h2 style={{ fontSize: 24, fontWeight: 600, letterSpacing: '-0.02em', marginBottom: 'var(--space-3)' }}>Architecture</h2>
-        <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 'var(--space-5)' }}>
-          All services run on the same Raspberry Pi 4B: a FastAPI ingest server on port 8000,
-          a Flask admin dashboard on port 8080, and nginx as a TLS-terminating reverse proxy.
-          Tailscale provides a WireGuard mesh so the Pi is reachable from anywhere without
-          a static IP or open firewall ports. Automated database backups are age-encrypted and
-          shipped to Cloudflare R2 via a nightly cron job.
+        <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7 }}>
+          Four services and a second computer, layer by layer. Each layer has its own page in the documentation.
         </p>
 
-        <div className="stack-grid" style={{ marginBottom: 'var(--space-6)' }}>
-          <div className="stack-item"><span className="stack-item-icon">ingest</span> FastAPI on port 8000</div>
-          <div className="stack-item"><span className="stack-item-icon">dash</span> Flask admin UI on port 8080</div>
-          <div className="stack-item"><span className="stack-item-icon">proxy</span> nginx, TLS via Tailscale</div>
-          <div className="stack-item"><span className="stack-item-icon">store</span> SQLite on external HDD</div>
-          <div className="stack-item"><span className="stack-item-icon">sync</span> Tailscale remote access</div>
-          <div className="stack-item"><span className="stack-item-icon">bkp</span> Cloudflare R2, age-encrypted</div>
+        <ArchitectureDiagram />
+
+        <div className="layer-table">
+          {LAYERS.map(layer => (
+            <div key={layer.name} style={{ display: 'contents' }}>
+              <div className="layer-name">{layer.name}</div>
+              <div>{layer.what}</div>
+              <div>
+                <a className="docs-link" href={docsUrl(layer.docs)} target="_blank" rel="noopener">Docs<span aria-hidden="true"> →</span></a>
+              </div>
+            </div>
+          ))}
         </div>
 
-        <h2 style={{ fontSize: 24, fontWeight: 600, letterSpacing: '-0.02em', marginBottom: 'var(--space-3)' }}>Data sources</h2>
+        <h2 style={{ fontSize: 24, fontWeight: 600, letterSpacing: '-0.02em', marginBottom: 'var(--space-3)' }}>How it is kept honest</h2>
         <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 'var(--space-5)' }}>
-          Each source has a dedicated ingest path. GPS data is the highest volume stream —
-          Overland tracks at 5-second intervals and iOS Shortcuts fills any gaps. Health
-          metrics arrive via Health Auto Export, which syncs HealthKit data directly to the
-          ingest API. Financial data requires manual CSV/ZIP uploads weekly. Weather is fetched
-          automatically each night from Open-Meteo, keyed to the current GPS position.
+          Over two thousand automated tests across the four services, continuous integration on every change, new
+          automatic recovery behaviour proved in a report-only mode before it is allowed to act, and documentation
+          that is updated with every feature.
         </p>
-
-        <div className="stack-grid" style={{ marginBottom: 'var(--space-6)' }}>
-          <div className="stack-item"><span className="stack-item-icon">GPS</span> Overland (iOS) — 5s intervals</div>
-          <div className="stack-item"><span className="stack-item-icon">GPS</span> iOS Shortcuts — gap fill</div>
-          <div className="stack-item"><span className="stack-item-icon">♥</span> Apple Watch Ultra + HAE</div>
-          <div className="stack-item"><span className="stack-item-icon">💳</span> Revolut CSV exports</div>
-          <div className="stack-item"><span className="stack-item-icon">💳</span> Wise ZIP exports</div>
-          <div className="stack-item"><span className="stack-item-icon">🌤</span> Open-Meteo weather API</div>
-        </div>
-
-        <h2 style={{ fontSize: 24, fontWeight: 600, letterSpacing: '-0.02em', marginBottom: 'var(--space-3)' }}>Pre-departure baseline</h2>
-        <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 'var(--space-7)' }}>
-          Data collection started months before departure — GPS traces from London, Apple Watch
-          health metrics, and financial transactions from day-to-day life. This pre-departure
-          period serves as a stationary baseline: the ML pipeline uses it to establish personal
-          norms before the disruption of travel begins. When the first country transition happens,
-          every deviation from that baseline is meaningful.
+        <p style={{ display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap', marginBottom: 'var(--space-7)' }}>
+          <DocsLink to="travelnetMetrics">Measured figures</DocsLink>
+          <DocsLink to="platformHistory">Build history</DocsLink>
+          <DocsLink to="privacy">Privacy</DocsLink>
         </p>
 
         <hr className="divider" />
 
         <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-          <a href={GITHUB_REPO} className="btn btn-primary" target="_blank" rel="noopener">View on GitHub</a>
-          <Link to="/journey" className="btn btn-secondary">The journey →</Link>
-          <Link to="/ml" className="btn btn-secondary">ML pipeline →</Link>
-          <Link to="/" className="btn btn-secondary">← Home</Link>
+          <a href={docsUrl('tour')} className="btn btn-primary" target="_blank" rel="noopener">Read the docs</a>
+          <a href={DEMO_URL} className="btn btn-secondary" target="_blank" rel="noopener">Console demo</a>
+          <a href={GITHUB_REPO} className="btn btn-secondary" target="_blank" rel="noopener">TravelNet on GitHub</a>
+          <a href={TREVOR_REPO} className="btn btn-secondary" target="_blank" rel="noopener">Trevor on GitHub</a>
+          <Link to="/explorer" className="btn btn-secondary">Explorer →</Link>
         </div>
 
       </div>

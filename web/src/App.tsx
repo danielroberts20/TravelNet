@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
 import Layout from './components/Layout';
 import Home from './pages/Home';
@@ -6,12 +6,15 @@ import About from './pages/About';
 import Journey from './pages/Journey';
 import Explorer from './pages/Explorer';
 import ML from './pages/ML';
-import AI from './pages/AI';
 import Trevor from './pages/Trevor';
 
 function ScrollToTop() {
   const { pathname, hash } = useLocation();
-  useEffect(() => { if (!hash) window.scrollTo(0, 0); }, [pathname, hash]);
+  useEffect(() => {
+    if (!hash) { window.scrollTo(0, 0); return; }
+    // Wait a frame so the target section exists, then scroll to it.
+    requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView());
+  }, [pathname, hash]);
   return null;
 }
 
@@ -26,7 +29,8 @@ export default function App() {
           <Route path="/journey" element={<Journey />} />
           <Route path="/explorer" element={<Explorer />} />
           <Route path="/ml" element={<ML />} />
-          <Route path="/ai" element={<AI />} />
+          {/* The old AI Features page was merged into ML & AI; keep its links working. */}
+          <Route path="/ai" element={<Navigate to="/ml#roadmap" replace />} />
           <Route path="/trevor" element={<Trevor />} />
         </Route>
       </Routes>

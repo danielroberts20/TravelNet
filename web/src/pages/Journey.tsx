@@ -1,74 +1,83 @@
-import { useEffect } from 'react';
-import { LEGS } from '../data/travel';
+import { useReveal } from '../hooks/useReveal';
+import { LEGS, DEMO_URL } from '../data/travel';
+import { docsUrl, type DocsKey } from '../data/docs';
+import DocsLink from '../components/DocsLink';
+import StatusTag, { type Status } from '../components/StatusTag';
 
-function useReveal() {
-  useEffect(() => {
-    const els = document.querySelectorAll<HTMLElement>('.reveal');
-    if (!els.length) return;
-    const observer = new IntersectionObserver(
-      entries => entries.forEach(e => {
-        if (e.isIntersecting) { e.target.classList.add('visible'); observer.unobserve(e.target); }
-      }),
-      { threshold: 0.1, rootMargin: '0px 0px -40px 0px' },
-    );
-    els.forEach(el => observer.observe(el));
-    return () => observer.disconnect();
-  });
+const LEG_TEXT: Record<string, string> = {
+  usa: 'A summer working at a camp on an exchange visa, then some travel before heading south.',
+  fiji: 'A short stopover on the way across the Pacific.',
+  australia: 'The first working holiday visa: a year in Australia, working and travelling.',
+  new_zealand: 'A second working holiday: a slower pace and a lot more hiking.',
+  se_asia: 'A few months backpacking South-East Asia; the countries are still open.',
+  usa_2027: 'Back to the US for a second summer at camp.',
+  australia_rwc: 'A return to Australia for the Rugby World Cup.',
+  new_zealand_2: 'Back to New Zealand to pick up where the first visit left off.',
+  canada: 'The final working holiday, with an open end date: whenever the trip feels done.',
+};
+
+type BuildItem = { title: string; text: string; status: Status; docs: DocsKey };
+
+const BUILD_NOW: BuildItem[] = [
+  { title: 'Ingest API', status: 'built', docs: 'travelnetArchitecture',
+    text: 'A FastAPI service that receives GPS, health, journal, photo and spending uploads, checks them and writes them to one database.' },
+  { title: 'Scheduled flows', status: 'built', docs: 'jobs',
+    text: 'Dozens of Prefect flows: currency rates, place and flight detection, daily summaries, backups with restore tests, reminders, and alerts when anything fails.' },
+  { title: 'Location pipeline', status: 'built', docs: 'pipelines',
+    text: 'Two GPS sources merged into one view, noise filtered, and stays, visits, countries and flights detected from the raw points.' },
+  { title: 'Admin console and demo', status: 'built', docs: 'dashboardOverview',
+    text: 'A private console for the data, journal, photos, jobs and logs, plus a public demo of it on invented data.' },
+  { title: 'Trevor', status: 'beta', docs: 'trevorOverview',
+    text: 'A conversational assistant over the journal and the data, with a journal interview that helps rebuild missed days. In private use.' },
+  { title: 'Watchdog', status: 'built', docs: 'watchdogOverview',
+    text: 'A second small computer that checks the server every minute and recovers it in careful steps, with a host health monitor on the server itself.' },
+  { title: 'Feature correlations', status: 'built', docs: 'correlations',
+    text: 'A nightly analysis of which daily measures move together, each compared with its own recent baseline.' },
+  { title: 'Photo descriptions', status: 'built', docs: 'photoFlow',
+    text: 'A weekly job that has a local vision model, on a GPU PC woken on demand, describe new photos so they can be searched by what is in them. Being rolled out.' },
+  { title: 'Documentation', status: 'built', docs: 'tour',
+    text: 'A documentation site built twice from one source: a public edition and a private operations edition.' },
+];
+
+const BUILD_NEXT: BuildItem[] = [
+  { title: 'Public Explorer', status: 'planned', docs: 'dataModel',
+    text: 'Interactive pages on this site over the trip’s data, opened in stages as the public dataset is prepared.' },
+  { title: 'Anomaly explainer', status: 'planned', docs: 'trevorLimitations',
+    text: 'Unusual days flagged in the data, with Trevor explaining them from the journal around them.' },
+  { title: 'Post-trip archive', status: 'planned', docs: 'website',
+    text: 'After the trip, a permanent, read-only record of it: a cleaned public dataset, and Trevor without any link to the live system.' },
+];
+
+function BuildGrid({ items, future }: { items: BuildItem[]; future?: boolean }) {
+  return (
+    <div className="journey-build-grid">
+      {items.map(({ title, text, status, docs }) => (
+        <div key={title} className={`journey-build-card${future ? ' journey-build-card--future' : ''} reveal`}>
+          <div className="journey-build-card-top">
+            <span className="journey-build-title">{title}</span>
+            <StatusTag status={status} />
+          </div>
+          <p className="journey-build-text">{text}</p>
+          <p style={{ marginTop: 'var(--space-2)' }}>
+            <a className="docs-link" href={docsUrl(docs)} target="_blank" rel="noopener">Docs<span aria-hidden="true"> →</span></a>
+          </p>
+        </div>
+      ))}
+    </div>
+  );
 }
 
-const BUILD_DONE = [
-  {
-    title: 'Data Ingest API',
-    text: 'FastAPI service running on a Raspberry Pi — ingests GPS tracks from Overland and iOS Shortcuts, health metrics from Health Auto Export, and transaction CSVs from Revolut and Wise.',
-    tag: 'live',
-  },
-  {
-    title: 'Admin Dashboard',
-    text: 'Internal Flask dashboard for monitoring ingest health, cron jobs, database state, logs, and configuration. Runs alongside the API on the same Pi.',
-    tag: 'live',
-  },
-  {
-    title: 'Location Pipeline',
-    text: 'Unified location view merging two GPS sources, with geocoding and DBSCAN-based place clustering to identify meaningful stops from raw GPS tracks.',
-    tag: 'live',
-  },
-  {
-    title: 'Scheduled Tasks',
-    text: 'Cron-driven jobs for FX rate fetching, DB backups, health gap detection, GBP normalisation, and a daily error digest — all with email reporting.',
-    tag: 'live',
-  },
-  {
-    title: 'Trevor (Architecture)',
-    text: 'RAG-based conversational AI designed to query TravelNet data. Tool-calling retrieval, journal ingestion pipeline, and multi-provider LLM support are all designed and partially built.',
-    tag: 'in progress',
-  },
-];
-
-const BUILD_COMING = [
-  {
-    title: 'ML Pipeline',
-    text: 'HMM-based travel leg segmentation, DBSCAN cluster labelling, spending pattern detection, and anomaly flagging — precomputed and persisted to the DB for fast query-time access.',
-  },
-  {
-    title: 'Trevor — Full Deployment',
-    text: 'Journal ingestion from Apple Journal exports, ChromaDB vector store population, and live /chat endpoint — queryable once real trip data starts flowing in mid-2026.',
-  },
-  {
-    title: 'Public Explorer',
-    text: 'An interactive data explorer on this site letting visitors drill into GPS tracks, health trends, and spending by leg — built on real collected data, not placeholders.',
-  },
-  {
-    title: 'Anomaly Explainer',
-    text: 'TravelNet detects a statistical anomaly in the data stream and calls Trevor to explain it in plain English using the surrounding journal context.',
-  },
-];
+const subhead = {
+  fontFamily: 'var(--font-mono)', fontSize: 11, letterSpacing: '0.1em', textTransform: 'uppercase' as const,
+  color: 'var(--text-secondary)', marginBottom: 'var(--space-4)',
+};
 
 export default function Journey() {
   useReveal();
 
   return (
     <>
-      {/* ── Hero ──────────────────────────────────────────── */}
+      {/* Hero */}
       <section style={{ paddingBottom: 'var(--space-8)' }}>
         <div className="section-inner">
           <p className="section-eyebrow reveal">2026 – 2029</p>
@@ -76,117 +85,74 @@ export default function Journey() {
             Three years.<br />Three continents.
           </h1>
           <p className="section-subtitle reveal">
-            In June 2026 I'm leaving the UK to spend roughly three years travelling — working
-            holidays in Australia, New Zealand, and Canada, backpacking through Southeast Asia,
-            and a summer camp stint in the US. TravelNet exists to make sure none of that data
-            disappears into thin air.
+            In June 2026 I left the UK to spend roughly three years travelling: working holidays in Australia, New
+            Zealand and Canada, backpacking through South-East Asia, and a summer camp in the US to start. TravelNet
+            exists so that none of that disappears into thin air.
           </p>
         </div>
       </section>
 
-      {/* ── Route timeline ────────────────────────────────── */}
+      {/* Route timeline */}
       <div className="timeline">
         <div className="section-inner">
           <p className="section-eyebrow reveal">The route</p>
-          <h2 className="section-title reveal">Where I'm going.</h2>
+          <h2 className="section-title reveal">Where the trip goes.</h2>
         </div>
         <div className="timeline-track" style={{ maxWidth: 1200, margin: '0 auto', padding: 'var(--space-6) var(--space-6)' }}>
           {LEGS.map(leg => (
             <div key={leg.id} className="timeline-leg">
-              <div className="timeline-dot">{leg.emoji}</div>
+              <div className="timeline-dot" aria-hidden="true">{leg.emoji}</div>
               <div className="timeline-name">{leg.name}</div>
               {leg.stopover && (
-                <span style={{
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: 9,
-                  letterSpacing: '0.08em',
-                  textTransform: 'uppercase',
-                  color: 'var(--text-tertiary)',
-                }}>stopover</span>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-secondary)' }}>
+                  stopover
+                </span>
               )}
             </div>
           ))}
         </div>
 
-        {/* Leg detail cards */}
         <div className="section-inner">
           <div className="journey-leg-grid">
             {LEGS.filter(l => !l.stopover).map((leg, i) => (
               <div key={leg.id} className="journey-leg-card reveal">
                 <div className="journey-leg-card-header">
-                  <span className="journey-leg-emoji">{leg.emoji}</span>
+                  <span className="journey-leg-emoji" aria-hidden="true">{leg.emoji}</span>
                   <div>
                     <div className="journey-leg-name">{leg.name}</div>
                     <div className="journey-leg-num">Leg {i + 1}</div>
                   </div>
                 </div>
-                <p className="journey-leg-desc">
-                  {leg.id === 'usa' && 'A summer camp lifeguarding and counselling stint on a J-1 visa — Philadelphia and DC to start, a Seattle send-off at the end.'}
-                  {leg.id === 'australia' && 'First working holiday visa. A year across Australia — the east coast, the outback, whatever comes up. The ML pipeline kicks off here using US data as baseline.'}
-                  {leg.id === 'new_zealand' && 'Second working holiday. New Zealand for the better part of eighteen months — slower pace, more hiking, Trevor starts getting real data to work with.'}
-                  {leg.id === 'se_asia' && 'Three to four months backpacking the Banana Pancake Trail. Countries TBC, but Thailand, Vietnam, and Cambodia are likely starting points.'}
-                  {leg.id === 'canada' && 'Final working holiday. Open-ended end date — whenever the trip feels done. The complete dataset hands off to Trevor for a permanent conversational record.'}
-                </p>
+                <p className="journey-leg-desc">{LEG_TEXT[leg.id] ?? ''}</p>
               </div>
             ))}
           </div>
         </div>
       </div>
 
-      {/* ── Building journey ──────────────────────────────── */}
+      {/* The build */}
       <section>
         <div className="section-inner">
           <p className="section-eyebrow reveal">The build</p>
           <h2 className="section-title reveal">Building while travelling.</h2>
           <p className="section-subtitle reveal">
-            TravelNet and Trevor are built alongside the trip — not before it, not after.
-            The infrastructure had to be solid enough to run unattended on a Raspberry Pi
-            for three years before I left.
+            The platform had to be ready to run unattended before departure, and it keeps growing on the road. Every
+            part below has its own page in the documentation.
           </p>
 
           <div style={{ marginTop: 'var(--space-7)' }}>
-            <p style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: 11,
-              letterSpacing: '0.1em',
-              textTransform: 'uppercase',
-              color: 'var(--text-tertiary)',
-              marginBottom: 'var(--space-4)',
-            }}>So far</p>
-            <div className="journey-build-grid">
-              {BUILD_DONE.map(({ title, text, tag }) => (
-                <div key={title} className="journey-build-card reveal">
-                  <div className="journey-build-card-top">
-                    <span className="journey-build-title">{title}</span>
-                    <span className={`journey-build-tag journey-build-tag--${tag === 'live' ? 'live' : 'wip'}`}>
-                      {tag === 'live' ? '⬤ live' : '◌ in progress'}
-                    </span>
-                  </div>
-                  <p className="journey-build-text">{text}</p>
-                </div>
-              ))}
-            </div>
+            <p style={subhead}>Running now</p>
+            <BuildGrid items={BUILD_NOW} />
           </div>
 
           <div style={{ marginTop: 'var(--space-7)' }}>
-            <p style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: 11,
-              letterSpacing: '0.1em',
-              textTransform: 'uppercase',
-              color: 'var(--text-tertiary)',
-              marginBottom: 'var(--space-4)',
-            }}>What's coming</p>
-            <div className="journey-build-grid">
-              {BUILD_COMING.map(({ title, text }) => (
-                <div key={title} className="journey-build-card journey-build-card--future reveal">
-                  <div className="journey-build-card-top">
-                    <span className="journey-build-title">{title}</span>
-                  </div>
-                  <p className="journey-build-text">{text}</p>
-                </div>
-              ))}
-            </div>
+            <p style={subhead}>Next</p>
+            <BuildGrid items={BUILD_NEXT} future />
+          </div>
+
+          <div style={{ marginTop: 'var(--space-6)', display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap', alignItems: 'center' }}>
+            <DocsLink to="platformHistory">The full build history</DocsLink>
+            <a className="docs-link" href={DEMO_URL} target="_blank" rel="noopener">Try the console demo<span aria-hidden="true"> →</span></a>
           </div>
         </div>
       </section>
