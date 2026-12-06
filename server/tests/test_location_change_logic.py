@@ -1440,3 +1440,76 @@ class TestAirborneSuppression:
             finally:
                 patch.stopall()
         assert db.execute("SELECT COUNT(*) FROM known_places").fetchone()[0] == 0
+
+
+# ===========================================================================
+# Regression: close -> reopen loop (Green Tortoise duplicate visits)
+# ===========================================================================
+
+class TestRunDoesNotReopenOverlappingVisit:
+    """A departure confirmed from a boundary-jitter gap must not be followed by
+    an arrival whose start lies inside the visit that was just closed.
+
+    Production pattern: the known place's radius is smaller than where the GPS
+    fixes hover, so a few fixes fall just outside it and a >= 5 minute gap
+    follows. check_departure() closes the visit at the last in-radius fix, but
+    the 150 m stationary streak of the latest points still starts well before
+    that moment, so detect_arrival() opened a fresh visit with arrived_at inside
+    the closed one. Every 5-minute run repeated it (114 rows for one hostel).
+    """
+
+    def _run(self, db, streak):
+        with patch("triggers.location_change.get_conn", return_value=db), \
+             patch("database.location.known_places.table.get_conn", return_value=db), \
+             patch("triggers.location_change.get_stationary_streak", return_value=streak), \
+             patch("triggers.location_change.get_place_id", return_value=1), \
+             patch("triggers.location_change.dispatch"), \
+             patch("triggers.location_change.LOCATION_CHANGE_RADIUS_M", CHANGE_M), \
+             patch("triggers.location_change.LOCATION_DEPARTURE_CONFIRMATION_MINS", DEPART_MINS), \
+             patch("triggers.location_change.LOCATION_STAY_DURATION_MINS", STAY_MINS), \
+             patch("triggers.location_change.LOCATION_REVISIT_DURATION_MINS", REVISIT_MINS), \
+             patch("triggers.location_change.LOCATION_MINIMUM_POINTS", MIN_POINTS):
+            run()
+
+    def _setup_jitter_stay(self, db):
+        lat, lon = LONDON
+        place_id = _place(db, lat, lon)
+        visit_id = _visit(db, place_id, _fixed(0))
+        _set_cv(db, place_id, visit_id)
+        for m in (0, 5, 10, 15, 20):
+            _pt(db, lat, lon, _fixed(m))
+        _pt(db, *PARIS, _fixed(21))      # one stray fix outside the radius
+        _pt(db, lat, lon, _fixed(40))    # back at the place, > 5 min later
+        return place_id, visit_id
+
+    def test_arrival_inside_closed_visit_is_not_reopened(self, db):
+        place_id, visit_id = self._setup_jitter_stay(db)
+        streak = (*LONDON, _fixed(5), _fixed(40), 6)   # starts inside the closed visit
+        self._run(db, streak)
+        rows = db.execute(
+            "SELECT id, arrived_at, departed_at FROM place_visits WHERE known_place_id = ? ORDER BY id",
+            (place_id,)).fetchall()
+        assert len(rows) == 1, f"expected the single closed visit, got {len(rows)}: {[tuple(r) for r in rows]}"
+        assert rows[0]["departed_at"] == _fixed(20)
+
+    def test_repeated_runs_do_not_accumulate_overlapping_visits(self, db):
+        place_id, _ = self._setup_jitter_stay(db)
+        streak = (*LONDON, _fixed(5), _fixed(40), 6)
+        for _ in range(4):
+            self._run(db, streak)
+        rows = db.execute(
+            "SELECT arrived_at, departed_at FROM place_visits WHERE known_place_id = ? ORDER BY arrived_at",
+            (place_id,)).fetchall()
+        closed = [r for r in rows if r["departed_at"]]
+        for a, b in zip(closed, closed[1:]):
+            assert b["arrived_at"] >= a["departed_at"], "visits overlap"
+        assert len(rows) == 1
+
+    def test_genuine_return_after_departure_still_opens(self, db):
+        """Guard must not suppress a real revisit that starts after the departure."""
+        place_id, _ = self._setup_jitter_stay(db)
+        streak = (*LONDON, _fixed(35), _fixed(45), 5)  # starts after departed_at (20)
+        self._run(db, streak)
+        assert db.execute(
+            "SELECT COUNT(*) FROM place_visits WHERE known_place_id = ?", (place_id,)
+        ).fetchone()[0] == 2

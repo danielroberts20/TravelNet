@@ -491,6 +491,11 @@ def detect_arrival(streak=None):
     if nearest is not None:
         # Known place — short arrival window
         if duration >= LOCATION_REVISIT_DURATION_MINS:
+            # The streak (150 m, latest points) can start before a departure that check_departure
+            # just recorded (radius/gap jitter). Re-opening then duplicated the stay every run.
+            if visit_exists(nearest['id'], streak_start):
+                logger.info("Streak at known place %d starts inside an existing visit — not reopening", nearest['id'])
+                return False
             _handle_known_place(nearest, streak_start)
             return True
     else:
