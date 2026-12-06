@@ -1,0 +1,7 @@
+# Place names the public site must not show (owner decision 2026-12-06: countries only).
+# Only names the site used to show belong here; do not add new private places to this public file.
+Philadelphia
+Seattle
+London
+Washington DC
+Melbourne

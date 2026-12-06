@@ -1,77 +1,57 @@
-import { useEffect } from 'react';
 import { useStats, fmt, fmtDate } from '../hooks/useStats';
-
-function useReveal() {
-  useEffect(() => {
-    const els = document.querySelectorAll<HTMLElement>('.reveal');
-    if (!els.length) return;
-    const observer = new IntersectionObserver(
-      entries => entries.forEach(e => {
-        if (e.isIntersecting) { e.target.classList.add('visible'); observer.unobserve(e.target); }
-      }),
-      { threshold: 0.1, rootMargin: '0px 0px -40px 0px' },
-    );
-    els.forEach(el => observer.observe(el));
-    return () => observer.disconnect();
-  });
-}
+import { useReveal } from '../hooks/useReveal';
+import { DEMO_URL } from '../data/travel';
+import DocsLink from '../components/DocsLink';
+import StatusTag from '../components/StatusTag';
 
 const STREAMS = [
   {
     icon: '📍',
-    title: 'GPS Traces',
+    title: 'Location',
     accent: 'teal',
-    source: 'Overland + iOS Shortcuts',
-    rate: '5-second intervals',
-    description: 'Continuous location tracking via Overland for iOS, recording a point every 5 seconds. iOS Shortcuts fills gaps — waypoints logged whenever the shortcut runs, covering periods where Overland is paused or in power-saving mode. Both streams are deduped and merged into a single SQL view.',
-    schema: 'location_unified (lat, lon, timestamp, accuracy, source)',
+    source: 'Two phone apps, merged',
+    description: 'A GPS tracking app records a point every few seconds, and phone shortcuts fill the gaps. Both are merged into one view, noisy points are flagged, and stays, visits, countries and flights are detected from the raw trace.',
+    schema: 'location_unified · place_visits · known_places · flights',
   },
   {
     icon: '❤️',
-    title: 'Health Metrics',
+    title: 'Health',
     accent: 'red',
-    source: 'Apple Watch Ultra + Health Auto Export',
-    rate: 'Continuous to daily',
-    description: 'Apple Watch Ultra records continuous heart rate, HRV, sleep staging, VO₂ max estimates, respiratory rate, SpO₂, and workout data. Health Auto Export syncs all HealthKit quantities to the ingest API — over 40 distinct metric types at varying cadences.',
-    schema: 'health_quantity, health_heart_rate, health_sleep, workouts, state_of_mind',
+    source: 'Smartwatch export',
+    description: 'Heart rate, sleep stages, steps, workouts and dozens of other measures, exported from the watch to the API on a schedule, with gaps in each measure detected automatically. Mood check-ins come the same way.',
+    schema: 'health_quantity · health_heart_rate · health_sleep · workouts · state_of_mind',
   },
   {
     icon: '💳',
-    title: 'Financial Transactions',
+    title: 'Spending',
     accent: 'orange',
-    source: 'Revolut + Wise',
-    rate: 'Manual upload, weekly',
-    description: 'Revolut CSV exports and Wise ZIP archives uploaded to the ingest API and parsed into a normalised transactions table. All amounts are GBP-normalised via daily FX rates fetched by a scheduled task. Merchant name, category, currency, and local amount are all preserved.',
-    schema: 'transactions (amount_local, amount_gbp, currency, merchant, category, ts)',
+    source: 'Bank exports and cash',
+    description: 'Bank and card exports are uploaded and normalised into one table, converted into one currency with daily exchange rates, and categorised.',
+    schema: 'transactions',
   },
   {
     icon: '🌤️',
     title: 'Weather',
     accent: 'blue',
-    source: 'Open-Meteo API',
-    rate: 'Nightly automated',
-    description: 'Historical and forecast weather fetched automatically from Open-Meteo — a free, open-source weather API with no rate limits. Queried nightly for the current location: temperature, precipitation, UV index, and WMO weather code. Used as a confounder in every ML model.',
-    schema: 'weather_daily (date, temp_avg_c, precip_mm, uv_index_max, weathercode)',
+    source: 'Open weather API',
+    description: 'Daily and hourly weather fetched automatically for wherever the trip is, and for each place visited.',
+    schema: 'weather_daily · weather_hourly · place_weather',
+  },
+  {
+    icon: '📓',
+    title: 'Journal and photos',
+    accent: 'purple',
+    source: 'Quick entries and the camera roll',
+    description: 'Journal entries written on the phone, and photo metadata. Both stay private: they are never part of the public dataset.',
+    schema: 'journal_entries · photo_metadata',
   },
 ];
 
-const COMING_FEATURES = [
-  {
-    title: 'GPS Density Map',
-    text: 'A Kepler.gl heatmap of all GPS points — where time was spent, animated day by day across the full trip.',
-  },
-  {
-    title: 'Spending by Country',
-    text: 'Monthly spend broken down by category and country, normalised to GBP. Effective cost of living per destination.',
-  },
-  {
-    title: 'Health Trends',
-    text: 'Sleep quality, resting HR, and HRV over time — with country transitions overlaid to show adaptation patterns.',
-  },
-  {
-    title: 'Transport Breakdown',
-    text: 'Fraction of time on foot, cycling, in vehicles, and on flights — classified from raw GPS velocity profiles.',
-  },
+const VIEWS = [
+  { title: 'Where the days went', text: 'Time per country and per kind of place, distance travelled, and how the pace of the trip changes over time.' },
+  { title: 'What it costs', text: 'Spending by category and country in one currency: the real cost of living on the road, leg by leg.' },
+  { title: 'Body and routine', text: 'Sleep, steps and heart rate across the trip, with each move between countries marked.' },
+  { title: 'How it all relates', text: 'The correlation matrix on this site: which daily measures move together, day by day.' },
 ];
 
 export default function Explorer() {
@@ -80,61 +60,52 @@ export default function Explorer() {
 
   return (
     <>
-      {/* ── Hero ──────────────────────────────────────────── */}
+      {/* Hero */}
       <section style={{ paddingBottom: 'var(--space-6)' }}>
         <div className="section-inner">
-          <p className="section-eyebrow reveal">Data Explorer</p>
+          <p className="section-eyebrow reveal">Explorer</p>
           <h1 className="section-title reveal" style={{ fontSize: 'clamp(36px, 5vw, 56px)' }}>
             Everything collected.<br />
-            <span className="accent-teal">All in one place.</span>
+            <span className="accent-teal">Built to be explored.</span>
           </h1>
           <p className="section-subtitle reveal">
-            TravelNet is a continuous data collection system — GPS traces, health metrics,
-            financial transactions, and weather, funnelled into a single SQLite database
-            on a Raspberry Pi. This page will become a live, interactive explorer of
-            everything collected across the full trip.
+            This is where the trip&apos;s data becomes interactive: maps, timelines and comparisons across every
+            stream. The pages open in stages. A cleaned public dataset follows towards the end of the trip; until
+            then, views use coarse real totals (per country or per week) where they reveal nothing precise, and
+            invented data for the rest. Each view says which.
           </p>
-          <p className="section-eyebrow reveal" style={{ marginTop: 'var(--space-4)' }}>
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent-orange)', display: 'inline-block', marginRight: 6 }}></span>
-            Live interactive charts — available once the trip is underway, late 2026
+          <p className="reveal" style={{ marginTop: 'var(--space-4)', display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap', alignItems: 'center' }}>
+            <StatusTag status="planned" />
+            <DocsLink to="privacy">What will and will not be public</DocsLink>
           </p>
         </div>
       </section>
 
-      {/* ── Pre-departure baseline ──────────────────────── */}
+      {/* Live counts */}
       <section className="stats-bar">
         <div className="stats-bar-inner">
-          <p className="section-eyebrow reveal">Pre-departure baseline — collected in London</p>
+          <p className="section-eyebrow reveal">Live counts</p>
           <div className="stats-grid">
-
             <div className="stat-card reveal">
-              <span className="stat-icon">📍</span>
+              <span className="stat-icon" aria-hidden="true">📍</span>
               <span className="stat-value accent-teal">{fmt(stats?.gps_points)}</span>
               <span className="stat-label">GPS points</span>
-              <span className="stat-sublabel">Overland + Shortcuts</span>
             </div>
-
             <div className="stat-card reveal">
-              <span className="stat-icon">❤️</span>
+              <span className="stat-icon" aria-hidden="true">❤️</span>
               <span className="stat-value accent-red">{fmt(stats?.health_records)}</span>
               <span className="stat-label">Health records</span>
-              <span className="stat-sublabel">40+ distinct metrics</span>
             </div>
-
             <div className="stat-card reveal">
-              <span className="stat-icon">💳</span>
+              <span className="stat-icon" aria-hidden="true">💳</span>
               <span className="stat-value accent-orange">{fmt(stats?.transactions)}</span>
               <span className="stat-label">Transactions</span>
-              <span className="stat-sublabel">GBP-normalised</span>
             </div>
-
             <div className="stat-card reveal">
-              <span className="stat-icon">🌤️</span>
-              <span className="stat-value accent-blue">Nightly</span>
-              <span className="stat-label">Weather sync</span>
-              <span className="stat-sublabel">Open-Meteo API</span>
+              <span className="stat-icon" aria-hidden="true">📅</span>
+              <span className="stat-value">{fmt(stats?.days_travelling)}</span>
+              <span className="stat-label">Days travelling</span>
             </div>
-
           </div>
           {stats?.last_synced && (
             <p className="stats-sync-info reveal">Last synced: {fmtDate(stats.last_synced)}</p>
@@ -142,82 +113,63 @@ export default function Explorer() {
         </div>
       </section>
 
-      {/* ── Data pipeline ─────────────────────────────────── */}
+      {/* What the Explorer will show */}
       <section>
         <div className="section-inner">
-          <p className="section-eyebrow reveal">Data pipeline</p>
-          <h2 className="section-title reveal">Four streams. One database.</h2>
+          <p className="section-eyebrow reveal">Coming to this page</p>
+          <h2 className="section-title reveal">Questions you will be able to ask.</h2>
+          <div className="journey-build-grid" style={{ marginTop: 'var(--space-5)' }}>
+            {VIEWS.map(v => (
+              <div key={v.title} className="journey-build-card journey-build-card--future reveal">
+                <div className="journey-build-card-top">
+                  <span className="journey-build-title">{v.title}</span>
+                  <StatusTag status="planned" />
+                </div>
+                <p className="journey-build-text">{v.text}</p>
+              </div>
+            ))}
+          </div>
+          <p style={{ marginTop: 'var(--space-5)' }} className="reveal">
+            Want to see the shape of it now? The{' '}
+            <a className="docs-link" href={DEMO_URL} target="_blank" rel="noopener">console demo<span aria-hidden="true"> →</span></a>{' '}
+            shows the private maps and charts on invented data.
+          </p>
+        </div>
+      </section>
+
+      {/* The streams */}
+      <section style={{ background: 'var(--bg-sunken)' }}>
+        <div className="section-inner">
+          <p className="section-eyebrow reveal">The data</p>
+          <h2 className="section-title reveal">Five streams. One database.</h2>
           <p className="section-subtitle reveal">
-            Each data source has its own ingest path and normalisation logic. A nightly
-            scheduled task aggregates them into a unified{' '}
-            <span className="mono" style={{ fontSize: '0.9em' }}>daily_summary</span>{' '}
-            table — the foundation of every ML model.
+            Each stream has its own ingest path and clean-up. A nightly flow rolls them into one row per day
+            (<span className="mono" style={{ fontSize: '0.9em' }}>daily_summary</span>), which the analyses and the
+            Explorer build on.
           </p>
 
           <div className="feature-grid" style={{ marginTop: 'var(--space-6)' }}>
             {STREAMS.map(s => (
               <div key={s.title} className="feature-card reveal" data-accent={s.accent}>
-                <div className="feature-icon-wrap" data-bg={s.accent}>{s.icon}</div>
+                <div className="feature-icon-wrap" data-bg={s.accent} aria-hidden="true">{s.icon}</div>
                 <h3 className="feature-title">{s.title}</h3>
-                <p className="feature-desc" style={{ marginBottom: 'var(--space-3)' }}>
-                  {s.description}
-                </p>
+                <p className="feature-desc" style={{ marginBottom: 'var(--space-3)' }}>{s.description}</p>
                 <div style={{
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: 11,
-                  color: 'var(--text-tertiary)',
-                  background: 'var(--bg-sunken)',
-                  borderRadius: 'var(--radius-sm)',
-                  padding: 'var(--space-2) var(--space-3)',
-                  marginBottom: 'var(--space-3)',
+                  fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-secondary)',
+                  background: 'var(--bg-sunken)', borderRadius: 'var(--radius-sm)',
+                  padding: 'var(--space-2) var(--space-3)', marginBottom: 'var(--space-3)',
                 }}>
                   {s.schema}
                 </div>
-                <span className="feature-tag">
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: `var(--accent-${s.accent})`, display: 'inline-block' }}></span>
-                  {s.source} &middot; {s.rate}
-                </span>
+                <span className="feature-tag">{s.source}</span>
               </div>
             ))}
           </div>
-        </div>
-      </section>
 
-      {/* ── What's coming ─────────────────────────────────── */}
-      <section style={{ background: 'var(--bg-sunken)' }}>
-        <div className="section-inner">
-          <p className="section-eyebrow reveal">What&apos;s coming</p>
-          <h2 className="section-title reveal">Live data. Interactive charts.</h2>
-          <p className="section-subtitle reveal">
-            As the trip progresses, this page will be populated with real data from every leg.
-          </p>
-
-          <div className="journey-build-grid" style={{ marginTop: 'var(--space-6)' }}>
-            {COMING_FEATURES.map(item => (
-              <div key={item.title} className="journey-build-card journey-build-card--future reveal">
-                <div className="journey-build-card-top">
-                  <span className="journey-build-title">{item.title}</span>
-                </div>
-                <p className="journey-build-text">{item.text}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── Visualisation stack ───────────────────────────── */}
-      <section>
-        <div className="section-inner" style={{ maxWidth: 760 }}>
-          <p className="section-eyebrow reveal">Built on</p>
-          <h2 className="section-title reveal" style={{ fontSize: 28 }}>The visualisation stack</h2>
-
-          <div className="stack-grid" style={{ marginTop: 'var(--space-5)' }}>
-            <div className="stack-item reveal"><span className="stack-item-icon">🗺️</span>Kepler.gl — GPS trace maps</div>
-            <div className="stack-item reveal"><span className="stack-item-icon">📊</span>Deck.GL — custom data layers</div>
-            <div className="stack-item reveal"><span className="stack-item-icon">📈</span>D3 — statistical charts</div>
-            <div className="stack-item reveal"><span className="stack-item-icon">⚡</span>React + Vite — frontend</div>
-            <div className="stack-item reveal"><span className="stack-item-icon">🗄️</span>FastAPI — data API</div>
-            <div className="stack-item reveal"><span className="stack-item-icon">🐍</span>pandas + SQLite — aggregation</div>
+          <div style={{ marginTop: 'var(--space-6)', display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
+            <DocsLink to="dataModel">The data model</DocsLink>
+            <DocsLink to="pipelines">How each stream is processed</DocsLink>
+            <DocsLink to="nightly">The nightly cycle</DocsLink>
           </div>
         </div>
       </section>
