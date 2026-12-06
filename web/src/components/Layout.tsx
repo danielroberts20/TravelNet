@@ -1,8 +1,18 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Outlet, NavLink, Link, useLocation } from 'react-router-dom';
 import { useStats } from '../hooks/useStats';
 import { GITHUB_REPO, DEMO_URL, PERSONAL_SITE } from '../data/travel';
 import { docsUrl } from '../data/docs';
+import GitHubIcon from './GitHubIcon';
+
+const TITLES: Record<string, string> = {
+  '/': 'TravelNet \u2014 Three years. Three continents. One dataset.',
+  '/explorer': 'Explorer \u2014 TravelNet',
+  '/journey': 'Journey \u2014 TravelNet',
+  '/ml': 'ML & AI \u2014 TravelNet',
+  '/trevor': 'Trevor \u2014 TravelNet',
+  '/about': 'About \u2014 TravelNet',
+};
 
 const NAV_ITEMS = [
   { title: 'Explorer',    path: '/explorer' },
@@ -12,14 +22,21 @@ const NAV_ITEMS = [
   { title: 'About',       path: '/about'    },
 ];
 
-const GITHUB_SVG = (
-  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-    <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
-  </svg>
-);
-
 function TrevorWidget() {
   const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const fab = useRef<HTMLButtonElement>(null);
+
+  // A closed panel is inert: nothing inside it can be focused or read. Escape closes it.
+  useEffect(() => {
+    if (panel.current) panel.current.inert = !open;
+    if (!open) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') { setOpen(false); fab.current?.focus(); }
+    }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
 
   useEffect(() => {
     function handleClick(e: MouseEvent) {
@@ -34,7 +51,7 @@ function TrevorWidget() {
 
   return (
     <div className="trevor-widget">
-      <div className={`trevor-panel${open ? ' open' : ''}`} aria-hidden={!open}>
+      <div ref={panel} id="trevor-panel" className={`trevor-panel${open ? ' open' : ''}`} aria-hidden={!open} role="dialog" aria-label="About Trevor">
         <div className="trevor-panel-header">
           <div className="trevor-avatar">✦</div>
           <div>
@@ -69,8 +86,10 @@ function TrevorWidget() {
       </div>
       <button
         className={`trevor-fab${open ? ' open' : ''}`}
-        aria-label="Chat with Trevor"
+        ref={fab}
+        aria-label={open ? 'Close the Trevor panel' : 'About Trevor'}
         aria-expanded={open}
+        aria-controls="trevor-panel"
         onClick={e => { e.stopPropagation(); setOpen(v => !v); }}
       >
         <svg className="icon-chat" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -92,14 +111,18 @@ export default function Layout() {
 
   useEffect(() => { setMenuOpen(false); }, [location.pathname]);
 
-  const statusDotColor =
-    stats?.status === 'travelling' ? 'var(--accent-teal)' :
-    stats?.status === 'finished'   ? 'var(--accent-orange)' :
-                                     'var(--accent)';
+  useEffect(() => {
+    document.title = TITLES[location.pathname] ?? 'TravelNet';
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (stats?.status) document.documentElement.dataset.tripStatus = stats.status;
+  }, [stats?.status]);
 
   return (
     <>
-      <nav className="nav">
+      <a href="#main" className="skip-link">Skip to content</a>
+      <nav className="nav" aria-label="Main">
         <div className="nav-inner" style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center' }}>
           <Link to="/" className="nav-logo">
             <span className="nav-logo-wordmark">Travel<span>Net</span></span>
@@ -117,7 +140,7 @@ export default function Layout() {
             <a href={DEMO_URL} className="nav-github" target="_blank" rel="noopener">Demo</a>
             <a href={docsUrl('home')} className="nav-github" target="_blank" rel="noopener">Docs</a>
             <a href={GITHUB_REPO} className="nav-github" target="_blank" rel="noopener">
-              {GITHUB_SVG}
+              <GitHubIcon />
               GitHub
             </a>
             <button
@@ -149,9 +172,9 @@ export default function Layout() {
         </div>
       )}
 
-      <div className="page-wrapper">
+      <main id="main" className="page-wrapper" tabIndex={-1}>
         <Outlet />
-      </div>
+      </main>
 
       <footer className="footer">
         <div className="footer-inner">
@@ -175,8 +198,6 @@ export default function Layout() {
 
       <TrevorWidget />
 
-      {/* Keep status dot colour in sync */}
-      <style>{`.nav-status-dot { background: ${statusDotColor} !important; }`}</style>
     </>
   );
 }

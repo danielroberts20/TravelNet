@@ -48,13 +48,4 @@ function travelYamlPlugin() {
 
 export default defineConfig({
   plugins: [react(), travelYamlPlugin()],
-  build: {
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          'deck': ['@deck.gl/core', '@deck.gl/layers', '@deck.gl/react'],
-        },
-      },
-    },
-  },
 });
