@@ -1,11 +1,15 @@
 import { useMemo, useState } from 'react';
 import { layoutWeekChart, labelStride, SIZE } from './weekChart';
 import { barPath, formatValue } from '../trevor/chart';
-import { countryName, shortDate, type Band, type Week } from '../explorer/data';
+import { countryName, shortDate, type Band } from '../explorer/data';
+
+/** Any weekly row: a week start, an optional country, and numeric fields. */
+export interface WeekRow { week_start: string; country_code?: string | null }
+const val = (w: WeekRow, field: string) => (w as unknown as Record<string, unknown>)[field] as number | null | undefined;
 
 export interface WeekChartProps {
-  weeks: Week[];
-  field: keyof Week;
+  weeks: WeekRow[];
+  field: string;
   title: string;
   unit?: string;
   kind?: 'line' | 'bar';
@@ -19,13 +23,13 @@ export interface WeekChartProps {
 /** One value per week in plain SVG: country bands behind, a line or bars, hover or focus a week for its value. */
 export default function WeekChart({ weeks, field, title, unit = '', kind = 'line', color, baseline = null,
   bands = [], bandColor, format = formatValue }: WeekChartProps) {
-  const L = useMemo(() => layoutWeekChart(weeks, field as string, { kind, baseline }), [weeks, field, kind, baseline]);
+  const L = useMemo(() => layoutWeekChart(weeks, field, { kind, baseline }), [weeks, field, kind, baseline]);
   const [hover, setHover] = useState<number | null>(null);
   if (!L) return <p className="ex-empty">No complete weeks for {title.toLowerCase()} in this range.</p>;
   const { W, H } = SIZE;
   const stride = labelStride(weeks.length, L.plot.right - L.plot.left);
   const hw = hover == null ? null : weeks[hover];
-  const hv = hw ? (hw[field] as number | null) : null;
+  const hv = hw ? (val(hw, field) ?? null) : null;
 
   return (
     <div className="ex-chart">
@@ -60,14 +64,14 @@ export default function WeekChart({ weeks, field, title, unit = '', kind = 'line
         {weeks.map((w, i) => (
           <rect key={`hit-${w.week_start}`} x={L.plot.left + L.step * i} y={L.plot.top} width={L.step}
                 height={L.plot.bottom - L.plot.top} fill="transparent" tabIndex={0}
-                aria-label={`Week of ${shortDate(w.week_start, true)}: ${w[field] == null ? 'no data' : `${format(w[field] as number)} ${unit}`}`}
+                aria-label={`Week of ${shortDate(w.week_start, true)}: ${val(w, field) == null ? 'no data' : `${format(val(w, field) as number)} ${unit}`}`}
                 onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
                 onFocus={() => setHover(i)} onBlur={() => setHover(null)} />
         ))}
       </svg>
       {hw && (
         <div className="ex-tip" style={{ left: `${(L.x(hover!) / W) * 100}%` }}>
-          <strong>{shortDate(hw.week_start, true)}</strong> · {countryName(hw.country_code)}<br />
+          <strong>{shortDate(hw.week_start, true)}</strong>{hw.country_code !== undefined ? <> · {countryName(hw.country_code ?? null)}</> : null}<br />
           {hv == null ? 'No complete data' : `${format(hv)} ${unit}`}
         </div>
       )}

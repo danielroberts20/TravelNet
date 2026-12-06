@@ -13,14 +13,9 @@ import { dirname, join } from 'node:path';
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'explorer', 'invented.json');
 
-export function mulberry32(seed) {
-  return function next() {
-    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { mulberry32 } from '../src/explorer/random.js';
+
+export { mulberry32 };
 
 const LEGS = [
   { id: 'exampleland', name: 'Exampleland', emoji: '🏝️', code: 'XA', weeks: 10, stopover: false, temp: 24, rain: 3, spend: 1.25, roam: 1.6 },
@@ -98,12 +93,69 @@ export function makeInvented(seed = 20260611) {
   };
 }
 
+const OUT_EXTRA = join(dirname(OUT), 'invented_extra.json');
+
+/**
+ * Views that stay invented until the end-of-trip dataset: weekly mood and resting heart rate for the invented
+ * weeks, and one detailed invented day in Exampleland (a track on an invented coastline, stays, steps by hour,
+ * spending by category, hourly temperature). Same fixed seed.
+ */
+export function makeInventedExtra(seed = 20260612) {
+  const r = mulberry32(seed);
+  const jitter = (sd) => (r() + r() + r() - 1.5) * sd;
+  const base = makeInvented();
+  const weekly = base.weeks.map((w, i) => ({
+    week_start: w.week_start,
+    mood: (Math.round(Math.max(-1, Math.min(1, 0.25 + 0.15 * Math.sin(i / 4) - (w.travel_days ? 0.2 : 0) + jitter(0.12))) * 100) / 100) || 0,   // never -0
+    resting_hr: Math.round(57 + (w.travel_days ? 3 : 0) - (w.steps - 11000) / 1500 + jitter(1.5)),
+  }));
+  // An invented island: a closed coastline around (0..100, 0..60), and a day's walk across part of it.
+  const coast = [];
+  for (let k = 0; k < 36; k++) {
+    const a = (k / 36) * Math.PI * 2;
+    const rad = 1 + 0.12 * Math.sin(3 * a) + 0.08 * Math.cos(5 * a) + jitter(0.03);
+    coast.push([Math.round((50 + 44 * rad * Math.cos(a)) * 10) / 10, Math.round((30 + 25 * rad * Math.sin(a)) * 10) / 10]);
+  }
+  const stays = [
+    { label: 'Hostel', x: 30, y: 38, from: '00:00', to: '08:40' },
+    { label: 'Harbour café', x: 52, y: 47, from: '09:20', to: '10:30' },
+    { label: 'Lookout', x: 71, y: 18, from: '13:10', to: '14:00' },
+    { label: 'Hostel', x: 30, y: 38, from: '18:30', to: '24:00' },
+  ];
+  const track = [];
+  const legs = [[stays[0], stays[1]], [stays[1], stays[2]], [stays[2], stays[3]]];
+  for (const [p, q] of legs) {
+    for (let k = 0; k <= 12; k++) {
+      const t = k / 12;
+      track.push([Math.round((p.x + (q.x - p.x) * t + jitter(2.2)) * 10) / 10, Math.round((p.y + (q.y - p.y) * t + jitter(2.2)) * 10) / 10]);
+    }
+  }
+  const awake = h => h >= 8 && h <= 22;
+  const steps_by_hour = Array.from({ length: 24 }, (_, h) => (awake(h) ? Math.max(0, Math.round(700 + 500 * Math.sin((h - 8) / 2.3) + jitter(350))) : 0));
+  return {
+    weekly,
+    day: {
+      place: 'Exampleland',
+      date_label: 'An invented Saturday',
+      coast, stays, track, steps_by_hour,
+      temp_by_hour: Array.from({ length: 24 }, (_, h) => Math.round((19 + 6 * Math.sin(((h - 9) / 24) * Math.PI * 2) + jitter(0.6)) * 10) / 10),
+      spend_shares: [
+        { category: 'Eating out', share_pct: 46 }, { category: 'Transport', share_pct: 22 },
+        { category: 'Travel and leisure', share_pct: 20 }, { category: 'Groceries', share_pct: 12 },
+      ],
+      sleep_hours: 7.4, mood: 0.6,
+    },
+  };
+}
+
 const text = JSON.stringify(makeInvented(), null, 2) + '\n';
+const textExtra = JSON.stringify(makeInventedExtra(), null, 2) + '\n';
 if (process.argv.includes('--check')) {
-  const same = readFileSync(OUT, 'utf8') === text;
-  console.log(same ? 'invented.json is up to date' : 'invented.json is out of date: run node scripts/make_invented.mjs');
+  const same = readFileSync(OUT, 'utf8') === text && readFileSync(OUT_EXTRA, 'utf8') === textExtra;
+  console.log(same ? 'invented files are up to date' : 'invented files are out of date: run node scripts/make_invented.mjs');
   process.exit(same ? 0 : 1);
 } else if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   writeFileSync(OUT, text);
-  console.log(`wrote ${OUT}`);
+  writeFileSync(OUT_EXTRA, textExtra);
+  console.log(`wrote ${OUT} and ${OUT_EXTRA}`);
 }

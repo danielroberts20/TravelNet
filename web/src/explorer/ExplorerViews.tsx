@@ -2,9 +2,14 @@ import { useMemo, useState, type ReactNode } from 'react';
 import WeekChart from '../charts/WeekChart';
 import HBars from '../charts/HBars';
 import { PALETTE, formatValue } from '../trevor/chart';
+import { featureLabel } from './relate';
 import DocsLink from '../components/DocsLink';
 import type { DocsKey } from '../data/docs';
 import { useExplorerData, type Source } from './useExplorerData';
+import WorldMap from './WorldMap';
+import Relations from './Relations';
+import DayUpClose from './DayUpClose';
+import extra from './invented_extra.json';
 import { countryBands, countryName, filterWeeks, legsWithWeeks, shortDate, type Week } from './data';
 
 const COLOR = { activity: PALETTE[0], sleep: PALETTE[6], move: PALETTE[2], spend: PALETTE[1], temp: PALETTE[3], rain: PALETTE[0] };
@@ -14,14 +19,14 @@ function hexAlpha(hex: string, alpha: number) {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
-function SourceBadge({ source, real }: { source: Source; real: string }) {
-  if (source === 'real') return <span className="ex-badge ex-badge--real">Real · {real}</span>;
+function SourceBadge({ source, real }: { source: Source; real: string | null }) {
+  if (source === 'real' && real) return <span className="ex-badge ex-badge--real">Real · {real}</span>;
   return <span className="ex-badge ex-badge--invented">Invented</span>;
 }
 
 function Card({ title, source, real, docs, docsLabel, caption, table, children }: {
-  title: string; source: Source; real: string; docs: DocsKey; docsLabel: string; caption: ReactNode;
-  table: { head: string[]; rows: (string | number)[][] }; children: ReactNode;
+  title: string; source: Source; real: string | null; docs: DocsKey; docsLabel: string; caption: ReactNode;
+  table?: { head: string[]; rows: (string | number)[][] }; children: ReactNode;
 }) {
   const [showTable, setShowTable] = useState(false);
   return (
@@ -29,11 +34,13 @@ function Card({ title, source, real, docs, docsLabel, caption, table, children }
       <header className="ex-card-head">
         <h3>{title}</h3>
         <SourceBadge source={source} real={real} />
-        <button type="button" className="tr-link-btn" aria-pressed={showTable} onClick={() => setShowTable(t => !t)}>
-          {showTable ? 'Show charts' : 'Show table'}
-        </button>
+        {table && (
+          <button type="button" className="tr-link-btn" aria-pressed={showTable} onClick={() => setShowTable(t => !t)}>
+            {showTable ? 'Show charts' : 'Show table'}
+          </button>
+        )}
       </header>
-      {showTable ? (
+      {showTable && table ? (
         <div className="tr-table-wrap ex-table">
           <table>
             <thead><tr>{table.head.map((h, i) => <th key={h} style={{ textAlign: i ? 'right' : 'left' }}>{h}</th>)}</tr></thead>
@@ -74,6 +81,8 @@ export default function ExplorerViews() {
   if (!weeks.length) return <p className="ex-status">No published weeks yet.</p>;
 
   const common = { weeks, bands, bandColor };
+  const located = doc.weeks.reduce((t, w) => t + (w.location_days || 0), 0);
+  const travel = doc.weeks.reduce((t, w) => t + (w.travel_days || 0), 0);
   const countriesInRange = [...new Set(weeks.map(w => w.country_code))];
   const spendCountries = doc.countries.filter(c => c.spend_index != null);
 
@@ -99,6 +108,24 @@ export default function ExplorerViews() {
           ))}
         </ul>
       </div>
+
+      <Card title="The trip at a glance" source={source} real="per country" docs="platformOverview" docsLabel="How location becomes countries"
+            caption={source === 'real'
+              ? <>Days spent in each country so far, through the latest published week. {travel} of {located} located days were travel days.</>
+              : <>The invented trip&apos;s countries are not on the real map; the map appears when the published file loads.</>}
+            table={{ head: ['Country', 'Days'], rows: doc.countries.map(c => [countryName(c.country_code), c.days]) }}>
+        {source === 'real' && <WorldMap countries={doc.countries} />}
+        <div className="ex-grid2">
+          <figure><figcaption>Days per country</figcaption>
+            <HBars color={PALETTE[2]} rows={doc.countries.map(c => ({ label: countryName(c.country_code), value: c.days }))} />
+          </figure>
+          <figure><figcaption>The legs so far</figcaption>
+            <ol className="ex-legs">
+              {legs.map(l => <li key={l.id}><span aria-hidden="true">{l.emoji}</span> {l.name}{l.stopover ? ' (stopover)' : ''} <span className="ex-legs-dates">{shortDate(l.first_week!)} – {shortDate(l.last_week!)}</span></li>)}
+            </ol>
+          </figure>
+        </div>
+      </Card>
 
       <Card title="Weekly rhythm" source={source} real="weekly" docs="dataModel" docsLabel="What each measure is"
             caption="Average per day for each week, from the smartwatch. Shading shows the country each week was mostly spent in."
@@ -145,6 +172,26 @@ export default function ExplorerViews() {
         <div className="ex-grid2">
           <figure><figcaption>Average temperature (°C)</figcaption><WeekChart {...common} field="temp_avg_c" title="Temperature" unit="°C" color={COLOR.temp} /></figure>
           <figure><figcaption>Rain (mm a day)</figcaption><WeekChart {...common} field="precipitation_mm" title="Rain" unit="mm a day" kind="bar" color={COLOR.rain} /></figure>
+        </div>
+      </Card>
+
+      <Card title="How it relates" source={source} real="coefficients" docs="correlations" docsLabel="How the correlations are worked out"
+            caption="Each square compares two daily measures against their own recent baseline (Spearman). Blue moves together, orange moves apart; an outline marks a robust result. The scatter behind a square is invented: daily values stay private."
+            table={{ head: ['Pair', 'ρ', 'Robust'], rows: doc.correlations.map(c => [`${featureLabel(c.a)} · ${featureLabel(c.b)}`, c.rho.toFixed(2), c.robust ? 'yes' : 'no']) }}>
+        <Relations correlations={doc.correlations} />
+      </Card>
+
+      <Card title="A day up close" source="invented" real={null} docs="dashboardPages" docsLabel="What the private console shows"
+            caption="One made-up day in a made-up place, at the level of detail the private console keeps: the track, the stays, the hours. Real days stay private until the public dataset at the end of the trip.">
+        <DayUpClose />
+      </Card>
+
+      <Card title="Mood and heart" source="invented" real={null} docs="privacy" docsLabel="Why these stay private"
+            caption="Weekly mood check-ins and resting heart rate are private, so this view uses the invented trip. It shows what the end-of-trip dataset will hold."
+            table={{ head: ['Week', 'Mood', 'Resting HR'], rows: extra.weekly.map(w => [shortDate(w.week_start, true), w.mood, w.resting_hr]) }}>
+        <div className="ex-grid2">
+          <figure><figcaption>Mood (−1 to 1)</figcaption><WeekChart weeks={extra.weekly} field="mood" title="Mood" baseline={0} color={PALETTE[6]} format={v => v.toFixed(1)} /></figure>
+          <figure><figcaption>Resting heart rate (bpm)</figcaption><WeekChart weeks={extra.weekly} field="resting_hr" title="Resting heart rate" unit="bpm" color={PALETTE[7]} /></figure>
         </div>
       </Card>
     </div>
