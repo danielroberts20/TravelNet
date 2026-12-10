@@ -15,8 +15,15 @@ from database.location.sub_places.table import (
     SubPlaceRecord,
     DEFAULT_RADIUS_M,
 )
+from database.location.known_places.merge import merge_places, MergeError
+from database.location.visit_sub_places.table import (
+    table as visit_sub_places_table,
+    VisitSubPlaceRecord,
+)
 from triggers.location_change import (
     add_known_place_now,
+    add_known_place_at,
+    effective_radius_m,
     AlreadyKnownPlaceError,
     NoRecentLocationError,
     AirborneError,
@@ -30,9 +37,38 @@ class PlaceRequest(BaseModel):
     label: str
     notes: str
 
+PLACE_RADIUS_MIN_M = 25
+PLACE_RADIUS_MAX_M = 3000
+
 class PlaceUpdateRequest(BaseModel):
     label: Optional[str] = None
     notes: Optional[str] = None
+    latitude: Optional[float] = None     # move the centre (future detection only)
+    longitude: Optional[float] = None
+    radius_m: Optional[int] = None       # null resets to the global default
+
+class AddPlaceAtRequest(BaseModel):
+    latitude: float
+    longitude: float
+    label: Optional[str] = None
+    notes: Optional[str] = None
+    radius_m: Optional[int] = None
+    force: bool = False                  # add even inside another place's radius
+
+class MergePlacesRequest(BaseModel):
+    place_ids: list[int]
+    label: str
+    latitude: float
+    longitude: float
+    radius_m: int
+    notes: Optional[str] = None
+    sub_place_radii: Optional[dict[int, int]] = None   # per merged place, for its new sub-place
+    dry_run: bool = False
+
+class VisitSubPlaceRequest(BaseModel):
+    sub_place_id: int
+    arrived_at: Optional[str] = None
+    departed_at: Optional[str] = None
 
 class DeletePlaceRequest(BaseModel):
     confirm_id: int   # must equal the place id in the URL
@@ -78,6 +114,8 @@ def _place_row_to_dict(row) -> dict:
         "visit_count": d["visit_count"],
         "total_time_mins": d["total_time_mins"],
         "is_geocoded": bool(d.get("geocoded_at")),
+        "radius_m": d.get("radius_m"),
+        "effective_radius_m": effective_radius_m(d.get("radius_m")),
     }
 
 
@@ -131,7 +169,7 @@ def list_places():
         rows = conn.execute("""
             SELECT
                 kp.id, kp.label, kp.notes, kp.latitude, kp.longitude,
-                kp.first_seen, kp.last_visited, kp.visit_count, kp.total_time_mins,
+                kp.first_seen, kp.last_visited, kp.visit_count, kp.total_time_mins, kp.radius_m,
                 p.display_name, p.geocoded_at, p.timezone
             FROM known_places kp
             LEFT JOIN places p ON p.id = kp.place_id
@@ -158,13 +196,114 @@ def add_current_place(request: AddCurrentPlaceRequest):
         row = conn.execute("""
             SELECT
                 kp.id, kp.label, kp.notes, kp.latitude, kp.longitude,
-                kp.first_seen, kp.last_visited, kp.visit_count, kp.total_time_mins,
+                kp.first_seen, kp.last_visited, kp.visit_count, kp.total_time_mins, kp.radius_m,
                 p.display_name, p.geocoded_at, p.timezone
             FROM known_places kp
             LEFT JOIN places p ON p.id = kp.place_id
             WHERE kp.id = ?
         """, (place_id,)).fetchone()
     return _place_row_to_dict(row)
+
+
+def _place_by_id(place_id: int) -> dict:
+    with get_conn() as conn:
+        row = conn.execute("""
+            SELECT
+                kp.id, kp.label, kp.notes, kp.latitude, kp.longitude,
+                kp.first_seen, kp.last_visited, kp.visit_count, kp.total_time_mins, kp.radius_m,
+                p.display_name, p.geocoded_at, p.timezone
+            FROM known_places kp
+            LEFT JOIN places p ON p.id = kp.place_id
+            WHERE kp.id = ?
+        """, (place_id,)).fetchone()
+    return _place_row_to_dict(row)
+
+
+@router.post("/add-at", dependencies=[Depends(require_upload_token)])
+def add_place_at(request: AddPlaceAtRequest):
+    """Add a known place at given coordinates (no visit is opened)."""
+    _validate_geo(request.latitude, request.longitude, None)
+    _validate_place_radius(request.radius_m)
+    try:
+        place_id = add_known_place_at(request.latitude, request.longitude, label=_clean(request.label),
+                                      notes=_clean(request.notes), radius_m=request.radius_m, force=request.force)
+    except AlreadyKnownPlaceError as e:
+        raise HTTPException(status_code=409, detail={
+            "message": "That point is already inside a known place",
+            "place_id": e.place_id,
+            "label": e.label,
+        })
+    return _place_by_id(place_id)
+
+
+@router.post("/merge", dependencies=[Depends(require_upload_token)])
+def merge(request: MergePlacesRequest):
+    """Merge places into a new, larger parent place. ``dry_run`` returns the counts only."""
+    label = _clean(request.label)
+    if not label:
+        raise HTTPException(status_code=422, detail="label is required")
+    _validate_geo(request.latitude, request.longitude, None)
+    _validate_place_radius(request.radius_m)
+    for r in (request.sub_place_radii or {}).values():
+        _validate_geo(None, None, r)
+    try:
+        summary = merge_places(request.place_ids, label, request.latitude, request.longitude, request.radius_m,
+                               notes=_clean(request.notes), sub_place_radii=request.sub_place_radii,
+                               dry_run=request.dry_run)
+    except MergeError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    if not request.dry_run:
+        logger.warning("Merged known places %s into new place %d (%r): %d visit(s) -> %d",
+                       request.place_ids, summary["parent_id"], label,
+                       summary["visits_before"], summary["visits_after"])
+        summary["place"] = _place_by_id(summary["parent_id"])
+    return summary
+
+
+def _require_visit(visit_id: int) -> dict:
+    with get_conn(read_only=True) as conn:
+        row = conn.execute(
+            "SELECT id, known_place_id, arrived_at, departed_at FROM place_visits WHERE id = ?", (visit_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Visit not found")
+    return dict(row)
+
+
+@router.get("/visits/{visit_id}/sub-places", dependencies=[Depends(require_upload_token)])
+def list_visit_sub_places(visit_id: int):
+    _require_visit(visit_id)
+    return {"sub_places": visit_sub_places_table.list_for_visit(visit_id)}
+
+
+@router.post("/visits/{visit_id}/sub-places", dependencies=[Depends(require_upload_token)])
+def add_visit_sub_place(visit_id: int, request: VisitSubPlaceRequest):
+    """Attribute a sub-place to a visit by hand. Times are optional."""
+    visit = _require_visit(visit_id)
+    sp = sub_places_table.get(request.sub_place_id)
+    if not sp or sp["archived_at"] or sp["known_place_id"] != visit["known_place_id"]:
+        raise HTTPException(status_code=422, detail="sub-place must be an active sub-place of the visit's place")
+    for ts in (request.arrived_at, request.departed_at):
+        if ts is not None:
+            try:
+                datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            except ValueError:
+                raise HTTPException(status_code=422, detail=f"bad timestamp: {ts}")
+    row_id = visit_sub_places_table.insert(VisitSubPlaceRecord(
+        visit_id=visit_id, sub_place_id=request.sub_place_id, source="manual",
+        arrived_at=request.arrived_at, departed_at=request.departed_at))
+    if row_id is None:
+        raise HTTPException(status_code=409, detail="that sub-place is already on this visit at that time")
+    return visit_sub_places_table.get(row_id)
+
+
+@router.delete("/visits/{visit_id}/sub-places/{row_id}", dependencies=[Depends(require_upload_token)])
+def remove_visit_sub_place(visit_id: int, row_id: int):
+    """Soft-remove an attribution (auto, merge or manual)."""
+    row = visit_sub_places_table.get(row_id)
+    if not row or row["visit_id"] != visit_id or not visit_sub_places_table.remove(row_id):
+        raise HTTPException(status_code=404, detail="Attribution not found")
+    return {"status": "removed"}
 
 
 @router.patch("/visits/{visit_id}", dependencies=[Depends(require_upload_token)])
@@ -198,6 +337,16 @@ def update_place(place_id: int, request: PlaceUpdateRequest):
             if "notes" in fields:
                 set_parts.append("notes = ?")
                 values.append(request.notes)
+            if "latitude" in fields or "longitude" in fields:
+                if request.latitude is None or request.longitude is None:
+                    raise HTTPException(status_code=422, detail="latitude and longitude must be set together")
+                _validate_geo(request.latitude, request.longitude, None)
+                set_parts += ["latitude = ?", "longitude = ?"]
+                values += [request.latitude, request.longitude]
+            if "radius_m" in fields:
+                _validate_place_radius(request.radius_m)
+                set_parts.append("radius_m = ?")
+                values.append(request.radius_m)
             if set_parts:
                 conn.execute(
                     f"UPDATE known_places SET {', '.join(set_parts)} WHERE id = ?",
@@ -206,7 +355,7 @@ def update_place(place_id: int, request: PlaceUpdateRequest):
         updated = conn.execute("""
             SELECT
                 kp.id, kp.label, kp.notes, kp.latitude, kp.longitude,
-                kp.first_seen, kp.last_visited, kp.visit_count, kp.total_time_mins,
+                kp.first_seen, kp.last_visited, kp.visit_count, kp.total_time_mins, kp.radius_m,
                 p.display_name, p.geocoded_at, p.timezone
             FROM known_places kp
             LEFT JOIN places p ON p.id = kp.place_id
@@ -328,10 +477,22 @@ def _validate_geo(lat, lon, radius) -> None:
         raise HTTPException(status_code=422, detail="radius_m must be between 5 and 500")
 
 
+def _validate_place_radius(radius) -> None:
+    if radius is not None and not (PLACE_RADIUS_MIN_M <= radius <= PLACE_RADIUS_MAX_M):
+        raise HTTPException(status_code=422,
+                            detail=f"radius_m must be between {PLACE_RADIUS_MIN_M} and {PLACE_RADIUS_MAX_M}")
+
+
 def _require_place(place_id: int) -> None:
     with get_conn(read_only=True) as conn:
         if not conn.execute("SELECT 1 FROM known_places WHERE id = ? AND deleted_at IS NULL", (place_id,)).fetchone():
             raise HTTPException(status_code=404, detail="Place not found")
+
+
+def _place_radius(place_id: int) -> float:
+    with get_conn(read_only=True) as conn:
+        row = conn.execute("SELECT radius_m FROM known_places WHERE id = ?", (place_id,)).fetchone()
+    return effective_radius_m(row["radius_m"] if row else None)
 
 
 @router.get("/sub-place-types", dependencies=[Depends(require_upload_token)])
@@ -345,7 +506,7 @@ def list_sub_places(place_id: int):
     return {
         "sub_places": sub_places_table.list_for_place(place_id),
         # Source of truth for the UI's "pin is outside the parent place" warning.
-        "parent_radius_m": general.LOCATION_CHANGE_RADIUS_M,
+        "parent_radius_m": _place_radius(place_id),
     }
 
 

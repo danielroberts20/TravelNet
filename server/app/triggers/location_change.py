@@ -1,5 +1,6 @@
 import logging
 
+from config import general
 from triggers.dispatch import dispatch
 from util import haversine_m
 from config.general import (
@@ -16,6 +17,7 @@ from config.general import (
 from database.location.geocoding import get_place_id, insert_geocode, reverse_geocode
 from database.location.known_places.table import table as known_places_table, KnownPlaceRecord
 from database.connection import get_conn, to_iso_str
+from database.location.sub_places.attribution import attribute_visit
 from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
@@ -120,10 +122,12 @@ def get_all_open_visits():
     """Return all place_visits rows where departed_at IS NULL, joined to known_places."""
     with get_conn(read_only=True) as conn:
         return conn.execute("""
-            SELECT pv.id, pv.known_place_id, kp.latitude, kp.longitude, pv.arrived_at
+            SELECT pv.id, pv.known_place_id, kp.latitude, kp.longitude, pv.arrived_at, kp.radius_m
             FROM place_visits pv
             JOIN known_places kp ON kp.id = pv.known_place_id
             WHERE pv.departed_at IS NULL
+              AND pv.superseded_by IS NULL      -- a merged place's open visit lives on in its parent
+              AND kp.deleted_at IS NULL
             ORDER BY pv.arrived_at DESC
         """).fetchall()
 
@@ -139,7 +143,12 @@ def get_first_point_after(timestamp: str):
         """, (timestamp,)).fetchone()
 
 
-def get_last_in_radius_timestamp(kp_lat: float, kp_lon: float, arrived_at: str):
+def effective_radius_m(radius_m) -> float:
+    """A place's own radius, or the global LOCATION_CHANGE_RADIUS_M when it has none."""
+    return radius_m if radius_m else LOCATION_CHANGE_RADIUS_M
+
+
+def get_last_in_radius_timestamp(kp_lat: float, kp_lon: float, arrived_at: str, radius_m=None):
     """Find the timestamp marking the end of the *current* stay at a known place.
 
     Walks forward chronologically from arrived_at, tracking the most recent
@@ -155,6 +164,7 @@ def get_last_in_radius_timestamp(kp_lat: float, kp_lon: float, arrived_at: str):
     folded into the current stay — the function stops at the first confirmed
     departure and never scans past it looking for later data.
     """
+    radius = effective_radius_m(radius_m)
     with get_conn(read_only=True) as conn:
         rows = conn.execute("""
             SELECT timestamp, latitude, longitude FROM location_unified
@@ -167,7 +177,7 @@ def get_last_in_radius_timestamp(kp_lat: float, kp_lon: float, arrived_at: str):
     i = 0
     while i < n:
         r = rows[i]
-        if haversine_m(kp_lat, kp_lon, r['latitude'], r['longitude']) <= LOCATION_CHANGE_RADIUS_M:
+        if haversine_m(kp_lat, kp_lon, r['latitude'], r['longitude']) <= radius:
             last_in_radius = r['timestamp']
             i += 1
             continue
@@ -179,7 +189,7 @@ def get_last_in_radius_timestamp(kp_lat: float, kp_lon: float, arrived_at: str):
         while j < n:
             rj = rows[j]
             elapsed_mins = (datetime.fromisoformat(rj['timestamp']) - gap_start_dt).total_seconds() / 60
-            if haversine_m(kp_lat, kp_lon, rj['latitude'], rj['longitude']) <= LOCATION_CHANGE_RADIUS_M:
+            if haversine_m(kp_lat, kp_lon, rj['latitude'], rj['longitude']) <= radius:
                 if elapsed_mins < LOCATION_DEPARTURE_CONFIRMATION_MINS:
                     confirmed = False  # returned before the gap was confirmed — just a blip
                 break
@@ -217,9 +227,9 @@ def check_departure():
     )
 
     for visit in open_visits:
-        visit_id, place_id, kp_lat, kp_lon, arrived_at = visit
+        visit_id, place_id, kp_lat, kp_lon, arrived_at, radius_m = visit
 
-        last_in = get_last_in_radius_timestamp(kp_lat, kp_lon, arrived_at)
+        last_in = get_last_in_radius_timestamp(kp_lat, kp_lon, arrived_at, radius_m)
 
         if last_in is None:
             # No in-radius point found since arrived_at — stale/orphaned visit.
@@ -238,6 +248,12 @@ def check_departure():
         duration_mins = max(0, int((departed_dt - arrived_dt).total_seconds() / 60))
 
         known_places_table.close_visit(visit_id, place_id, last_in, duration_mins)
+
+        # Sub-place attribution must never break departure handling.
+        try:
+            attribute_visit(visit_id)
+        except Exception:
+            logger.exception("Sub-place attribution failed for visit %d", visit_id)
 
         with get_conn(read_only=True) as conn:
             row = conn.execute(
@@ -289,16 +305,19 @@ def get_address(lat, lon):
     return dict(row) if row else None
 
 def get_nearest_known_place(lat, lon):
-    """Return the nearest known place row if within LOCATION_CHANGE_RADIUS_M, else None."""
+    """Return the nearest known place whose own radius contains the point, else None.
+
+    A place's radius is known_places.radius_m, or LOCATION_CHANGE_RADIUS_M when it has none.
+    """
     with get_conn(read_only=True) as conn:
         rows = conn.execute(
-            "SELECT id, latitude, longitude FROM known_places WHERE deleted_at IS NULL"
+            "SELECT id, latitude, longitude, radius_m FROM known_places WHERE deleted_at IS NULL"
         ).fetchall()
     closest = None
     closest_dist = float('inf')
     for r in rows:
         dist = haversine_m(lat, lon, r['latitude'], r['longitude'])
-        if dist <= LOCATION_CHANGE_RADIUS_M and dist < closest_dist:
+        if dist <= effective_radius_m(r['radius_m']) and dist < closest_dist:
             closest = r
             closest_dist = dist
     return closest
@@ -352,11 +371,44 @@ def _handle_known_place(nearest, arrived_at: str) -> bool:
     return True
 
 
-def _handle_new_place(lat: float, lon: float, arrived_at: str) -> None:
-    """Create a new known place and its first visit, then fire the discovery notification."""
+def auto_radius_m(lat: float, lon: float, start: str, end: str) -> int | None:
+    """Size a new place from its discovery stay: twice the 95th-percentile distance of the
+    stay's points from the centre, clamped to LOCATION_AUTO_RADIUS_MIN_M..MAX_M.
+    None when there are too few points to judge."""
+    with get_conn(read_only=True) as conn:
+        rows = conn.execute("""
+            SELECT latitude, longitude FROM location_unified
+            WHERE timestamp BETWEEN ? AND ?
+        """, (start, end)).fetchall()
+    if len(rows) < LOCATION_MINIMUM_POINTS:
+        return None
+    dists = sorted(haversine_m(lat, lon, r['latitude'], r['longitude']) for r in rows)
+    p95 = dists[int(0.95 * (len(dists) - 1))]
+    return int(round(min(max(2 * p95, general.LOCATION_AUTO_RADIUS_MIN_M), general.LOCATION_AUTO_RADIUS_MAX_M)))
+
+
+def _handle_new_place(lat: float, lon: float, arrived_at: str, streak_end: str | None = None) -> None:
+    """Create a new known place and its first visit, then fire the discovery notification.
+
+    With LOCATION_AUTO_RADIUS_MODE 'live' the place gets its own radius sized from the
+    discovery stay; in 'shadow' the size is only logged and the place uses the global radius.
+    """
+    radius_m = None
+    mode = general.LOCATION_AUTO_RADIUS_MODE
+    if mode in ("shadow", "live"):
+        end = streak_end or to_iso_str(datetime.fromisoformat(arrived_at) + timedelta(minutes=LOCATION_STAY_DURATION_MINS))
+        try:
+            sized = auto_radius_m(lat, lon, arrived_at, end)
+        except Exception:
+            logger.exception("Auto radius failed at %.4f, %.4f", lat, lon)
+            sized = None
+        if mode == "live":
+            radius_m = sized
+        else:
+            logger.info("[shadow] auto radius for new place at %.4f, %.4f would be %s m", lat, lon, sized)
     geo_place_id = get_place_id(lat, lon)
     place_id = known_places_table.insert(KnownPlaceRecord(
-        latitude=lat, longitude=lon, first_seen=arrived_at, place_id=geo_place_id,
+        latitude=lat, longitude=lon, first_seen=arrived_at, place_id=geo_place_id, radius_m=radius_m,
     ))
     visit_id = known_places_table.insert_visit(place_id, arrived_at)
     known_places_table.set_current_visit(place_id, visit_id)
@@ -461,6 +513,30 @@ def add_known_place_now(label: str | None = None, notes: str | None = None) -> i
     return place_id
 
 
+def add_known_place_at(lat: float, lon: float, label: str | None = None, notes: str | None = None,
+                       radius_m: int | None = None, force: bool = False) -> int:
+    """Add a known place at given coordinates (the Dashboard map's "Add place here").
+
+    Unlike add_known_place_now no visit is opened: the owner is pointing at a map,
+    not standing there. Raises AlreadyKnownPlaceError when the point is inside
+    another place's radius, unless ``force``. Returns the new known_places id.
+    """
+    if not force:
+        nearest = get_nearest_known_place(lat, lon)
+        if nearest is not None:
+            with get_conn(read_only=True) as conn:
+                existing = conn.execute("SELECT label FROM known_places WHERE id = ?", (nearest['id'],)).fetchone()
+            raise AlreadyKnownPlaceError(nearest['id'], existing['label'] if existing else None)
+    now = to_iso_str(datetime.now(timezone.utc))
+    with get_conn() as conn:
+        place_id = conn.execute("""
+            INSERT INTO known_places (latitude, longitude, place_id, first_seen, visit_count, label, notes, radius_m)
+            VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+        """, (lat, lon, get_place_id(lat, lon), now, label or None, notes or None, radius_m)).lastrowid
+    logger.important("Added known place %d from the map", place_id)
+    return place_id
+
+
 # ---------------------------------------------------------------------------
 # Core detection logic (shared by real-time trigger and retroactive scan)
 # ---------------------------------------------------------------------------
@@ -501,7 +577,7 @@ def detect_arrival(streak=None):
     else:
         # Unknown place — long arrival window
         if duration >= LOCATION_STAY_DURATION_MINS:
-            _handle_new_place(lat, lon, streak_start)
+            _handle_new_place(lat, lon, streak_start, streak_end)
             return True
 
     return False
