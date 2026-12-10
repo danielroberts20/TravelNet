@@ -31,6 +31,8 @@ def db():
             label            TEXT,
             notes            TEXT,
             deleted_at       TEXT,
+            radius_m         INTEGER,
+            merged_into      INTEGER,
             latitude         REAL NOT NULL,
             longitude        REAL NOT NULL,
             place_id         INTEGER,

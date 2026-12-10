@@ -28,6 +28,7 @@ class KnownPlaceRecord:
     place_id: Optional[int] = None
     label: Optional[str] = None
     notes: Optional[str] = None
+    radius_m: Optional[int] = None   # None = the global LOCATION_CHANGE_RADIUS_M
 
 
 class KnownPlacesTable(BaseTable[KnownPlaceRecord]):
@@ -98,6 +99,15 @@ class KnownPlacesTable(BaseTable[KnownPlaceRecord]):
             except sqlite3.OperationalError:
                 pass  # Column already exists
 
+            # Per-place radius (NULL = the global LOCATION_CHANGE_RADIUS_M) and, for a
+            # place merged into a larger one, the parent it was merged into.
+            for ddl in ("ALTER TABLE known_places ADD COLUMN radius_m INTEGER",
+                        "ALTER TABLE known_places ADD COLUMN merged_into INTEGER REFERENCES known_places(id)"):
+                try:
+                    conn.execute(ddl)
+                except sqlite3.OperationalError:
+                    pass  # Column already exists
+
     def init_cleaned_view(self) -> None:
         """Create the place_visits_cleaned view — place_visits minus superseded rows.
 
@@ -125,9 +135,10 @@ class KnownPlacesTable(BaseTable[KnownPlaceRecord]):
         """Insert a new known place and return its id."""
         with get_conn() as conn:
             cursor = conn.execute("""
-                INSERT INTO known_places (latitude, longitude, place_id, first_seen, visit_count, last_visited, label, notes)
-                VALUES (?, ?, ?, ?, 1, ?, ?, ?)
-            """, (record.latitude, record.longitude, record.place_id, record.first_seen, record.first_seen, record.label, record.notes))
+                INSERT INTO known_places (latitude, longitude, place_id, first_seen, visit_count, last_visited, label, notes, radius_m)
+                VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)
+            """, (record.latitude, record.longitude, record.place_id, record.first_seen, record.first_seen,
+                  record.label, record.notes, record.radius_m))
             return cursor.lastrowid
 
     def label_place(self, place_id: int, label: str) -> bool:

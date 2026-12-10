@@ -21,7 +21,7 @@ def client():
     conn = sqlite3.connect(":memory:", check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("CREATE TABLE known_places (id INTEGER PRIMARY KEY AUTOINCREMENT, deleted_at TEXT)")
+    conn.execute("CREATE TABLE known_places (id INTEGER PRIMARY KEY AUTOINCREMENT, deleted_at TEXT, radius_m INTEGER)")
     conn.execute("INSERT INTO known_places DEFAULT VALUES")
     app = FastAPI()
     app.include_router(places_router.router, prefix="/upload/places")
@@ -41,7 +41,7 @@ def test_create_and_list(client):
     r = _create(client, type="cafe", notes="  good wifi ")
     assert r.status_code == 200
     d = r.json()
-    assert d["type"] == "cafe" and d["notes"] == "good wifi" and d["radius_m"] == 30
+    assert d["type"] == "cafe" and d["notes"] == "good wifi" and d["radius_m"] == 50
     listing = client.get("/upload/places/1/sub-places").json()
     assert listing["sub_places"][0]["id"] == d["id"]
     assert listing["parent_radius_m"] > 0

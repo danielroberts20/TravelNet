@@ -21,7 +21,7 @@ from typing import Optional
 from database.base import BaseTable
 from database.connection import get_conn, to_iso_str
 
-DEFAULT_RADIUS_M = 30
+DEFAULT_RADIUS_M = 50   # was 30; GPS is typically good to about 50 m (2026-12)
 
 # (category, name) — seeded once; free entry adds more via get_or_create_type().
 DEFAULT_TYPES: list[tuple[str, str]] = [
@@ -77,7 +77,7 @@ class SubPlacesTable(BaseTable[SubPlaceRecord]):
                     notes          TEXT,
                     latitude       REAL,
                     longitude      REAL,
-                    radius_m       INTEGER NOT NULL DEFAULT 30,
+                    radius_m       INTEGER NOT NULL DEFAULT 50,
                     wifi_ssid      TEXT,
                     created_at     TEXT NOT NULL,
                     archived_at    TEXT
