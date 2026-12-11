@@ -141,9 +141,48 @@ def describe_transition(online: bool, now: datetime, *, first_check: bool = Fals
                 else ("💻  PC Offline", "❌ Compute service is no longer available."))
 
 
+class TransitionTracker:
+    """Decides which PC on/off pushes are due, from two readings each poll: `ssh_ok` (a full SSH login works, so the
+    compute services are usable) and `up` (any of its ports answers, so the machine is on).
+
+    The PC can be on, and gone again, without SSH ever answering (it boots, runs for a few minutes and is turned off):
+    pushes on SSH alone never mentioned that, so "went offline" is also due when the machine was seen up and then both
+    ports closed, unless the SSH drop already said so."""
+
+    def __init__(self):
+        self.ssh_ok = None
+        self.up = None
+        self.up_since = None
+        self.told_off = False
+
+    def update(self, ssh_ok: bool, up: bool, now: datetime) -> list[dict]:
+        """The pushes due now: [{"online": bool, "first_check": bool, "online_for": timedelta | None}]."""
+        up = bool(up or ssh_ok)       # a working login proves the machine is on
+        due = []
+        if ssh_ok != self.ssh_ok:
+            if ssh_ok:
+                due.append({"online": True, "first_check": self.ssh_ok is None, "online_for": None})
+                self.told_off = False
+            elif self.ssh_ok is not None:         # SSH dropped: avoid notifying on the first poll if already offline
+                due.append({"online": False, "first_check": False,
+                            "online_for": (now - self.up_since) if self.up_since else None})
+                self.told_off = True
+        if up and not self.up:
+            self.up_since = self.up_since or now
+            if not ssh_ok:
+                self.told_off = False
+        elif self.up and not up:
+            if not self.told_off:
+                due.append({"online": False, "first_check": False,
+                            "online_for": (now - self.up_since) if self.up_since else None})
+            self.up_since, self.told_off = None, False
+        self.ssh_ok, self.up = ssh_ok, up
+        return due
+
+
 def _poll_ssh(interval: int = 10):
-    global pc_active
-    previous_state = None
+    global pc_active, pc_changed_at
+    tracker = TransitionTracker()
 
     while True:
         try:
@@ -152,17 +191,18 @@ def _poll_ssh(interval: int = 10):
             current_state = True
         except Exception:
             current_state = False
+        try:
+            up = current_state or bool(probe_ports().get("open"))
+        except Exception:
+            up = current_state
 
-        if current_state != previous_state:
-            global pc_changed_at, _online_since
-            now = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
+        if current_state != tracker.ssh_ok:
             pc_changed_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-            if current_state or previous_state is not None:  # avoid notifying on first poll if already offline
-                title, body = describe_transition(current_state, now, first_check=previous_state is None,
-                                                  online_for=(now - _online_since) if _online_since and not current_state else None)
-                send_notification(title=title, body=body)
-            _online_since = now if current_state else None
-            previous_state = current_state
+        for event in tracker.update(current_state, up, now):
+            title, body = describe_transition(event["online"], now, first_check=event["first_check"],
+                                              online_for=event["online_for"])
+            send_notification(title=title, body=body)
 
         pc_active = current_state
         time.sleep(interval)
