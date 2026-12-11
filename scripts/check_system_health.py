@@ -102,6 +102,16 @@ EXPECTED_SERVICES = ["docker", "cloudflared", "prefect-server"]
 # Units we will try to restart (never docker itself).
 RESTARTABLE_SERVICES = {"cloudflared", "prefect-server"}
 
+# cron runs the monitor with PATH=/usr/bin:/bin, but Debian installs smartctl in /usr/sbin. Looking it up by bare
+# name raised FileNotFoundError on every cron run, so SMART was silently skipped for months (found 2026-12-11).
+SMARTCTL_DIRS = ("/usr/sbin", "/sbin", "/usr/local/sbin", "/usr/bin", "/usr/local/bin")
+
+
+def find_smartctl() -> str | None:
+    """Full path of smartctl, searching the usual sbin folders as well as PATH; None if it is not installed."""
+    return shutil.which("smartctl", path=os.pathsep.join([os.environ.get("PATH", ""), *SMARTCTL_DIRS]))
+
+
 # (device_path, label, smartctl_type)
 SMART_DEVICES = [
     ("/dev/sda", "SSD", "sat"),   # Samsung 870 EVO 500GB, ASM225CM bridge
@@ -157,6 +167,7 @@ COOLDOWNS = {
     "wal":        3_600,
     "oom":       43_200,   # 12 h
     "smart":     86_400,   # 24 h (also throttles the check itself)
+    "smart_tool": 86_400,  # 24 h: smartctl missing or a drive unreadable (monitoring blind, not a drive failure)
     "zombie":     7_200,
 }
 
@@ -730,6 +741,16 @@ def check_smart() -> list[Alert]:
     if _last_run_within("smart", COOLDOWNS["smart"]):
         print("  smart: skipped (checked within last 24 h)")
         return []
+
+    smartctl = find_smartctl()
+    if smartctl is None:
+        # Do not mark the check as run: try again next tick. Say so loudly instead of skipping quietly.
+        print("  smart: smartctl not found — SMART monitoring is NOT working")
+        return [Alert(
+            "smart_tool", "⚠️ SMART monitoring is blind",
+            "smartctl was not found, so drive health is not being checked (install smartmontools).",
+            "smart_tool",
+        )]
     _mark_last_run("smart")
 
     alerts = []
@@ -739,24 +760,28 @@ def check_smart() -> list[Alert]:
             continue
         try:
             health = subprocess.run(
-                ["smartctl", "-H", "-d", dev_type, device],
+                [smartctl, "-H", "-d", dev_type, device],
                 capture_output=True, text=True, timeout=20,
             )
             attrs = subprocess.run(
-                ["smartctl", "-A", "-d", dev_type, device],
+                [smartctl, "-A", "-d", dev_type, device],
                 capture_output=True, text=True, timeout=20,
             )
-        except FileNotFoundError:
-            print("  smart: smartctl not installed — skipping all SMART checks")
-            break
         except Exception as e:
             print(f"  smart {label}: failed — {e}")
+            alerts.append(Alert(
+                f"smart_tool_{device}", f"⚠️ SMART could not be read — {label}",
+                f"{device}: smartctl failed ({type(e).__name__}); drive health was not checked.",
+                "smart_tool",
+            ))
             continue
 
         passed = "PASSED" in health.stdout
-        print(f"  smart {label}: {'PASSED' if passed else 'FAILED or unknown'}")
+        failed = "FAILED" in health.stdout
+        verdict = "PASSED" if passed else "FAILED" if failed else "unknown"
+        print(f"  smart {label}: {verdict}")
 
-        if "FAILED" in health.stdout:
+        if failed:
             alerts.append(Alert(
                 f"smart_health_{device}",
                 f"🔴 SMART FAILED — {label}",
@@ -764,13 +789,19 @@ def check_smart() -> list[Alert]:
                 "smart", critical=True,
                 metadata={"device": device},
             ))
+        elif not passed:
+            alerts.append(Alert(
+                f"smart_tool_{device}", f"⚠️ SMART could not be read — {label}",
+                f"{device}: smartctl gave no PASSED/FAILED verdict; drive health was not checked.",
+                "smart_tool",
+            ))
 
         for line in attrs.stdout.splitlines():
             if "Reallocated_Sector_Ct" in line or "Current_Pending_Sector" in line:
                 parts = line.split()
                 raw = int(parts[-1]) if parts and parts[-1].isdigit() else 0
+                print(f"  smart {label}: {parts[1]} = {raw}")
                 if raw > 0:
-                    print(f"  smart {label}: bad sectors — {parts[1]} = {raw}")
                     alerts.append(Alert(
                         f"smart_sectors_{device}",
                         f"⚠️ SMART Bad Sectors — {label}",

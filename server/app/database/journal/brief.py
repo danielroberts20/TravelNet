@@ -13,6 +13,8 @@ already answers.
   spending     every transaction with local currency first, plus WHY it stands out: bigger
                than the user's usual for that currency, first time at that merchant, or a
                rarely used category
+  travel       time in a vehicle (bus, car, train) and flights, from the phone's location fixes: steps only
+               count walking, so a long journey day has few of them without being a day of doing nothing
   body         steps, distance and sleep against the user's last four weeks
   context      cities either side, mood check-ins, and earlier journal entries that mention
                the places visited
@@ -22,6 +24,7 @@ already answers.
 `places` the known places involved (so a stated fact can be proposed as a place note).
 """
 
+import math
 import re
 import sqlite3
 import statistics
@@ -38,6 +41,10 @@ _SPEND = ("t.is_internal = 0 AND t.is_interest = 0 AND (t.state != 'FAILED' OR t
 REGULAR_VISITS = 5            # visited at least this often = a routine place
 HOME_BASE_MINUTES = 480       # a place where the typical stay is 8h+ is lodging/home, not an activity
 BASELINE_DAYS = 28
+TRAVEL_MIN_MINUTES = 30       # less time in a vehicle than this is not worth a line (a taxi across town)
+TRAVEL_DAY_HOURS = 2.0        # this long in a vehicle or in the air makes it a travel day: low steps are expected
+MAX_FIX_GAP_SECONDS = 900     # a gap between two fixes longer than this says nothing about the time between them
+MAX_PLAUSIBLE_KMH = 250       # faster than this between two vehicle fixes is a GPS jump, not movement
 UNUSUAL_Z = 1.5
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
@@ -197,7 +204,64 @@ def spending(conn, day: str, lo: str, hi: str) -> list[dict]:
 
 # ---- body, context ------------------------------------------------------------
 
-def body(conn, day: str) -> list[str]:
+def _km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p = math.pi / 180
+    h = math.sin((lat2 - lat1) * p / 2) ** 2 + math.cos(lat1 * p) * math.cos(lat2 * p) * math.sin((lon2 - lon1) * p / 2) ** 2
+    return 12742 * math.asin(math.sqrt(h))
+
+
+def _hours_text(hours: float) -> str:
+    m = int(round(hours * 60))
+    return f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d} min"
+
+
+def travel(conn, lo: str, hi: str) -> dict:
+    """Time spent travelling in the day window: {"vehicle_hours", "vehicle_km", "flight_hours", "flights", "lines"}.
+
+    Vehicle time is the gaps between consecutive phone fixes that Overland marked as driving (that includes a bus or
+    train as a passenger), skipping gaps over 15 minutes and jumps faster than 250 km/h. Flights come from the flights
+    table. Both tables may be missing or empty (then nothing is said): a quiet day has no travel line."""
+    out = {"vehicle_hours": 0.0, "vehicle_km": 0.0, "flight_hours": 0.0, "flights": [], "lines": []}
+    try:
+        rows = conn.execute("SELECT timestamp, latitude, longitude, motion FROM location_overland "
+                            "WHERE timestamp >= ? AND timestamp < ? ORDER BY timestamp", (lo, hi)).fetchall()
+    except sqlite3.Error:
+        rows = []
+    seconds = km = 0.0
+    for a, b in zip(rows, rows[1:]):
+        if not a[3] or "driving" not in a[3]:
+            continue
+        dt = (_parse(b[0]) - _parse(a[0])).total_seconds()
+        if dt <= 0 or dt > MAX_FIX_GAP_SECONDS:
+            continue
+        d = _km(a[1], a[2], b[1], b[2])
+        if d / dt * 3600 > MAX_PLAUSIBLE_KMH:
+            continue
+        seconds += dt
+        km += d
+    try:
+        flights = conn.execute("SELECT origin_city, destination_city, origin_iata, destination_iata, duration_mins "
+                               "FROM flights WHERE departed_at < ? AND arrived_at >= ? ORDER BY departed_at", (hi, lo)).fetchall()
+    except sqlite3.Error:
+        flights = []
+    if seconds >= TRAVEL_MIN_MINUTES * 60:
+        out["vehicle_hours"], out["vehicle_km"] = seconds / 3600, km
+        out["lines"].append(f"In a vehicle (bus, car or train) about {_hours_text(seconds / 3600)}, roughly {km:,.0f} km "
+                            "(from the phone's location fixes)")
+    for f in flights:
+        route = f"{f[0] or f[2]} to {f[1] or f[3]}"
+        mins = f[4] or 0
+        out["flights"].append(route)
+        out["flight_hours"] += mins / 60
+        out["lines"].append(f"Flight: {route}" + (f", {_hours_text(mins / 60)}" if mins else ""))
+    return out
+
+
+def is_travel_day(t: dict) -> bool:
+    return t["vehicle_hours"] + t["flight_hours"] >= TRAVEL_DAY_HOURS
+
+
+def body(conn, day: str, travelling: bool = False) -> list[str]:
     cols = ("steps", "distance_km", "sleep_hours")
     row = conn.execute(f"SELECT {', '.join(cols)} FROM daily_summary WHERE date = ?", (day,)).fetchone()
     if not row:
@@ -211,12 +275,17 @@ def body(conn, day: str) -> list[str]:
         base = [r[0] for r in conn.execute(
             f"SELECT {col} FROM daily_summary WHERE date >= ? AND date < ? AND {col} IS NOT NULL", (start, day))]
         text = f"{label}: {v:,.{nd}f}{unit}"
+        if col != "sleep_hours":
+            text += " (walking only, not a measure of how much he travelled)"
         if len(base) >= 10 and statistics.pstdev(base) > 0:
             mean, sd = statistics.mean(base), statistics.pstdev(base)
             z = (v - mean) / sd
             text += f" (your 4-week average {mean:,.{nd}f}{unit})"
             if abs(z) >= UNUSUAL_Z:
-                text += " - " + ("unusually high" if z > 0 else "unusually low")
+                if z < 0 and travelling and col != "sleep_hours":
+                    text += " - low, as expected: much of the day was spent travelling"
+                else:
+                    text += " - " + ("unusually high" if z > 0 else "unusually low")
         lines.append(text)
     return lines
 
@@ -239,12 +308,20 @@ def photo_line(conn, lo: str, hi: str, tz: ZoneInfo) -> list[str]:
 
 def brief_photos(conn, lo: str, hi: str, limit: int = 40) -> list[dict]:
     """The day's photos that have a stored image and are not hidden, for the Dashboard to show during the interview."""
-    try:
-        return [{"id": r["id"], "taken_at": r["taken_at"]} for r in conn.execute("""
-            SELECT pm.id, pm.taken_at FROM photo_metadata pm JOIN photo_files pf ON pf.photo_id = pm.id
+    sql = """
+            SELECT pm.id, pm.taken_at{extra} FROM photo_metadata pm JOIN photo_files pf ON pf.photo_id = pm.id{join}
             WHERE pm.taken_at >= ? AND pm.taken_at < ? AND pm.is_screenshot = 0 AND pm.is_screen_recording = 0
               AND pf.path IS NOT NULL AND pf.hidden = 0 AND pf.deleted_at IS NULL
-            ORDER BY pm.taken_at LIMIT ?""", (lo, hi, limit))]
+            ORDER BY pm.taken_at LIMIT ?"""
+    try:       # with the current description (status ok only), when the table exists
+        rows = conn.execute(sql.format(
+            extra=", CASE WHEN pd.status = 'ok' THEN pd.summary END AS description",
+            join=" LEFT JOIN photo_descriptions pd ON pd.photo_id = pm.id AND pd.is_current = 1"), (lo, hi, limit)).fetchall()
+        return [{"id": r["id"], "taken_at": r["taken_at"], "description": r["description"]} for r in rows]
+    except sqlite3.OperationalError:
+        pass
+    try:
+        return [{"id": r["id"], "taken_at": r["taken_at"]} for r in conn.execute(sql.format(extra="", join=""), (lo, hi, limit))]
     except sqlite3.OperationalError:
         return []
 
@@ -323,7 +400,12 @@ def build_brief(conn, day: str) -> dict:
         sp.append("(spending for this day may be incomplete)")
     sections.append({"title": "Spending (local currency first)", "lines": sp})
 
-    b = body(conn, day)
+    tv = travel(conn, lo, hi)
+    if tv["lines"]:
+        sections.append({"title": "Travel", "lines": tv["lines"]})
+        if is_travel_day(tv):
+            flags.append("Travel day: " + "; ".join(tv["lines"]) + ". Ask about the journey, not about being inactive")
+    b = body(conn, day, travelling=is_travel_day(tv))
     for line in b:
         if "unusually" in line:
             flags.append(line)

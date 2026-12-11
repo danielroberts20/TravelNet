@@ -95,8 +95,12 @@ def describe_batch(conn, pc, *, model: str, prompt_version: str, limit: int, bur
                    photos_dir: Path, redescribe: bool, gpu_share: float, log, stop_after: float = 6 * 3600) -> dict:
     """Select, skip bursts, describe and save. Returns counts and the ids of new 'ok' rows."""
     picked = store.candidates(conn, limit, prompt_version, redescribe=redescribe)
-    keep, bursts = (d.skip_bursts(picked, burst_seconds, store.described_near(conn, picked, burst_seconds, prompt_version))
-                    if burst_seconds > 0 else (picked, []))
+    asked = store.queued_ids(conn)                          # photos the owner asked to have described again
+    forced = [p for p in picked if p["photo_id"] in asked]
+    rest = [p for p in picked if p["photo_id"] not in asked]
+    keep, bursts = (d.skip_bursts(rest, burst_seconds, store.described_near(conn, rest, burst_seconds, prompt_version))
+                    if burst_seconds > 0 else (rest, []))
+    keep = sorted(forced + keep, key=lambda p: (p["taken_at"] or "", p["photo_id"]))
     for p in bursts:
         store.save(conn, p["photo_id"], model, prompt_version, "skipped_burst")
     counts = {"selected": len(picked), "skipped_burst": len(bursts), "ok": 0, "flagged": 0, "error": 0,
@@ -156,7 +160,7 @@ def finish_power(conn, woke: bool, log) -> dict:
     if not woke or other_lease:
         return {"lease_ended": ours, "shutdown": None}
     from compute.ssh import shutdown_now
-    power.request_shutdown(conn, _now())      # the power guard carries it out if no SSH route answers
+    power.request_shutdown(conn, _now(), "photos")      # the power guard carries it out if no SSH route answers
     route = shutdown_now()["route"]
     log.info("Shut the PC down (this run woke it): %s", route or "requested; the power guard will act")
     return {"lease_ended": ours, "shutdown": route or "requested"}
