@@ -172,3 +172,73 @@ def test_interview_photos_carry_the_current_ok_description(conn):
     conn.commit()
     got = {p["id"]: p["description"] for p in B.brief_photos(conn, "2026-10-28T13:00:00Z", "2026-10-29T13:00:00Z")}
     assert got == {1: "A pier at dusk.", 2: None, 3: None}
+
+
+# ---- travel days: steps only count walking ---------------------------------------------------------------------
+
+def _fixes(conn, start_utc, minutes, motion='["driving"]', step_km=0.5):
+    """One phone fix a minute heading east, from start_utc (a bus at ~30 km/h)."""
+    conn.execute("CREATE TABLE IF NOT EXISTS location_overland (timestamp TEXT, latitude REAL, longitude REAL, motion TEXT)")
+    t0 = datetime.fromisoformat(start_utc.replace("Z", "+00:00"))
+    for i in range(minutes + 1):
+        conn.execute("INSERT INTO location_overland VALUES (?,?,?,?)",
+                     ((t0 + timedelta(minutes=i)).strftime("%Y-%m-%dT%H:%M:%SZ"), -37.8, 144.0 + i * step_km / 88.0, motion))
+    conn.commit()
+
+
+def _baseline_steps(conn, today_steps):
+    for i in range(1, 15):
+        d = (date.fromisoformat(DAY) - timedelta(days=i)).isoformat()
+        conn.execute("INSERT INTO daily_summary (date, steps, distance_km, sleep_hours) VALUES (?,?,?,?)",
+                     (d, 10000 + (i % 3) * 200, 8.0 + (i % 3) * 0.1, 7.5))
+    conn.execute("INSERT INTO daily_summary (date, steps, distance_km, sleep_hours, city, country) VALUES (?,?,?,?,?,?)",
+                 (DAY, today_steps, 1.2, 7.5, "Alice Springs", "Australia")); conn.commit()
+
+
+def test_a_long_bus_day_says_so_and_low_steps_are_not_a_stand_out(conn):
+    _fixes(conn, "2026-10-28T20:00:00Z", 300)                       # 5 h in a vehicle, ~150 km
+    _baseline_steps(conn, 1500)
+    b = B.build_brief(conn, DAY)
+    travel_lines = next(s["lines"] for s in b["sections"] if s["title"] == "Travel")
+    assert "In a vehicle (bus, car or train) about 5 h 00 min, roughly 150 km" in travel_lines[0]
+    assert any(f.startswith("Travel day:") and "not about being inactive" in f for f in b["flags"])
+    steps = next(l for s in b["sections"] for l in s["lines"] if l.startswith("Steps:"))
+    assert "walking only" in steps and "as expected: much of the day was spent travelling" in steps
+    assert not any("unusually low" in f for f in b["flags"])
+
+
+def test_low_steps_on_an_ordinary_day_are_still_flagged(conn):
+    _baseline_steps(conn, 1500)
+    b = B.build_brief(conn, DAY)
+    assert any("Steps: 1,500" in f and "unusually low" in f for f in b["flags"])
+    assert not any(s["title"] == "Travel" for s in b["sections"])
+
+
+def test_a_short_taxi_ride_and_non_driving_fixes_are_not_travel(conn):
+    _fixes(conn, "2026-10-28T20:00:00Z", 20)                        # 20 min: under the threshold
+    _fixes(conn, "2026-10-29T01:00:00Z", 240, motion='["walking"]')  # walking fixes never count as a vehicle
+    b = B.build_brief(conn, DAY)
+    assert not any(s["title"] == "Travel" for s in b["sections"]) and not any("Travel day" in f for f in b["flags"])
+
+
+def test_gps_jumps_and_long_gaps_do_not_count_as_vehicle_time(conn):
+    _fixes(conn, "2026-10-28T20:00:00Z", 60, step_km=20)             # 1200 km/h between fixes: a jump, not a bus
+    conn.execute("INSERT INTO location_overland VALUES ('2026-10-29T02:00:00Z', -37.8, 144.0, '[\"driving\"]')")
+    conn.execute("INSERT INTO location_overland VALUES ('2026-10-29T05:00:00Z', -37.9, 144.5, '[\"driving\"]')")  # 3 h gap
+    conn.commit()
+    assert B.travel(conn, "2026-10-28T13:00:00Z", "2026-10-29T13:00:00Z")["vehicle_hours"] == 0
+
+
+def test_a_flight_makes_a_travel_day_too(conn):
+    conn.execute("CREATE TABLE flights (origin_city TEXT, destination_city TEXT, origin_iata TEXT, destination_iata TEXT, "
+                 "departed_at TEXT, arrived_at TEXT, duration_mins INTEGER)")
+    conn.execute("INSERT INTO flights VALUES ('Melbourne', 'Auckland', 'MEL', 'AKL', '2026-10-29T01:00:00Z', '2026-10-29T04:30:00Z', 210)")
+    _baseline_steps(conn, 2000); conn.commit()
+    b = B.build_brief(conn, DAY)
+    assert "Flight: Melbourne to Auckland, 3 h 30 min" in b["text"]
+    assert any(f.startswith("Travel day:") for f in b["flags"])
+
+
+def test_missing_location_and_flight_tables_do_not_break_the_brief(conn):
+    t = B.travel(conn, "2026-10-28T13:00:00Z", "2026-10-29T13:00:00Z")
+    assert t["lines"] == [] and not B.is_travel_day(t)

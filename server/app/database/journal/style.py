@@ -103,7 +103,8 @@ def style_rules(conn, min_repeat: int = MIN_REPEAT) -> tuple[list[str], int]:
         stats = [json.loads(r["stats_json"]) for r in rows]
         lower = [s for s in stats if s.get("final_lower_rate") is not None and s.get("draft_lower_rate") is not None]
         if lower and sum(1 for s in lower if s["final_lower_rate"] > 0.7 and s["draft_lower_rate"] < 0.5) / len(lower) >= 0.6:
-            rules.append("Write in lowercase, including sentence openings: Dan lowercases drafts he edits.")
+            rules.append("Write in lowercase, including sentence openings: Dan lowercases drafts he edits. "
+                         "Keep any capitals he typed himself (nicknames, initials, acronyms like OH or LITs, names).")
         if sum(1 for s in stats if s["numbers_removed"] > 0) / n >= 0.6:
             rules.append("Avoid numbers (steps, times, amounts) unless essential: Dan removes them when editing.")
         ratios = [s["length_ratio"] for s in stats if s.get("length_ratio")]

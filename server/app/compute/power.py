@@ -155,8 +155,10 @@ def end_lease(conn: sqlite3.Connection, now: datetime) -> None:
         conn.commit()
 
 
-def request_shutdown(conn: sqlite3.Connection, now: datetime) -> None:
-    conn.execute("UPDATE compute_power SET shutdown_requested_at = ? WHERE id = ?", (fmt(now), _current_id(conn, now)))
+def request_shutdown(conn: sqlite3.Connection, now: datetime, source: Optional[str] = None) -> None:
+    """Record that someone asked for a shutdown, and who (the source names the push that follows)."""
+    conn.execute("UPDATE compute_power SET shutdown_requested_at = ?, shutdown_source = ? WHERE id = ?",
+                 (fmt(now), source, _current_id(conn, now)))
     conn.commit()
 
 
@@ -192,10 +194,12 @@ def _heartbeat(row: dict) -> dict:
 
 
 def plan_notifications(row: Optional[dict], now: datetime, *, pc_reachable: Optional[bool], silent_minutes: float,
-                       include_logins: bool = False) -> tuple[list[tuple[str, str]], dict]:
+                       include_logins: bool = False, grace_minutes: Optional[float] = None
+                       ) -> tuple[list[tuple[str, str]], dict]:
     """The pushes due for the current row, each at most once. Returns ([(title, body)], updated notified dict).
 
     include_logins: also report the admin SSH logins in the latest heartbeat (done once, when the heartbeat arrives).
+    grace_minutes: the grace period after a boot that was not a wake (named in that boot's push).
     """
     if not row:
         return [], {}
@@ -238,6 +242,12 @@ def plan_notifications(row: Optional[dict], now: datetime, *, pc_reachable: Opti
             else:
                 once(f"shadow:{fmt(deadline)}", "💻 Power guard (shadow): would shut down",
                      f"In live mode the PC would have been turned off at {fmt(deadline)} ({reason}).")
+    boot = parse(hb.get("boot_time"))
+    if fresh and hb.get("situation") == "not_a_wake" and boot is not None and timedelta(0) <= now - boot <= timedelta(minutes=30):
+        # Nobody asked TravelNet for this boot: say so, once per boot (the "online" push covers a wake).
+        grace = f" The power guard turns it off about {int(grace_minutes)} min after boot unless someone signs in." if grace_minutes else ""
+        once(f"boot:{hb.get('boot_time')}", "💻 PC started outside TravelNet",
+             "It booted without a TravelNet wake request (power button, power restored, or a restart)." + grace)
     if fresh and acts and hb.get("action") == "shutdown":
         once(f"off:{fmt(deadline) or hb.get('boot_time')}", "💻 PC turned off by the power guard",
              f"Reason: {reason}.")

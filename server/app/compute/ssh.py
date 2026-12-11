@@ -15,8 +15,9 @@ import paramiko
 import os
 import socket
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import time
 from config.settings import settings
 from notifications import send_notification
@@ -28,6 +29,7 @@ logging.getLogger("paramiko").setLevel(41)
 pc_active = False
 pc_changed_at: str | None = None   # UTC time the poll last saw reachability change (ISO, Z)
 _poll_thread: threading.Thread | None = None
+_online_since: datetime | None = None   # when the poll last saw the PC come up (for "had been on for ...")
 
 
 def get_ssh_client() -> paramiko.SSHClient:
@@ -120,6 +122,25 @@ def ssh_run(command: str, callback=None) -> threading.Thread:
     return thread
 
 
+def describe_transition(online: bool, now: datetime, *, first_check: bool = False,
+                        online_for: timedelta | None = None) -> tuple[str, str]:
+    """The push for the PC coming online or going offline, saying why and who asked (compute/events.py). Falls back to
+    the plain wording if the database cannot be read: a push must never be lost to a lookup."""
+    try:
+        from compute import events, power
+        from config.general import COMPUTE_GRACE_MINUTES
+        from database.connection import get_conn
+        with get_conn() as conn:
+            row, tz = power.latest(conn), events.trip_tz(conn)
+        if online:
+            return events.online_message(row, now, tz=tz, first_check=first_check, grace_minutes=float(COMPUTE_GRACE_MINUTES))
+        return events.offline_message(row, now, tz=tz, online_for=online_for)
+    except Exception:
+        logging.getLogger(__name__).exception("PC transition wording failed; sending the plain push")
+        return (("💻  PC Online", "✅ Compute service is now available") if online
+                else ("💻  PC Offline", "❌ Compute service is no longer available."))
+
+
 def _poll_ssh(interval: int = 10):
     global pc_active
     previous_state = None
@@ -133,13 +154,14 @@ def _poll_ssh(interval: int = 10):
             current_state = False
 
         if current_state != previous_state:
-            global pc_changed_at
-            pc_changed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            if current_state:
-                send_notification(title="💻  PC Online", body="✅ Compute service is now available")
-            else:
-                if previous_state is not None:  # avoid notifying on first poll if already offline
-                    send_notification(title="💻  PC Offline", body="❌ Compute service is no longer available.")
+            global pc_changed_at, _online_since
+            now = datetime.now(timezone.utc)
+            pc_changed_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+            if current_state or previous_state is not None:  # avoid notifying on first poll if already offline
+                title, body = describe_transition(current_state, now, first_check=previous_state is None,
+                                                  online_for=(now - _online_since) if _online_since and not current_state else None)
+                send_notification(title=title, body=body)
+            _online_since = now if current_state else None
             previous_state = current_state
 
         pc_active = current_state
@@ -187,10 +209,60 @@ def is_pc_active() -> bool:
     return pc_active
 
 
+PROBE_TTL_SECONDS = 1.5       # the Dashboard card asks every couple of seconds; share one probe between askers
+PROBE_TIMEOUT_SECONDS = 0.8
+_probe_lock = threading.Lock()
+_probe: dict = {"at": float("-inf"), "wsl": None, "windows": None}
+_probe_recent: list[bool] = []             # the last two "any port open" readings
+_probe_stable: dict = {"open": None, "changed_at": None}
+
+
+def _port_open(host: str, port: int, timeout: float = PROBE_TIMEOUT_SECONDS) -> bool:
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def probe_ports(clock=time.monotonic) -> dict:
+    """A live look at whether the PC's SSH ports answer: {"wsl", "windows", "open", "stable", "changed_at"}.
+
+    Unlike the poll (a full SSH login every 10 s, only after a wake), this is a plain TCP connect, cheap enough for the
+    Dashboard card to ask every 2 s, and works after an API restart. Readings are shared for PROBE_TTL_SECONDS. `open`
+    is whether either port answered; `stable` is whether the last two readings agree, and `changed_at` (UTC, ISO)
+    is when the stable value last flipped, so one dropped packet never flips the card."""
+    with _probe_lock:
+        now = clock()
+        if now - _probe["at"] >= PROBE_TTL_SECONDS:
+            ports = {"wsl": settings.compute_port}
+            if getattr(settings, "compute_windows_port", None):
+                ports["windows"] = settings.compute_windows_port
+            with ThreadPoolExecutor(max_workers=len(ports)) as pool:
+                futures = {name: pool.submit(_port_open, settings.compute_host, port) for name, port in ports.items()}
+                results = {name: f.result() for name, f in futures.items()}
+            _probe.update(at=now, wsl=results.get("wsl"), windows=results.get("windows"))
+            reading = any(results.values())
+            _probe_recent.append(reading)
+            del _probe_recent[:-2]
+            if len(_probe_recent) == 2 and _probe_recent[0] == _probe_recent[1] and _probe_stable["open"] != reading:
+                _probe_stable.update(open=reading, changed_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        return {"wsl": _probe["wsl"], "windows": _probe["windows"],
+                "open": any(v for v in (_probe["wsl"], _probe["windows"])),
+                "stable": _probe_stable["open"] is not None and _probe_recent[-2:] == [_probe_stable["open"]] * 2,
+                "changed_at": _probe_stable["changed_at"]}
+
+
 def reachability() -> dict:
-    """SSH reachability as the poll sees it. `polling` is False until the first wake after an API start (the poll
-    thread starts on a wake), so `active` False then says nothing; `changed_at` is when it last flipped."""
-    return {"active": pc_active, "polling": bool(_poll_thread and _poll_thread.is_alive()), "changed_at": pc_changed_at}
+    """SSH reachability as the poll sees it, plus a live port probe. `polling` is False until the first wake after an
+    API start (the poll thread starts on a wake), so `active` False then says nothing; `changed_at` is when it last
+    flipped. `probe` is probe_ports(): always live, wake or no wake."""
+    out = {"active": pc_active, "polling": bool(_poll_thread and _poll_thread.is_alive()), "changed_at": pc_changed_at}
+    try:
+        out["probe"] = probe_ports()
+    except Exception:
+        out["probe"] = None
+    return out
 
 
 WSL_SHUTDOWN_COMMAND = "docker ps -q | xargs -r docker stop; /mnt/c/Windows/System32/shutdown.exe /s /f /t 0"

@@ -160,7 +160,7 @@ def finish_power(conn, woke: bool, log) -> dict:
     if not woke or other_lease:
         return {"lease_ended": ours, "shutdown": None}
     from compute.ssh import shutdown_now
-    power.request_shutdown(conn, _now())      # the power guard carries it out if no SSH route answers
+    power.request_shutdown(conn, _now(), "photos")      # the power guard carries it out if no SSH route answers
     route = shutdown_now()["route"]
     log.info("Shut the PC down (this run woke it): %s", route or "requested; the power guard will act")
     return {"lease_ended": ours, "shutdown": route or "requested"}

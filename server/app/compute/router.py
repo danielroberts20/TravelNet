@@ -65,15 +65,16 @@ def last_wol():
 
 
 @router.post("/shutdown", dependencies=[Depends(require_compute_or_upload_token)])
-def shutdown():
+def shutdown(source: str = Query("api")):
     """Record the request (the PC's power guard carries it out within ~10 min, even in shadow mode and with WSL
     down), then try to shut down straight away over SSH and say whether that worked.
 
     {"status": "sent", "route": "wsl" | "windows"}: a route took the command; the PC is going off now.
     {"status": "requested", "route": null}: no route answered; the guard will turn the PC off at its next check.
     """
+    src = source if source in WAKE_SOURCES else "api"
     with get_conn() as conn:
-        power.request_shutdown(conn, _now())
+        power.request_shutdown(conn, _now(), src)
     try:
         result = shutdown_now()
     except Exception as exc:  # never lose the recorded request to an unexpected error
@@ -146,7 +147,8 @@ def heartbeat(body: Heartbeat):
         row = power.store_heartbeat(conn, hb, now)
         pushes, notified = power.plan_notifications(row, now, pc_reachable=True,
                                                     silent_minutes=float(COMPUTE_GUARD_SILENT_MINUTES),
-                                                    include_logins=True)
+                                                    include_logins=True,
+                                                    grace_minutes=_limits()["grace_minutes"])
         power.save_notified(conn, row["id"], notified)
     for title, text in pushes:
         send_notification(title=title, body=text)
