@@ -32,6 +32,7 @@ from database.health.mood.table import table as mood_table
 from database.journal.table import table as journal_table
 from database.transaction.table import table as transactions_table
 from database.transaction.upload_log import table as upload_log_table
+from database.transaction.feedback import table as category_feedback_table
 from database.triggers.table import table as trigger_table
 from database.location.overland.table import table as overland_table
 from database.location.gap_annotations.table import table as gap_annotations_table
@@ -72,6 +73,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     journal_table,          # journal_entries (FK → places)
     transactions_table,
     upload_log_table,
+    category_feedback_table,
     trigger_table,
     overland_table,
     gap_annotations_table,

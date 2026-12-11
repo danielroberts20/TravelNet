@@ -10,9 +10,10 @@ class OpenAIProvider(BaseLLMProvider):
     
     async def classify_transactions(
         self,
-        transactions: list[dict]
+        transactions: list[dict],
+        examples_block: str = ""
     ) -> dict:
-        sys_prompt = self.build_transaction_prompt()
+        sys_prompt = self.build_transaction_prompt(examples_block)
         messages = [{"role": "system", "content": sys_prompt}]
         messages.append({"role": "user", "content": str(transactions)})
         
