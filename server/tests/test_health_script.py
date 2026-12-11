@@ -463,3 +463,73 @@ def test_report_includes_metrics_and_overloaded_flag():
     r = h.build_report([], False, "t", [], [], {"overloaded": True, "load5": 30.0})
     assert r["overloaded"] is True and r["metrics"]["load5"] == 30.0
     assert h.build_report([], False, "t", [], [])["overloaded"] is False
+
+
+# --- SMART check: cron's PATH has no /usr/sbin (found 2026-12-11: 204 days of "not installed", never checked) ---
+
+def _smart_result(stdout):
+    return MagicMock(stdout=stdout, stderr="", returncode=0)
+
+
+@pytest.fixture
+def smart_env(tmp_path, monkeypatch):
+    """A fresh cooldown folder and one fake drive that exists (/dev/null)."""
+    monkeypatch.setattr(h, "COOLDOWN_DIR", tmp_path / "cool")
+    monkeypatch.setattr(h, "SMART_DEVICES", [("/dev/null", "SSD", "sat")])
+    return tmp_path
+
+
+def test_find_smartctl_looks_in_sbin_even_when_path_lacks_it(tmp_path, monkeypatch):
+    exe = tmp_path / "smartctl"
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setattr(h, "SMARTCTL_DIRS", (str(tmp_path),))
+    assert h.find_smartctl() == str(exe)
+
+
+def test_missing_smartctl_is_an_alert_not_a_silent_skip(smart_env, monkeypatch):
+    monkeypatch.setattr(h, "find_smartctl", lambda: None)
+    alerts = h.check_smart()
+    assert [a.key for a in alerts] == ["smart_tool"]
+    assert alerts[0].cooldown_key == "smart_tool" and alerts[0].cooldown_key in h.COOLDOWNS
+    # monitoring blind is not "storage trouble" (that would withhold power cycles), and it is retried next tick
+    assert alerts[0].cooldown_key not in h.STORAGE_TROUBLE_KEYS
+    assert not h._last_run_within("smart", 3600)
+
+
+def test_passed_drive_raises_nothing_and_marks_the_run(smart_env, monkeypatch):
+    monkeypatch.setattr(h, "find_smartctl", lambda: "/usr/sbin/smartctl")
+    out = {"-H": "SMART overall-health self-assessment test result: PASSED\n",
+           "-A": "  5 Reallocated_Sector_Ct   0x0033   100   100   010    Pre-fail  Always       -       0\n"
+                 "197 Current_Pending_Sector  0x0032   200   200   000    Old_age   Always       -       0\n"}
+    with patch.object(h.subprocess, "run", side_effect=lambda cmd, **kw: _smart_result(out[cmd[1]])) as run:
+        assert h.check_smart() == []
+    assert run.call_args_list[0].args[0][0] == "/usr/sbin/smartctl"      # full path, not the bare name
+    assert h._last_run_within("smart", 3600)
+    assert h.check_smart() == []                                         # second call is throttled, runs nothing
+
+
+def test_failed_drive_is_critical_and_counts_as_storage_trouble(smart_env, monkeypatch):
+    monkeypatch.setattr(h, "find_smartctl", lambda: "/usr/sbin/smartctl")
+    out = {"-H": "SMART overall-health self-assessment test result: FAILED!\n", "-A": ""}
+    with patch.object(h.subprocess, "run", side_effect=lambda cmd, **kw: _smart_result(out[cmd[1]])):
+        alerts = h.check_smart()
+    assert [(a.key, a.critical, a.cooldown_key) for a in alerts] == [("smart_health_/dev/null", True, "smart")]
+    assert alerts[0].metadata == {"device": "/dev/null"}
+
+
+def test_bad_sectors_alert(smart_env, monkeypatch):
+    monkeypatch.setattr(h, "find_smartctl", lambda: "/usr/sbin/smartctl")
+    out = {"-H": "result: PASSED\n",
+           "-A": "197 Current_Pending_Sector  0x0032   200   200   000    Old_age   Always       -       8\n"}
+    with patch.object(h.subprocess, "run", side_effect=lambda cmd, **kw: _smart_result(out[cmd[1]])):
+        alerts = h.check_smart()
+    assert [a.key for a in alerts] == ["smart_sectors_/dev/null"]
+
+
+def test_no_verdict_is_reported_not_treated_as_healthy(smart_env, monkeypatch):
+    monkeypatch.setattr(h, "find_smartctl", lambda: "/usr/sbin/smartctl")
+    with patch.object(h.subprocess, "run", side_effect=lambda cmd, **kw: _smart_result("")):
+        alerts = h.check_smart()
+    assert [(a.key, a.cooldown_key) for a in alerts] == [("smart_tool_/dev/null", "smart_tool")]
