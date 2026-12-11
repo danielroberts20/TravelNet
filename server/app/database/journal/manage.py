@@ -7,6 +7,7 @@ entry, a day's detail (map track, places, spend, photos), and entry management.
 Pure functions over an open sqlite3 connection (row_factory=sqlite3.Row).
 """
 
+import json
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
@@ -156,18 +157,37 @@ def day_photos(conn, lo: str, hi: str) -> list[dict]:
     uses the ones with a location. Deleted photos are excluded; hidden ones are kept so they can be unhidden. Each
     carries the owner's comment and whether Trevor may read it (for the Dashboard only: Trevor reads photos_visible).
     If the comments table does not exist (an older database), the photos are still listed, without comments."""
-    with_comments = _DAY_PHOTO_SQL.format(
-        extra=", pc.comment AS comment, COALESCE(pc.trevor_visible, 0) AS comment_trevor",
-        join=" LEFT JOIN photo_comments pc ON pc.photo_id = pm.id")
+    comments = (", pc.comment AS comment, COALESCE(pc.trevor_visible, 0) AS comment_trevor",
+                " LEFT JOIN photo_comments pc ON pc.photo_id = pm.id")
+    described = (", CASE WHEN pd.status = 'ok' THEN pd.summary END AS description, pd.status AS description_status, "
+                 "CASE WHEN pd.status = 'ok' THEN pd.keywords_json END AS description_keywords, "
+                 "pd.prompt_version AS description_version, (rq.photo_id IS NOT NULL) AS redescribe_queued",
+                 " LEFT JOIN photo_descriptions pd ON pd.photo_id = pm.id AND pd.is_current = 1"
+                 " LEFT JOIN photo_redescribe_queue rq ON rq.photo_id = pm.id")
+    plain = {"comment": None, "comment_trevor": 0, "description": None, "description_status": None,
+             "description_keywords": None, "description_version": None, "redescribe_queued": 0}
+    for parts in ((comments, described), (described,), (comments,), ()):
+        sql = _DAY_PHOTO_SQL.format(extra="".join(p[0] for p in parts), join="".join(p[1] for p in parts))
+        try:
+            rows = [dict(r) for r in conn.execute(sql, (lo, hi))]
+        except sqlite3.OperationalError:
+            continue
+        out = []
+        for r in rows:
+            r = {**plain, **r}
+            r["description_keywords"] = _keywords(r["description_keywords"])
+            r["redescribe_queued"] = bool(r["redescribe_queued"])
+            out.append(r)
+        return out
+    return []
+
+
+def _keywords(raw) -> list[str]:
     try:
-        return [dict(r) for r in conn.execute(with_comments, (lo, hi))]
-    except sqlite3.OperationalError:
-        pass
-    try:
-        rows = [dict(r) for r in conn.execute(_DAY_PHOTO_SQL.format(extra="", join=""), (lo, hi))]
-    except sqlite3.OperationalError:
+        v = json.loads(raw) if raw else []
+    except (TypeError, ValueError):
         return []
-    return [{**r, "comment": None, "comment_trevor": 0} for r in rows]
+    return [str(k) for k in v] if isinstance(v, list) else []
 
 
 def day_detail(conn, day: str) -> dict:

@@ -124,6 +124,14 @@ class PhotoFilesTable(BaseTable[PhotoFileRecord]):
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_descriptions_current ON photo_descriptions(photo_id, is_current)")
+            # Photos the owner asked to have described again (Dashboard lightbox). The next describe-photos run picks
+            # them up even though they already have a description, and removes the row when it saves a new result.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS photo_redescribe_queue (
+                    photo_id     INTEGER PRIMARY KEY REFERENCES photo_metadata(id) ON DELETE CASCADE,
+                    requested_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+                )
+            """)
             # Re-created on every start so the definition always matches this file.
             conn.execute(f"DROP VIEW IF EXISTS {PHOTOS_VISIBLE_VIEW}")
             conn.execute(PHOTOS_VISIBLE_SQL)

@@ -435,3 +435,36 @@ def test_redescribe_end_to_end_keeps_a_photo_that_was_described_before(conn, tmp
     r = describe_batch(conn, FakePC([J(), J()]), model="g", prompt_version="v8c", limit=10, burst_seconds=3,
                        image_px=256, photos_dir=tmp_path, redescribe=True, gpu_share=None, log=LOG)
     assert (r["ok"], r["skipped_burst"]) == (2, 0)
+
+
+def test_a_queued_photo_is_a_candidate_even_with_a_description_and_saving_clears_the_request(conn):
+    store.save(conn, 1, "m", "v8b", "ok", fields=_fields("Old text."))
+    assert [p["photo_id"] for p in store.candidates(conn, 10, "v8b")] == [5]
+    conn.execute("INSERT INTO photo_redescribe_queue (photo_id) VALUES (1)"); conn.commit()
+    assert [p["photo_id"] for p in store.candidates(conn, 10, "v8b")] == [1, 5]
+    assert store.queued_ids(conn) == {1}
+    store.save(conn, 1, "m", "v8b", "ok", fields=_fields("New text."))
+    assert store.queued_ids(conn) == set() and [p["photo_id"] for p in store.candidates(conn, 10, "v8b")] == [5]
+    assert conn.execute("SELECT summary FROM photo_descriptions WHERE photo_id = 1 AND is_current = 1").fetchone()[0] == "New text."
+
+
+def test_a_hidden_photo_asked_for_again_is_still_never_a_candidate(conn):
+    conn.execute("INSERT INTO photo_redescribe_queue (photo_id) VALUES (2)"); conn.commit()      # 2 is hidden
+    assert 2 not in [p["photo_id"] for p in store.candidates(conn, 10, "v8b")]
+
+
+def test_batch_never_burst_skips_a_photo_the_owner_asked_for(conn, tmp_path):
+    from scheduled_tasks.describe_photos import describe_batch
+    conn.execute("UPDATE photo_metadata SET taken_at = '2026-08-14T21:01:02Z' WHERE id = 5")           # 2 s after photo 1
+    conn.execute("INSERT INTO photo_redescribe_queue (photo_id) VALUES (5)"); conn.commit()
+    _jpeg(tmp_path / "a.jpg"); _jpeg(tmp_path / "e.jpg")
+    r = describe_batch(conn, FakePC([J(), J()]), model="gemma", prompt_version="v8b", limit=10, burst_seconds=3, image_px=1024,
+                       photos_dir=tmp_path, redescribe=False, gpu_share=0.84, log=LOG)
+    assert r["skipped_burst"] == 0 and r["ok"] == 2 and sorted(r["ok_ids"]) == [1, 5]
+    assert store.queued_ids(conn) == set()
+
+
+def test_selection_works_on_a_database_without_the_queue_table(conn):
+    conn.execute("DROP TABLE photo_redescribe_queue"); conn.commit()
+    assert [p["photo_id"] for p in store.candidates(conn, 10, "v8b")] == [1, 5]
+    assert store.queued_ids(conn) == set()

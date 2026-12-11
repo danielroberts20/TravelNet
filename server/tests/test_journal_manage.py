@@ -268,3 +268,39 @@ def test_sync_and_export_routes(client):
     client.rec.assert_called_once()
     r = client.get("/upload/journal/export?format=md")
     assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+
+
+# ---- photo descriptions on the day's photos (the Dashboard lightbox) --------------------------------------------
+
+DESC_TABLES = """
+CREATE TABLE photo_descriptions (id INTEGER PRIMARY KEY, photo_id INTEGER, model TEXT, prompt_version TEXT, status TEXT,
+    summary TEXT, keywords_json TEXT, is_current INTEGER DEFAULT 1);
+CREATE TABLE photo_redescribe_queue (photo_id INTEGER PRIMARY KEY, requested_at TEXT);
+"""
+
+
+def test_day_photos_carry_the_current_description_and_whether_a_new_one_is_queued(conn):
+    summary(conn, "2026-11-27")
+    conn.executescript(DESC_TABLES)
+    for pid in (1, 2, 3, 4):
+        conn.execute("INSERT INTO photo_metadata (id, taken_at) VALUES (?, ?)", (pid, f"2026-11-27T0{pid}:00:00Z"))
+        conn.execute("INSERT INTO photo_files (photo_id, path) VALUES (?, ?)", (pid, f"{pid}.jpg"))
+    conn.execute("INSERT INTO photo_descriptions VALUES (1, 1, 'm', 'v8c', 'ok', 'A pier at dusk.', '[\"pier\", \"dusk\"]', 1)")
+    conn.execute("INSERT INTO photo_descriptions VALUES (2, 2, 'm', 'v8c', 'flagged', 'Someone I should not show.', '[]', 1)")
+    conn.execute("INSERT INTO photo_descriptions VALUES (3, 3, 'm', 'v8b', 'ok', 'Superseded text.', '[]', 0)")   # not current
+    conn.execute("INSERT INTO photo_redescribe_queue VALUES (1, '2026-11-28T00:00:00Z')")
+    conn.commit()
+    ph = {p["id"]: p for p in manage.day_detail(conn, "2026-11-27")["photos"]}
+    assert ph[1]["description"] == "A pier at dusk." and ph[1]["description_keywords"] == ["pier", "dusk"]
+    assert ph[1]["description_version"] == "v8c" and ph[1]["redescribe_queued"] is True
+    assert ph[2]["description"] is None and ph[2]["description_status"] == "flagged"       # a flagged one is not shown
+    assert ph[3]["description"] is None and ph[3]["redescribe_queued"] is False            # only the current row counts
+    assert ph[4]["description"] is None and ph[4]["description_status"] is None and ph[4]["description_keywords"] == []
+
+
+def test_day_photos_still_listed_when_description_tables_are_missing(conn):
+    summary(conn, "2026-11-27")
+    conn.execute("INSERT INTO photo_metadata (id, taken_at) VALUES (1, '2026-11-27T01:00:00Z')")
+    conn.execute("INSERT INTO photo_files (photo_id, path) VALUES (1, 'a.jpg')"); conn.commit()
+    p = manage.day_detail(conn, "2026-11-27")["photos"][0]
+    assert p["id"] == 1 and p["description"] is None and p["redescribe_queued"] is False and p["comment"] is None

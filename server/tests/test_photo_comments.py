@@ -196,3 +196,35 @@ def test_the_day_listing_survives_a_database_without_the_comments_table(client):
     day = manage.day_photos(c, "2026-09-01T00:00:00Z", "2026-09-03T00:00:00Z")
     c.close()
     assert [d["id"] for d in day] == [pid] and day[0]["comment"] is None and day[0]["comment_trevor"] == 0
+
+# ---- ask for a photo to be described again ---------------------------------------------------------------------
+
+def queued(client):
+    c = client.get_conn()
+    rows = [r[0] for r in c.execute("SELECT photo_id FROM photo_redescribe_queue ORDER BY photo_id")]
+    c.close()
+    return rows
+
+
+def test_redescribe_can_be_queued_and_cancelled(client):
+    pid = up(client)
+    r = client.post(f"/upload/photos/{pid}/redescribe", json={})
+    assert r.status_code == 200 and r.json() == {"status": "success", "photo_id": pid, "queued": True}
+    assert queued(client) == [pid]
+    assert client.post(f"/upload/photos/{pid}/redescribe", json={"queued": True}).status_code == 200   # twice is fine
+    assert queued(client) == [pid]
+    assert client.post(f"/upload/photos/{pid}/redescribe", json={"queued": False}).json()["queued"] is False
+    assert queued(client) == []
+
+
+def test_redescribe_refuses_unknown_hidden_and_deleted_photos(client):
+    assert client.post("/upload/photos/999/redescribe", json={}).status_code == 404
+    pid = up(client)
+    client.post(f"/upload/photos/{pid}/hide", json={"hidden": True})
+    assert client.post(f"/upload/photos/{pid}/redescribe", json={}).status_code == 409           # never described while hidden
+    assert client.post(f"/upload/photos/{pid}/redescribe", json={"queued": False}).status_code == 200   # but can be cancelled
+    client.post(f"/upload/photos/{pid}/hide", json={"hidden": False})
+    assert client.post(f"/upload/photos/{pid}/redescribe", json={}).status_code == 200
+    assert client.delete(f"/upload/photos/{pid}").status_code == 200
+    assert queued(client) == []                                                                  # a deleted photo keeps no request
+    assert client.post(f"/upload/photos/{pid}/redescribe", json={}).status_code == 404

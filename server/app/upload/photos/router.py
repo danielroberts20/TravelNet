@@ -560,6 +560,30 @@ def photo_info(photo_id: int):
     return dict(row)
 
 
+class RedescribeBody(BaseModel):
+    queued: bool = True
+
+
+@router.post("/{photo_id}/redescribe", dependencies=[Depends(require_upload_token)])
+def redescribe_photo(photo_id: int, body: RedescribeBody):
+    """Ask for this photo to be described again, or cancel that. The photo is described the next time the
+    describe-photos flow runs (weekly, or "describe now" from Prefect), which wakes the GPU PC if needed. Only a stored,
+    visible photo can be queued: a hidden one is never described."""
+    with get_conn() as conn:
+        row = conn.execute("""SELECT pf.path AS path, pf.hidden AS hidden, pf.deleted_at AS deleted_at FROM photo_metadata pm
+                              LEFT JOIN photo_files pf ON pf.photo_id = pm.id WHERE pm.id = ?""", (photo_id,)).fetchone()
+        if row is None or row["deleted_at"] or not row["path"]:
+            raise HTTPException(status_code=404, detail="No stored photo with that id")
+        if body.queued:
+            if row["hidden"]:
+                raise HTTPException(status_code=409, detail="This photo is hidden; unhide it first (hidden photos are never described)")
+            conn.execute("INSERT OR IGNORE INTO photo_redescribe_queue (photo_id, requested_at) VALUES (?, ?)",
+                         (photo_id, _now()))
+        else:
+            conn.execute("DELETE FROM photo_redescribe_queue WHERE photo_id = ?", (photo_id,))
+    return {"status": "success", "photo_id": photo_id, "queued": body.queued}
+
+
 COMMENT_MAX = 500
 
 
@@ -619,6 +643,7 @@ def delete_photo(photo_id: int, background_tasks: BackgroundTasks):
             raise HTTPException(status_code=404, detail="Photo not found")
         conn.execute("DELETE FROM photo_comments WHERE photo_id = ?", (photo_id,))      # a deleted photo keeps no comment
         conn.execute("DELETE FROM photo_descriptions WHERE photo_id = ?", (photo_id,))  # nor any description
+        conn.execute("DELETE FROM photo_redescribe_queue WHERE photo_id = ?", (photo_id,))
         row = conn.execute("SELECT path, thumb_path FROM photo_files WHERE photo_id = ?", (photo_id,)).fetchone()
         if row is None:                                           # metadata-only photo: still never re-upload it
             insert_file(conn, PhotoFileRecord(photo_id=photo_id, sha256=f"none:{photo_id}", deleted_at=_now(),
