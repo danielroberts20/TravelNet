@@ -11,7 +11,17 @@ Covers:
 
 import random
 import sqlite3
+import sys
+import types
 from unittest.mock import patch
+
+# server/app/prompt.py is private and untracked, so it does not exist in CI. Use a stand-in with the same two placeholders.
+try:
+    import prompt  # noqa: F401
+except ImportError:
+    _stub = types.ModuleType("prompt")
+    _stub.TRANSACTION_PROMPT = "CATEGORIES:\n{category_block}\nPAIRS:\n{valid_pairs_block}\n"
+    sys.modules["prompt"] = _stub
 
 import pytest
 from fastapi.testclient import TestClient
