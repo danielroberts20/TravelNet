@@ -54,6 +54,7 @@ SCHEDULE_CONFIGS = {
     # Photo descriptions (GPU PC)
     "describe-photos":                  ("5 10 * * 0",             "Weekly (Sunday 10:05 UK time): describe new photos on the GPU PC and push the text to Trevor"),
     "sync-photo-descriptions-to-trevor": ("40 4 * * *",            "Nightly full reconcile of visible photo descriptions into Trevor's index"),
+    "sync-automation-docs":             ("10 5 * * *",             "Nightly: describe the shortcuts, widgets and flows and propose the Automation docs pages (shadow by default)"),
     "index-docs-for-trevor":            ("50 4 * * *",             "Nightly: build the public documentation, scan it, and send it to Trevor's search_docs index"),
 
     # Notifications & digests

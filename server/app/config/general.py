@@ -569,4 +569,5 @@ PHOTO_DESC_PUSH_TO_TREVOR = editable("PHOTO_DESC_PUSH_TO_TREVOR", "Send new desc
 DOCS_INDEX_ENABLED = editable("DOCS_INDEX_ENABLED", "Whether the nightly flow builds the public documentation and sends it to Trevor's search_docs index.", group="Documentation index")(True)
 DOCS_SOURCE_DIR = editable("DOCS_SOURCE_DIR", "Where the docs checkout is mounted (read-only) in the flow worker.", group="Documentation index")("/docs-src")
 DOCS_SITE_URL = editable("DOCS_SITE_URL", "Public documentation site that search results link to.", group="Documentation index")("https://docs.travelnet.dev")
+AUTOMATION_DOCS_PR = editable("AUTOMATION_DOCS_PR", "What the nightly sync-automation-docs flow does: off, shadow (build, check and log what would change) or live (open or update a docs pull request).", group="Documentation index")("shadow")
 DOCS_SECTION_MAX_WORDS = editable("DOCS_SECTION_MAX_WORDS", "Longest section, in words, before it is split into overlapping parts.", group="Documentation index")(1200)

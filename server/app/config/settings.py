@@ -95,6 +95,10 @@ class Settings(BaseSettings):
     # --- GitHub ---
     github_public_stats_token: str = Field(alias="GITHUB_PUBLIC_STATS_TOKEN")
     github_repo: str = Field(alias="GITHUB_REPO")
+    # sync-automation-docs (live mode only): the private docs repository and a fine-grained token limited to it
+    # (Contents and Pull requests, read and write). Unset = live mode refuses to run; shadow mode needs neither.
+    docs_repo: Optional[str] = Field(default=None, alias="DOCS_REPO")
+    docs_repo_token: Optional[str] = Field(default=None, alias="DOCS_REPO_TOKEN")
 
     # --- Power Consumption ---
     shelly_ip: str = Field(alias="SHELLY_IP")
