@@ -15,7 +15,8 @@ class BaseLLMProvider(ABC):
     @abstractmethod
     async def classify_transactions(
         self,
-        transactions: list[dict]
+        transactions: list[dict],
+        examples_block: str = ""
     ) -> dict:
         """
         Send a chat request.
@@ -32,13 +33,16 @@ class BaseLLMProvider(ABC):
     
     
 
-    def build_transaction_prompt(self):
+    def build_transaction_prompt(self, examples_block: str = ""):
         category_block = """"""
         for cat in TRANSACTION_CATEGORIES:
             category_block += f"{cat}:\nDescription:{TRANSACTION_CATEGORIES[cat]}\nSubcategories:\n{'\n'.join(map(lambda x: '- ' + x, TRANSACTION_SUBCATEGORIES[cat]))}\n\n"
 
-        return TRANSACTION_PROMPT.format(category_block=category_block,
-                                         valid_pairs_block=_build_valid_pairs_block())
+        prompt = TRANSACTION_PROMPT.format(category_block=category_block,
+                                           valid_pairs_block=_build_valid_pairs_block())
+        # The owner's corrections go after the fixed prompt, not inside it: prompt.py is private and untracked, so
+        # this keeps the feature working without editing it.
+        return prompt + ('\n' + examples_block if examples_block else '')
         
 
     def parse_llm_json_response(self, response):

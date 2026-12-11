@@ -9,6 +9,7 @@ import logging
 
 from upload.location.router import router as location_router
 from upload.transaction.router import router as transaction_router
+from upload.transaction.review import router as review_router
 from upload.health.router import router as health_router
 from upload.journal.router import router as journal_router
 from upload.places.router import router as places_router
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 router.include_router(location_router, prefix="/location")
 router.include_router(transaction_router, prefix="/transaction")
+router.include_router(review_router, prefix="/transaction/review")
 router.include_router(health_router, prefix="/health")
 router.include_router(journal_router, prefix="/journal")
 router.include_router(places_router, prefix="/places")
