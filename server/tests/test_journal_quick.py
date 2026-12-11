@@ -226,3 +226,15 @@ def test_saving_a_drafted_entry_records_the_edits_but_not_the_texts(client, db):
     assert json.loads(row["stats_json"])["numbers_removed"] >= 1
     _post(client, text="another one", drafted=False, covers_date="2026-11-19", draft_original="ignored without drafted")
     assert c.execute("SELECT COUNT(*) FROM journal_draft_edits").fetchone()[0] == 1
+
+
+def test_a_new_entry_cannot_cover_a_locked_day(client, db):
+    c = db()
+    c.execute("INSERT INTO journal_day_locks (local_date) VALUES ('2026-11-26')"); c.commit(); c.close()
+    r = _post(client, text="Catching up", covers_date="2026-11-26")
+    assert r.status_code == 423 and "2026-11-26 is locked" in r.json()["detail"]
+    assert _rows(db) == []
+    r = _post(client, text="Catching up", covers_start="2026-11-25", covers_end="2026-11-27")
+    assert r.status_code == 423
+    assert _post(client, text="A different day", covers_date="2026-11-24").status_code == 200       # unlocked days are fine
+    assert _post(client, text="Today, live").status_code == 200
