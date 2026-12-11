@@ -545,7 +545,7 @@ def test_shadow_automatic_decision_still_only_reports():
 # ── PC online / offline pushes say why and who asked (compute/events.py); live port probe (compute/ssh.py) ───────
 from zoneinfo import ZoneInfo  # noqa: E402
 
-from compute import events  # noqa: E402
+from compute import events, ssh  # noqa: E402
 
 
 def row_for(conn, **cols):
@@ -743,3 +743,52 @@ def test_shutdown_route_records_who_asked_and_defaults_to_api(api):
     assert power.latest(conn)["shutdown_source"] == "trevor"
     c.post("/compute/shutdown?source=somebody-else", headers=COMPUTE)
     assert power.latest(conn)["shutdown_source"] == "api"
+
+
+# ---- the PC on/off pushes: a PC that was up but never answered SSH still says when it went away ---------------------
+
+def _t(minutes):
+    return datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc) + timedelta(minutes=minutes)
+
+
+def test_ssh_up_then_down_pushes_once_each_way():
+    t = ssh.TransitionTracker()
+    assert t.update(False, False, _t(0)) == []                                       # first poll, already off: silent
+    assert t.update(True, True, _t(1)) == [{"online": True, "first_check": False, "online_for": None}]
+    assert t.update(True, True, _t(2)) == []
+    due = t.update(False, False, _t(11))                                             # SSH dropped and the ports closed
+    assert due == [{"online": False, "first_check": False, "online_for": timedelta(minutes=10)}]
+    assert t.update(False, False, _t(12)) == []                                      # nothing more to say
+
+
+def test_a_pc_that_never_answered_ssh_still_says_it_went_off():
+    t = ssh.TransitionTracker()
+    t.update(False, False, _t(0))
+    assert t.update(False, True, _t(1)) == []                                        # ports open, no login yet: no "online" push
+    assert t.update(False, True, _t(2)) == []
+    due = t.update(False, False, _t(4))                                              # the machine went away
+    assert due == [{"online": False, "first_check": False, "online_for": timedelta(minutes=3)}]
+
+
+def test_an_ssh_drop_that_leaves_windows_on_says_so_once_and_the_later_power_off_is_not_repeated():
+    t = ssh.TransitionTracker()
+    t.update(True, True, _t(0))
+    assert len(t.update(False, True, _t(5))) == 1                                    # WSL stopped, Windows still on
+    assert t.update(False, True, _t(6)) == []
+    assert t.update(False, False, _t(8)) == []                                       # already told
+
+
+def test_coming_back_after_that_resets_the_memory():
+    t = ssh.TransitionTracker()
+    t.update(True, True, _t(0)); t.update(False, True, _t(5)); t.update(False, False, _t(8))
+    assert t.update(False, True, _t(20)) == []                                       # booting again, SSH not up yet
+    assert len(t.update(False, False, _t(23))) == 1                                  # and gone: a new push
+    t2 = ssh.TransitionTracker()
+    t2.update(False, False, _t(0))
+    assert t2.update(True, False, _t(1))[0]["online"] is True                        # a login proves the machine is on
+    assert t2.update(True, True, _t(2)) == []
+
+
+def test_first_poll_while_already_on_is_marked_as_first_check():
+    t = ssh.TransitionTracker()
+    assert t.update(True, True, _t(0)) == [{"online": True, "first_check": True, "online_for": None}]
