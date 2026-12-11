@@ -12,6 +12,7 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
+from database.journal import locks
 from database.journal.coverage import counted_days
 from scheduled_tasks.daily_summary.base import get_date_context
 
@@ -23,6 +24,8 @@ CARD_COLUMNS = (
 TRACK_MAX_POINTS = 400
 LIST_LIMIT_MAX = 500
 EDITABLE_FIELDS = ("text", "rating", "energy", "tags")
+DATE_FIELDS = ("covers_start", "covers_end")
+MAX_COVERS_DAYS = 14          # same limit as a new entry (upload/journal/router.py)
 
 
 def _entry_brief(r) -> dict:
@@ -118,6 +121,7 @@ def list_days(conn, mode: str, today: date, trip_start: date, retro_count_days: 
 
     spend = spend_by_day(conn, trip_start, end)
     photos = photos_by_day(conn, trip_start, end)
+    locked = locks.locked_days(conn)
 
     out = []
     d = end
@@ -131,6 +135,7 @@ def list_days(conn, mode: str, today: date, trip_start: date, retro_count_days: 
             card["photos"] = photos.get(iso, [])[:CARD_PHOTOS]          # ids for the thumbnail strip
             card["photos_total"] = len(photos.get(iso, []))
             card["entries"] = by_day.get(iso, [])
+            card["locked"] = iso in locked
             out.append(card)
         d -= timedelta(days=1)
     return out
@@ -229,16 +234,18 @@ def day_detail(conn, day: str) -> dict:
         SELECT origin_city, destination_city, origin_iata, destination_iata, departed_at, arrived_at
         FROM flights WHERE departed_at < ? AND arrived_at >= ? ORDER BY departed_at""", (hi, lo))]
 
-    entries = [dict(r) for r in conn.execute("""
-        SELECT id, provenance, source, lag_days, covers_start, covers_end, text, mood_self, rating, energy, tags
+    entry_rows = conn.execute("""
+        SELECT id, provenance, source, lag_days, local_date, covers_start, covers_end, text, mood_self, rating, energy, tags
         FROM journal_entries
         WHERE provenance IN ('contemporaneous', 'retro')
           AND COALESCE(covers_start, local_date) <= ? AND COALESCE(covers_end, local_date) >= ?
-        ORDER BY ts_utc""", (day, day))]
+        ORDER BY ts_utc""", (day, day)).fetchall()
+    locked = locks.locked_days(conn)
+    entries = [{**dict(r), "locked": locks.entry_locked(r, locked)} for r in entry_rows]
 
     return {"date": day, "utc_start": lo, "utc_end": hi, "summary": summary, "track": track,
             "visits": visits, "transactions": transactions, "spend": spend, "photos": photos, "flights": flights,
-            "entries": entries}
+            "entries": entries, "locked": day in locked}
 
 
 # ---- entries ----------------------------------------------------------------
@@ -267,7 +274,8 @@ def list_entries(conn, q: Optional[str] = None, provenance: Optional[str] = None
                rating, energy, tags, mood_self, valence_self, place_id, created_at
         FROM journal_entries {clause} ORDER BY COALESCE(covers_end, local_date) DESC, ts_utc DESC
         LIMIT ? OFFSET ?""", [*args, limit, max(0, offset)]).fetchall()
-    return {"total": total, "entries": [dict(r) for r in rows]}
+    locked = locks.locked_days(conn)
+    return {"total": total, "entries": [{**dict(r), "locked": locks.entry_locked(r, locked)} for r in rows]}
 
 
 def get_entry(conn, entry_id: str):
@@ -298,6 +306,57 @@ def update_entry(conn, entry_id: str, fields: dict) -> bool:
         raise ValueError("nothing to update")
     cur = conn.execute(f"UPDATE journal_entries SET {', '.join(sets)} WHERE id = ?", [*args, entry_id])
     return cur.rowcount > 0
+
+
+def _parse_day(value, what: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what} must be a date (YYYY-MM-DD)")
+
+
+def change_dates(conn, row, fields: dict) -> dict:
+    """Move the days an entry is about. `fields` may hold covers_start and covers_end (YYYY-MM-DD).
+
+    Giving only covers_start moves the whole entry (its length is kept); giving only covers_end changes where it ends.
+    The entry keeps the moment it was written (ts_utc, local_date). What follows from the new dates is recomputed
+    the same way a new entry is: it is "retro" when it starts before the day it was written (lag_days = days from its
+    last day to the writing day), otherwise contemporaneous. A quick entry that turns retro becomes source "retro" (and back);
+    other sources (full, drafted, import) are kept. An unconfirmed telemetry draft keeps its provenance.
+
+    Raises ValueError for an invalid change and locks.DayLocked if the old or the new days are locked. Returns what the
+    caller needs for the follow-up: {"old_days", "new_days", "covers_start", "covers_end", "provenance", "lag_days", "source"}.
+    """
+    old_start, old_end = (date.fromisoformat(d) for d in locks.span(row))
+    written = date.fromisoformat(row["local_date"])
+    if "covers_start" in fields:
+        start = _parse_day(fields["covers_start"], "covers_start")
+        end = _parse_day(fields["covers_end"], "covers_end") if "covers_end" in fields else start + (old_end - old_start)
+    else:
+        start = old_start
+        end = _parse_day(fields["covers_end"], "covers_end")
+    if end < start:
+        raise ValueError("the last day is before the first day")
+    if end > written:
+        raise ValueError(f"an entry cannot be about a day after the day it was written ({written.isoformat()})")
+    if (end - start).days + 1 > MAX_COVERS_DAYS:
+        raise ValueError(f"an entry can cover at most {MAX_COVERS_DAYS} days")
+    locks.check_range(conn, start.isoformat(), end.isoformat())
+
+    provenance, source = row["provenance"], row["source"]
+    if provenance in ("contemporaneous", "retro"):
+        retro = start < written
+        provenance = "retro" if retro else "contemporaneous"
+        if retro and source == "quick":
+            source = "retro"
+        elif not retro and source == "retro":
+            source = "quick"
+    lag = (written - end).days if provenance == "retro" else None
+    conn.execute("UPDATE journal_entries SET covers_start = ?, covers_end = ?, provenance = ?, source = ?, lag_days = ? "
+                 "WHERE id = ?", (start.isoformat(), end.isoformat(), provenance, source, lag, row["id"]))
+    days = lambda s, e: [(s + timedelta(days=i)).isoformat() for i in range((e - s).days + 1)]
+    return {"old_days": days(old_start, old_end), "new_days": days(start, end), "covers_start": start.isoformat(),
+            "covers_end": end.isoformat(), "provenance": provenance, "lag_days": lag, "source": source}
 
 
 def delete_entry(conn, entry_id: str) -> bool:

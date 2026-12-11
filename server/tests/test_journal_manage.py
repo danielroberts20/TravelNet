@@ -99,7 +99,8 @@ def test_cards_carry_summary_fields_and_tolerate_missing_summary(conn):
     summary(conn, "2026-11-27", steps=12345, spend_gbp=42.5, photo_count=3)
     days = {d["date"]: d for d in manage.list_days(conn, "gaps", TODAY, START, 3)}
     assert (days["2026-11-27"]["steps"], days["2026-11-27"]["spend_gbp"]) == (12345, 42.5)
-    assert days["2026-11-26"] == {"date": "2026-11-26", "counted": False, "entries": [], "spend": [], "photos": [], "photos_total": 0}
+    assert days["2026-11-26"] == {"date": "2026-11-26", "counted": False, "entries": [], "spend": [], "photos": [], "photos_total": 0,
+                                    "locked": False}
 
 
 def test_card_spend_is_per_currency_local_first(conn):
@@ -268,6 +269,155 @@ def test_sync_and_export_routes(client):
     client.rec.assert_called_once()
     r = client.get("/upload/journal/export?format=md")
     assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+
+
+# ---- day locks and changing the days an entry covers ------------------------------------------------------------
+
+from database.journal import locks  # noqa: E402
+
+
+def lock(conn, *days):
+    for d in days:
+        locks.set_lock(conn, d, True)
+    conn.commit()
+
+
+def test_locks_are_dates_only_and_unlocked_by_default(conn):
+    assert locks.locked_days(conn) == set()
+    lock(conn, "2026-11-21", "2026-11-22")
+    locks.set_lock(conn, "2026-11-22", False); conn.commit()
+    assert locks.locked_days(conn) == {"2026-11-21"}
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(journal_day_locks)")]
+    assert cols == ["local_date", "locked_at"]                         # nothing private is stored
+
+
+def test_a_database_without_the_lock_table_has_nothing_locked(conn):
+    conn.execute("DROP TABLE journal_day_locks"); conn.commit()
+    assert locks.locked_days(conn) == set()
+    locks.check_range(conn, "2026-11-21", "2026-11-25")                 # does not raise
+
+
+def test_an_entry_is_locked_when_any_day_it_covers_is_locked(conn):
+    entry(conn, "a", "2026-11-25", start="2026-11-21", end="2026-11-24", provenance="retro")
+    entry(conn, "b", "2026-11-26")
+    lock(conn, "2026-11-23")
+    got = {e["id"]: e["locked"] for e in manage.list_entries(conn)["entries"]}
+    assert got == {"a": True, "b": False}
+    summary(conn, "2026-11-23")
+    d = manage.day_detail(conn, "2026-11-23")
+    assert d["locked"] is True and [e["locked"] for e in d["entries"]] == [True]
+
+
+def test_day_cards_say_whether_they_are_locked(conn):
+    lock(conn, "2026-11-25")
+    cards = {c["date"]: c for c in manage.list_days(conn, "all", TODAY, START, 3)}
+    assert cards["2026-11-25"]["locked"] is True and cards["2026-11-24"]["locked"] is False
+
+
+def test_change_dates_moves_a_single_day_entry_and_keeps_when_it_was_written(conn):
+    entry(conn, "a", "2026-11-26")                                       # written live on the 26th
+    row = manage.get_entry(conn, "a")
+    r = manage.change_dates(conn, row, {"covers_start": "2026-11-24"})
+    assert (r["covers_start"], r["covers_end"], r["provenance"], r["source"], r["lag_days"]) == (
+        "2026-11-24", "2026-11-24", "retro", "retro", 2)
+    assert r["old_days"] == ["2026-11-26"] and r["new_days"] == ["2026-11-24"]
+    saved = manage.get_entry(conn, "a")
+    assert saved["ts_utc"] == "2026-11-26T10:00:00Z" and saved["local_date"] == "2026-11-26"
+
+
+def test_change_dates_back_to_the_day_written_makes_it_live_again(conn):
+    entry(conn, "a", "2026-11-26", start="2026-11-24", end="2026-11-24", provenance="retro", source="retro")
+    r = manage.change_dates(conn, manage.get_entry(conn, "a"), {"covers_start": "2026-11-26", "covers_end": "2026-11-26"})
+    assert (r["provenance"], r["source"], r["lag_days"]) == ("contemporaneous", "quick", None)
+
+
+def test_other_sources_are_kept_when_the_provenance_flips(conn):
+    entry(conn, "a", "2026-11-26", source="full")
+    r = manage.change_dates(conn, manage.get_entry(conn, "a"), {"covers_start": "2026-11-25"})
+    assert (r["provenance"], r["source"]) == ("retro", "full")
+
+
+def test_changing_only_the_start_keeps_the_length_and_only_the_end_changes_where_it_stops(conn):
+    entry(conn, "a", "2026-11-27", start="2026-11-22", end="2026-11-24", provenance="retro")
+    r = manage.change_dates(conn, manage.get_entry(conn, "a"), {"covers_start": "2026-11-23"})
+    assert (r["covers_start"], r["covers_end"]) == ("2026-11-23", "2026-11-25") and r["lag_days"] == 2
+    r = manage.change_dates(conn, manage.get_entry(conn, "a"), {"covers_end": "2026-11-26"})
+    assert (r["covers_start"], r["covers_end"]) == ("2026-11-23", "2026-11-26") and r["lag_days"] == 1
+
+
+@pytest.mark.parametrize("fields, why", [
+    ({"covers_start": "soon"}, "date"),
+    ({"covers_start": "2026-11-26", "covers_end": "2026-11-24"}, "before the first"),
+    ({"covers_start": "2026-11-27"}, "after the day it was written"),
+    ({"covers_start": "2026-11-01", "covers_end": "2026-11-26"}, "at most 14 days"),
+])
+def test_change_dates_refuses_bad_ranges(conn, fields, why):
+    entry(conn, "a", "2026-11-26")
+    with pytest.raises(ValueError, match=why):
+        manage.change_dates(conn, manage.get_entry(conn, "a"), fields)
+    assert manage.get_entry(conn, "a")["covers_start"] == "2026-11-26"
+
+
+def test_change_dates_refuses_a_locked_target_and_the_limit_matches_new_entries(conn):
+    entry(conn, "a", "2026-11-26")
+    lock(conn, "2026-11-24")
+    with pytest.raises(locks.DayLocked) as e:
+        manage.change_dates(conn, manage.get_entry(conn, "a"), {"covers_start": "2026-11-24"})
+    assert e.value.days == ["2026-11-24"]
+    from upload.journal import router as quick
+    assert manage.MAX_COVERS_DAYS == quick.MAX_COVERS_DAYS
+
+
+def test_lock_routes_lock_only_past_days(client):
+    today = "2099-01-01"
+    assert client.put("/upload/journal/days/not-a-date/lock").status_code == 400
+    assert client.put(f"/upload/journal/days/{today}/lock").status_code == 400
+    assert client.put("/upload/journal/days/2026-11-21/lock").json() == {"day": "2026-11-21", "locked": True}
+    c = client.get_conn()
+    assert locks.locked_days(c) == {"2026-11-21"}; c.close()
+    assert client.delete("/upload/journal/days/2026-11-21/lock").json() == {"day": "2026-11-21", "locked": False}
+    c = client.get_conn()
+    assert locks.locked_days(c) == set(); c.close()
+
+
+def test_a_locked_day_refuses_edit_redate_and_delete_with_423(client):
+    c = client.get_conn()
+    entry(c, "a", "2026-11-22"); entry(c, "b", "2026-11-23"); lock(c, "2026-11-22"); c.close()
+    for r in (client.patch("/upload/journal/entries/a", json={"text": "x"}),
+              client.patch("/upload/journal/entries/a", json={"covers_start": "2026-11-21"}),
+              client.delete("/upload/journal/entries/a")):
+        assert r.status_code == 423 and "2026-11-22 is locked" in r.json()["detail"]
+    client.push.assert_not_called(); client.after.assert_not_called()
+    assert client.patch("/upload/journal/entries/b", json={"text": "fine"}).status_code == 200      # another day is free
+    assert client.patch("/upload/journal/entries/b", json={"covers_start": "2026-11-22"}).status_code == 423   # into a lock
+    assert client.delete("/upload/journal/days/2026-11-22/lock").status_code == 200
+    assert client.patch("/upload/journal/entries/a", json={"text": "now allowed"}).status_code == 200
+
+
+def test_patch_with_dates_returns_the_new_state_and_refreshes_old_and_new_days(client):
+    c = client.get_conn()
+    entry(c, "a", "2026-11-26"); c.close()
+    with patch.object(manage_routes, "_after_dates") as after:
+        r = client.patch("/upload/journal/entries/a", json={"covers_start": "2026-11-24", "covers_end": "2026-11-24", "text": "moved"})
+    assert r.status_code == 200
+    assert r.json() == {"status": "success", "id": "a", "covers_start": "2026-11-24", "covers_end": "2026-11-24",
+                        "provenance": "retro", "lag_days": 2, "source": "retro"}
+    after.assert_called_once_with(["a"], ["2026-11-24", "2026-11-26"])
+    client.push.assert_not_called()                                                                  # _after_dates pushes
+    c = client.get_conn()
+    row = manage.get_entry(c, "a"); c.close()
+    assert (row["text"], row["covers_start"], row["provenance"]) == ("moved", "2026-11-24", "retro")
+
+
+def test_a_bad_date_change_leaves_the_entry_and_the_text_untouched(client):
+    c = client.get_conn()
+    entry(c, "a", "2026-11-26", text="keep me"); c.close()
+    r = client.patch("/upload/journal/entries/a", json={"text": "lost?", "covers_start": "2026-12-30"})
+    assert r.status_code == 400
+    c = client.get_conn()
+    assert manage.get_entry(c, "a")["text"] == "keep me"; c.close()
+    assert client.patch("/upload/journal/entries/a", json={"covers_start": None}).status_code == 400
+    assert client.patch("/upload/journal/entries/a", json={}).status_code == 400
 
 
 # ---- photo descriptions on the day's photos (the Dashboard lightbox) --------------------------------------------

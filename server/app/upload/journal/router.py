@@ -249,6 +249,11 @@ def upload_journal_quick(payload: QuickEntryPayload, background_tasks: Backgroun
             record = build_quick_entry(conn, payload)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        from database.journal import locks
+        try:
+            locks.check_range(conn, record.covers_start, record.covers_end)
+        except locks.DayLocked as e:
+            raise HTTPException(status_code=423, detail=str(e))
         added = insert_entry(conn, record)
         if added and payload.drafted and payload.draft_original and payload.draft_original.strip():
             # Learn from the edits (word-level corrections and counts only; neither text is stored).
