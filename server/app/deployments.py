@@ -27,6 +27,7 @@ from scheduled_tasks.journal_reminder import (
 from scheduled_tasks.sync_journal_to_trevor import sync_journal_to_trevor_flow
 from scheduled_tasks.describe_photos import describe_photos_flow, sync_photo_descriptions_flow
 from scheduled_tasks.index_docs import index_docs_flow
+from scheduled_tasks.sync_automation_docs import sync_automation_docs_flow
 from scheduled_tasks.send_transaction_reminder import send_transaction_reminder_flow
 from scheduled_tasks.get_fx_up_to_date import get_fx_up_to_date_flow
 from scheduled_tasks.check_health_gaps import check_health_gaps_flow
@@ -86,6 +87,7 @@ FLOW_REGISTRY = {
     "describe-photos":             describe_photos_flow,
     "sync-photo-descriptions-to-trevor": sync_photo_descriptions_flow,
     "index-docs-for-trevor":       index_docs_flow,
+    "sync-automation-docs":        sync_automation_docs_flow,
     "send-warn-error-log":         send_warn_error_log_flow,
     "send-cron-digest":            send_cron_digest_flow,
     "backup-db":                   backup_db_flow,

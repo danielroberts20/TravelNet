@@ -1,8 +1,8 @@
 """
 upload/router.py
 ~~~~~~~~~~~~~~~~
-Aggregates the three upload sub-routers (location, transaction, health) under
-the /upload prefix.  Each domain manages its own authentication and validation.
+Aggregates the upload sub-routers (location, transaction, health, journal, places, flight, watchdog, photos,
+cost of living, shortcut) under the /upload prefix.  Each domain manages its own authentication and validation.
 """
 from fastapi import APIRouter  # type: ignore
 import logging
@@ -16,6 +16,7 @@ from upload.flight.router import router as flight_router
 from upload.watchdog.router import router as watchdog_router
 from upload.photos.router import router as photos_router
 from upload.cost_of_living.router import router as col_router
+from upload.shortcut.router import router as shortcut_router
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -29,3 +30,4 @@ router.include_router(flight_router, prefix="/flight")
 router.include_router(watchdog_router, prefix="/watchdog")
 router.include_router(photos_router, prefix="/photos")
 router.include_router(col_router, prefix="/cost-of-living")
+router.include_router(shortcut_router, prefix="/shortcut")

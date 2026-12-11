@@ -1,0 +1,22 @@
+{
+  "rand_5000": {
+    "sha256": "d94ee24632b826db5bb5d007078ad072bdf4c20316f1dd87a9ef84aaa0af89ee",
+    "size": 5000
+  },
+  "runs_50000": {
+    "sha256": "9c3a196866eeaf8d1c2a6ab6bb96e30feb7d63ffdebbbb14a63d99625b065e02",
+    "size": 50000
+  },
+  "text_1000": {
+    "sha256": "131eab681d14d030c1d3b8f259e9eed9d9a63ceb47e70966a8cd07aca888e574",
+    "size": 1000
+  },
+  "text_17": {
+    "sha256": "ab9137bfccc26ad43bfbf56b945dcec00138c1eb70fcc5ff85974440599c9c5e",
+    "size": 17
+  },
+  "text_20000": {
+    "sha256": "850e5d6594494e2af79b5bf20f8eb86cc6b644436055a11eff5d03fa19b01609",
+    "size": 20000
+  }
+}

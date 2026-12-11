@@ -53,6 +53,7 @@ same piece of work. A change is not finished until its docs PR exists.**
 | A TravelNet API route | `travelnet/reference/endpoints.md` (+ the Dashboard's own routes: `dashboard/reference/endpoints.md`) |
 | A TravelNet setting or secret | `travelnet/reference/config.md`, `operations/secrets-and-rotation.md` (new secret or rotation step) |
 | A Prefect flow or schedule | `travelnet/reference/jobs.md`, the schedule in `config/schedules.py`, any page quoting the flow count |
+| An iOS shortcut, the Scriptable widget, or a flow's code | Nothing by hand: send the shortcut with the "Upload Shortcut File" shortcut; the nightly `sync-automation-docs` flow regenerates `automation/` pages (in the docs repo: `automation/meta.yml` for summaries, groups, tags, relations; `plans/SHORTCUT_DOCS.md`) |
 | A database table or view | `travelnet/reference/data-model.md` (table, ER line, view columns) and the demo's recorded schema (see 8) |
 | Photo handling or what Trevor may read | `platform/flows/photo.md`, `platform/privacy.md` (public wording), `platform/trust-boundaries.md`, `trevor/reference/config.md`, `trevor/decisions.md` |
 | Trevor's table policy or tools | `trevor/reference/config.md`, `trevor/decisions.md`, `trevor/guides/operations.md` |
