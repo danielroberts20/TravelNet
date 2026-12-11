@@ -162,6 +162,18 @@ def test_generic_bank_boilerplate_is_left_out_of_spend_detail(conn):
     assert t["detail"] == "sub-category: Pharmacy"
 
 
+def test_interview_photos_carry_the_current_ok_description(conn):
+    conn.execute("CREATE TABLE photo_descriptions (photo_id INTEGER, status TEXT, summary TEXT, is_current INTEGER)")
+    for pid in (1, 2, 3):
+        conn.execute("INSERT INTO photo_metadata (id, taken_at) VALUES (?, ?)", (pid, f"2026-10-29T0{pid}:00:00Z"))
+        conn.execute("INSERT INTO photo_files (photo_id, path, hidden) VALUES (?, ?, 0)", (pid, f"{pid}.jpg"))
+    conn.execute("INSERT INTO photo_descriptions VALUES (1, 'ok', 'A pier at dusk.', 1)")
+    conn.execute("INSERT INTO photo_descriptions VALUES (2, 'flagged', 'Not shown.', 1)")
+    conn.commit()
+    got = {p["id"]: p["description"] for p in B.brief_photos(conn, "2026-10-28T13:00:00Z", "2026-10-29T13:00:00Z")}
+    assert got == {1: "A pier at dusk.", 2: None, 3: None}
+
+
 # ---- travel days: steps only count walking ---------------------------------------------------------------------
 
 def _fixes(conn, start_utc, minutes, motion='["driving"]', step_km=0.5):

@@ -308,12 +308,20 @@ def photo_line(conn, lo: str, hi: str, tz: ZoneInfo) -> list[str]:
 
 def brief_photos(conn, lo: str, hi: str, limit: int = 40) -> list[dict]:
     """The day's photos that have a stored image and are not hidden, for the Dashboard to show during the interview."""
-    try:
-        return [{"id": r["id"], "taken_at": r["taken_at"]} for r in conn.execute("""
-            SELECT pm.id, pm.taken_at FROM photo_metadata pm JOIN photo_files pf ON pf.photo_id = pm.id
+    sql = """
+            SELECT pm.id, pm.taken_at{extra} FROM photo_metadata pm JOIN photo_files pf ON pf.photo_id = pm.id{join}
             WHERE pm.taken_at >= ? AND pm.taken_at < ? AND pm.is_screenshot = 0 AND pm.is_screen_recording = 0
               AND pf.path IS NOT NULL AND pf.hidden = 0 AND pf.deleted_at IS NULL
-            ORDER BY pm.taken_at LIMIT ?""", (lo, hi, limit))]
+            ORDER BY pm.taken_at LIMIT ?"""
+    try:       # with the current description (status ok only), when the table exists
+        rows = conn.execute(sql.format(
+            extra=", CASE WHEN pd.status = 'ok' THEN pd.summary END AS description",
+            join=" LEFT JOIN photo_descriptions pd ON pd.photo_id = pm.id AND pd.is_current = 1"), (lo, hi, limit)).fetchall()
+        return [{"id": r["id"], "taken_at": r["taken_at"], "description": r["description"]} for r in rows]
+    except sqlite3.OperationalError:
+        pass
+    try:
+        return [{"id": r["id"], "taken_at": r["taken_at"]} for r in conn.execute(sql.format(extra="", join=""), (lo, hi, limit))]
     except sqlite3.OperationalError:
         return []
 

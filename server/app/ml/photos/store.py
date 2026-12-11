@@ -29,16 +29,32 @@ def candidates(conn: sqlite3.Connection, limit: int, prompt_version: str, redesc
     conn.row_factory = sqlite3.Row
     have = ("SELECT 1 FROM photo_descriptions d WHERE d.photo_id = v.photo_id"
             + (" AND d.prompt_version = ? AND d.status != 'skipped_burst'" if redescribe else ""))
-    rows = conn.execute(f"""
-        SELECT v.photo_id, v.taken_at, v.local_date, v.latitude, v.longitude, v.place_id, f.path
-        FROM photos_visible v JOIN photo_files f ON f.photo_id = v.photo_id
-        WHERE f.path IS NOT NULL
-          AND COALESCE(v.is_screenshot, 0) = 0 AND COALESCE(v.is_screen_recording, 0) = 0
-          AND COALESCE(v.media_type, 'photo') = 'photo'
-          AND NOT EXISTS ({have})
-        ORDER BY v.taken_at, v.photo_id
-        LIMIT ?""", ((prompt_version, limit) if redescribe else (limit,))).fetchall()
-    return [dict(r) for r in rows]
+    queued = "v.photo_id IN (SELECT photo_id FROM photo_redescribe_queue)"
+    for with_queue in (True, False):         # an older database has no queue table: select without it
+        try:
+            rows = conn.execute(f"""
+                SELECT v.photo_id, v.taken_at, v.local_date, v.latitude, v.longitude, v.place_id, f.path
+                FROM photos_visible v JOIN photo_files f ON f.photo_id = v.photo_id
+                WHERE f.path IS NOT NULL
+                  AND COALESCE(v.is_screenshot, 0) = 0 AND COALESCE(v.is_screen_recording, 0) = 0
+                  AND COALESCE(v.media_type, 'photo') = 'photo'
+                  AND (NOT EXISTS ({have}){' OR ' + queued if with_queue else ''})
+                ORDER BY v.taken_at, v.photo_id
+                LIMIT ?""", ((prompt_version, limit) if redescribe else (limit,))).fetchall()
+            return [dict(r) for r in rows]
+        except sqlite3.OperationalError:
+            if not with_queue:
+                raise
+    return []
+
+
+def queued_ids(conn: sqlite3.Connection) -> set[int]:
+    """Photos the owner asked to be described again (they are exempt from burst skipping, which would otherwise
+    replace a good description with a skip)."""
+    try:
+        return {r[0] for r in conn.execute("SELECT photo_id FROM photo_redescribe_queue")}
+    except sqlite3.OperationalError:
+        return set()
 
 
 def described_near(conn: sqlite3.Connection, photos: list[dict], seconds: float, prompt_version: str) -> list[dict]:
@@ -105,6 +121,10 @@ def save(conn: sqlite3.Connection, photo_id: int, model: str, prompt_version: st
           f.get("occasion"), json.dumps(f["keywords"]) if f.get("keywords") is not None else None,
           json.dumps(ctx, sort_keys=True) if ctx else None, int(bool(rewritten)),
           json.dumps(flagged) if flagged else None, first_draft, (error or None) and error[:500], seconds, gpu_share))
+    try:
+        conn.execute("DELETE FROM photo_redescribe_queue WHERE photo_id = ?", (photo_id,))     # the request is answered
+    except sqlite3.OperationalError:
+        pass
     conn.commit()
 
 
