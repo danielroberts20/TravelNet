@@ -32,6 +32,7 @@ class ComputePowerTable(BaseTable[ComputePowerRecord]):
                     lease_reason           TEXT,
                     lease_set_at           TEXT,
                     shutdown_requested_at  TEXT,
+                    shutdown_source        TEXT,
                     last_heartbeat_at      TEXT,
                     last_heartbeat_json    TEXT,
                     booted_at              TEXT,
@@ -39,6 +40,10 @@ class ComputePowerTable(BaseTable[ComputePowerRecord]):
                     created_at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
                 )
             """)
+            # Tables made before the shutdown source was recorded.
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(compute_power)")}
+            if "shutdown_source" not in cols:
+                conn.execute("ALTER TABLE compute_power ADD COLUMN shutdown_source TEXT")
 
     def insert(self, record: ComputePowerRecord) -> None:
         pass

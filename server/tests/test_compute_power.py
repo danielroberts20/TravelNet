@@ -467,7 +467,10 @@ def test_pc_status_reports_polling_and_last_change():
     from compute import ssh
     with patch.object(ssh, "pc_active", True), patch.object(ssh, "pc_changed_at", "2026-12-05T03:07:55Z"), \
             patch.object(ssh, "_poll_thread", None):
-        assert ssh.reachability() == {"active": True, "polling": False, "changed_at": "2026-12-05T03:07:55Z"}
+        with patch.object(ssh, "probe_ports", return_value={"open": True, "wsl": True, "windows": False, "stable": True, "changed_at": None}):
+            r = ssh.reachability()
+        assert {k: r[k] for k in ("active", "polling", "changed_at")} == {"active": True, "polling": False, "changed_at": "2026-12-05T03:07:55Z"}
+        assert r["probe"]["wsl"] is True and r["probe"]["open"] is True
 
 
 AWAY = json.loads((REPO / "pc" / "away_cases.json").read_text())
@@ -537,3 +540,206 @@ def test_shadow_automatic_decision_still_only_reports():
     out, _ = power.plan_notifications(_hb_row(hb, "2026-12-04T09:00:00Z"), now=T0, pc_reachable=True, silent_minutes=30)
     titles = [t for t, _ in out]
     assert "💻 Power guard (shadow): would shut down" in titles and "💻 PC turned off by the power guard" not in titles
+
+
+# ── PC online / offline pushes say why and who asked (compute/events.py); live port probe (compute/ssh.py) ───────
+from zoneinfo import ZoneInfo  # noqa: E402
+
+from compute import events  # noqa: E402
+
+
+def row_for(conn, **cols):
+    """The newest compute_power row with the given columns set (a wake is recorded first)."""
+    power.record_wake(conn, cols.pop("source", "dashboard"), cols.pop("woken", T0))
+    for k, v in cols.items():
+        conn.execute(f"UPDATE compute_power SET {k} = ? WHERE id = (SELECT MAX(id) FROM compute_power)", (v,))
+    conn.commit()
+    return power.latest(conn)
+
+
+# ── online ────────────────────────────────────────────────────────────────────
+
+def test_online_after_a_wake_names_the_source_and_how_long_it_took():
+    conn = mem_db()
+    row = row_for(conn, source="dashboard")
+    title, body = events.online_message(row, T0 + timedelta(seconds=48))
+    assert title == "💻 PC online: woken by the Dashboard"
+    assert "Woken by the Dashboard at 09:00 UTC; reachable after 48 s." in body
+
+
+def test_online_already_on_when_the_answer_is_instant():
+    conn = mem_db()
+    title, body = events.online_message(row_for(conn, source="trevor"), T0 + timedelta(seconds=4))
+    assert "already on" in body and title.endswith("Trevor")
+
+
+def test_online_mentions_a_running_lease_with_its_reason():
+    conn = mem_db()
+    lease = power.fmt(T0 + timedelta(hours=4))
+    row = row_for(conn, source="photos", lease_until=lease, lease_reason="photo descriptions")
+    _, body = events.online_message(row, T0 + timedelta(minutes=2))
+    assert "Kept on until 13:00 UTC: photo descriptions." in body
+
+
+def test_online_without_a_recent_wake_says_it_was_not_a_travelnet_wake():
+    conn = mem_db()
+    row = row_for(conn, source="dashboard")
+    title, body = events.online_message(row, T0 + timedelta(hours=3), grace_minutes=60)
+    assert title == "💻 PC online: not a TravelNet wake"
+    assert "power button" in body and "about 60 min after boot" in body
+    assert events.online_message(None, T0)[0] == "💻 PC online: not a TravelNet wake"
+
+
+def test_times_are_shown_in_the_trip_timezone():
+    conn = mem_db()
+    _, body = events.online_message(row_for(conn), T0 + timedelta(seconds=30), tz=ZoneInfo("Australia/Melbourne"))
+    assert "at 20:00 AEDT" in body
+
+
+# ── offline ───────────────────────────────────────────────────────────────────
+
+def test_offline_after_a_requested_shutdown_names_who_asked():
+    conn = mem_db()
+    row_for(conn)
+    power.request_shutdown(conn, T0 + timedelta(hours=2), "dashboard")
+    title, body = events.offline_message(power.latest(conn), T0 + timedelta(hours=2, seconds=25),
+                                         online_for=timedelta(hours=2, minutes=3))
+    assert title == "💻 PC offline: shut down by the Dashboard"
+    assert "requested by the Dashboard at 11:00 UTC" in body and "reachable for 2 h 03 min" in body
+
+
+def test_offline_after_the_guard_acted_gives_its_reason():
+    conn = mem_db()
+    row_for(conn)
+    hb_row(conn, T0 + timedelta(hours=24), action="shutdown", mode="live", reason="hard_limit",
+           deadline="2026-12-05T09:00:00Z")
+    title, body = events.offline_message(power.latest(conn), T0 + timedelta(hours=24, minutes=1))
+    assert title == "💻 PC offline: power guard" and "hard time limit" in body
+
+
+def test_offline_with_no_request_and_no_guard_action_is_unexpected():
+    conn = mem_db()
+    hb_row(conn, T0, action="none")
+    title, body = events.offline_message(power.latest(conn), T0 + timedelta(minutes=5))
+    assert title == "💻 PC offline: unexpected"
+    assert "power cut" in body and "last reported 5 min 00 s ago" in body
+    assert events.offline_message(None, T0)[0] == "💻 PC offline: unexpected"
+
+
+def test_an_old_shutdown_request_does_not_explain_a_new_outage():
+    conn = mem_db()
+    row_for(conn)
+    power.request_shutdown(conn, T0, "dashboard")
+    assert events.offline_message(power.latest(conn), T0 + timedelta(hours=3))[0] == "💻 PC offline: unexpected"
+
+
+def test_shadow_mode_guard_report_does_not_claim_the_guard_acted():
+    conn = mem_db()
+    hb_row(conn, T0, action="shutdown", mode="shadow", reason="hard_limit")
+    assert events.offline_message(power.latest(conn), T0 + timedelta(minutes=1))[0] == "💻 PC offline: unexpected"
+
+
+def test_trip_timezone_reads_the_newest_transition_and_falls_back_to_utc():
+    conn = sqlite3.connect(":memory:")
+    assert events.trip_tz(conn) is timezone.utc                      # no table
+    conn.execute("CREATE TABLE transition_timezone (id INTEGER PRIMARY KEY, transitioned_at TEXT, to_tz TEXT)")
+    conn.execute("INSERT INTO transition_timezone (transitioned_at, to_tz) VALUES ('2026-10-01T00:00:00Z', 'America/Denver')")
+    conn.execute("INSERT INTO transition_timezone (transitioned_at, to_tz) VALUES ('2026-12-01T00:00:00Z', 'Australia/Melbourne')")
+    assert str(events.trip_tz(conn)) == "Australia/Melbourne"
+
+
+def test_wording_failure_falls_back_to_the_plain_push():
+    from compute import ssh
+    with patch("database.connection.get_conn", side_effect=RuntimeError("db down")):
+        assert ssh.describe_transition(True, T0)[0] == "💻  PC Online"
+        assert ssh.describe_transition(False, T0)[0] == "💻  PC Offline"
+
+
+# ── recording and pushing ────────────────────────────────────────────────────
+
+def test_shutdown_source_is_recorded_and_the_old_column_is_migrated():
+    conn = mem_db()
+    power.request_shutdown(conn, T0, "trevor")
+    assert power.latest(conn)["shutdown_source"] == "trevor"
+    old = sqlite3.connect(":memory:", check_same_thread=False)        # a table made before the column existed
+    old.execute("CREATE TABLE compute_power (id INTEGER PRIMARY KEY, woken_at TEXT, source TEXT NOT NULL, lease_until TEXT, "
+                "lease_reason TEXT, lease_set_at TEXT, shutdown_requested_at TEXT, last_heartbeat_at TEXT, "
+                "last_heartbeat_json TEXT, booted_at TEXT, notified_json TEXT NOT NULL DEFAULT '{}', "
+                "created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')))")
+    from database.compute.power import ComputePowerTable
+    with patch("database.compute.power.get_conn", lambda: old):
+        ComputePowerTable().init()
+    assert "shutdown_source" in {r[1] for r in old.execute("PRAGMA table_info(compute_power)")}
+
+
+def test_boot_without_a_wake_is_pushed_once_per_boot_with_the_grace_period():
+    conn = mem_db()
+    row = hb_row(conn, T0, situation="not_a_wake", reason="grace", boot_time="2026-12-04T08:55:45Z")
+    out, notified = power.plan_notifications(row, T0, pc_reachable=True, silent_minutes=30, grace_minutes=60)
+    assert [t for t, _ in out] == ["💻 PC started outside TravelNet"] and "about 60 min after boot" in out[0][1]
+    power.save_notified(conn, row["id"], notified)
+    assert pushes(power.latest(conn), T0 + timedelta(minutes=10))[0] == []           # same boot: quiet
+    old = hb_row(conn, T0 + timedelta(hours=2), situation="not_a_wake", boot_time="2026-12-04T08:55:45Z")
+    assert "💻 PC started outside TravelNet" not in pushes(old, T0 + timedelta(hours=2))[0]   # boot too old to announce
+
+
+def test_a_wake_boot_gets_no_outside_travelnet_push():
+    conn = mem_db()
+    assert pushes(hb_row(conn, T0, situation="wake"), T0)[0] == []
+
+
+# ── the live port probe ──────────────────────────────────────────────────────
+
+@pytest.fixture
+def probe(monkeypatch):
+    from compute import ssh
+    monkeypatch.setattr(ssh, "_probe", {"at": float("-inf"), "wsl": None, "windows": None})
+    monkeypatch.setattr(ssh, "_probe_recent", [])
+    monkeypatch.setattr(ssh, "_probe_stable", {"open": None, "changed_at": None})
+    monkeypatch.setattr(ssh, "settings", type("S", (), {"compute_host": "pc", "compute_port": 22, "compute_windows_port": 2222})())
+    clock = {"t": 100.0}
+    state = {"wsl": True, "windows": True}
+    monkeypatch.setattr(ssh, "_port_open", lambda host, port, timeout=0.8: state["wsl" if port == 22 else "windows"])
+
+    def look(advance=2.0, **change):
+        state.update(change)
+        clock["t"] += advance
+        return ssh.probe_ports(clock=lambda: clock["t"])
+    return look
+
+
+def test_probe_needs_two_matching_readings_before_it_is_stable(probe):
+    first = probe()
+    assert first["open"] is True and first["stable"] is False and first["changed_at"] is None
+    second = probe()
+    assert second["stable"] is True and second["changed_at"]
+
+
+def test_one_dropped_reading_does_not_flip_the_stable_state(probe):
+    probe(); probe()
+    dropped = probe(wsl=False, windows=False)
+    assert dropped["open"] is False and dropped["stable"] is False        # not trusted yet
+    back = probe(wsl=True, windows=True)
+    assert back["open"] is True and back["stable"] is False               # one open reading after a closed one: not stable
+    assert probe()["stable"] is True and probe()["open"] is True
+
+
+def test_two_closed_readings_flip_to_off_and_stamp_the_time(probe):
+    probe(); stable_on = probe()
+    probe(wsl=False, windows=False)
+    off = probe()
+    assert off["open"] is False and off["stable"] is True and off["changed_at"] >= stable_on["changed_at"]
+
+
+def test_probe_readings_are_shared_within_the_ttl(probe):
+    probe(); n = len(__import__("compute.ssh", fromlist=["x"])._probe_recent)
+    probe(advance=0.2)
+    assert len(__import__("compute.ssh", fromlist=["x"])._probe_recent) == n
+
+
+def test_shutdown_route_records_who_asked_and_defaults_to_api(api):
+    c, conn, *_ = api
+    c.post("/compute/shutdown?source=trevor", headers=COMPUTE)
+    assert power.latest(conn)["shutdown_source"] == "trevor"
+    c.post("/compute/shutdown?source=somebody-else", headers=COMPUTE)
+    assert power.latest(conn)["shutdown_source"] == "api"
