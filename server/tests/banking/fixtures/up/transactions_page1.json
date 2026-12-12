@@ -1,0 +1,182 @@
+{
+  "data": [
+    {
+      "type": "transactions",
+      "id": "b1000000-0000-4000-8000-000000000001",
+      "attributes": {
+        "status": "HELD",
+        "rawText": null,
+        "description": "Held Store",
+        "message": null,
+        "isCategorizable": true,
+        "holdInfo": null,
+        "roundUp": null,
+        "cashback": null,
+        "amount": {
+          "currencyCode": "AUD",
+          "value": "-9.99",
+          "valueInBaseUnits": -999
+        },
+        "foreignAmount": null,
+        "cardPurchaseMethod": {
+          "method": "CONTACTLESS",
+          "cardNumberSuffix": "1234"
+        },
+        "settledAt": null,
+        "createdAt": "2027-01-20T08:00:00+11:00",
+        "transactionType": "Purchase",
+        "note": null,
+        "performingCustomer": {
+          "displayName": "Example"
+        },
+        "deepLinkURL": "up://transaction-id/x"
+      },
+      "relationships": {
+        "account": {
+          "data": {
+            "type": "accounts",
+            "id": "a1000000-0000-4000-8000-000000000001"
+          }
+        },
+        "transferAccount": {
+          "data": null
+        },
+        "category": {
+          "data": null
+        },
+        "parentCategory": {
+          "data": null
+        },
+        "tags": {
+          "data": []
+        },
+        "attachment": {
+          "data": null
+        }
+      },
+      "links": {
+        "self": "https://api.up.com.au/api/v1/transactions/b1000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "type": "transactions",
+      "id": "b1000000-0000-4000-8000-000000000002",
+      "attributes": {
+        "status": "SETTLED",
+        "rawText": "EXAMPLE CAFE SYDNEY AU",
+        "description": "Example Cafe",
+        "message": null,
+        "isCategorizable": true,
+        "holdInfo": null,
+        "roundUp": null,
+        "cashback": null,
+        "amount": {
+          "currencyCode": "AUD",
+          "value": "-5.50",
+          "valueInBaseUnits": -550
+        },
+        "foreignAmount": null,
+        "cardPurchaseMethod": {
+          "method": "CONTACTLESS",
+          "cardNumberSuffix": "1234"
+        },
+        "settledAt": "2027-01-20T09:00:00+11:00",
+        "createdAt": "2027-01-19T23:30:00+11:00",
+        "transactionType": "Purchase",
+        "note": null,
+        "performingCustomer": {
+          "displayName": "Example"
+        },
+        "deepLinkURL": "up://transaction-id/x"
+      },
+      "relationships": {
+        "account": {
+          "data": {
+            "type": "accounts",
+            "id": "a1000000-0000-4000-8000-000000000001"
+          }
+        },
+        "transferAccount": {
+          "data": null
+        },
+        "category": {
+          "data": null
+        },
+        "parentCategory": {
+          "data": null
+        },
+        "tags": {
+          "data": []
+        },
+        "attachment": {
+          "data": null
+        }
+      },
+      "links": {
+        "self": "https://api.up.com.au/api/v1/transactions/b1000000-0000-4000-8000-000000000002"
+      }
+    },
+    {
+      "type": "transactions",
+      "id": "b1000000-0000-4000-8000-000000000003",
+      "attributes": {
+        "status": "SETTLED",
+        "rawText": null,
+        "description": "Transfer to Savings",
+        "message": "Holiday",
+        "isCategorizable": true,
+        "holdInfo": null,
+        "roundUp": null,
+        "cashback": null,
+        "amount": {
+          "currencyCode": "AUD",
+          "value": "-50.00",
+          "valueInBaseUnits": -5000
+        },
+        "foreignAmount": null,
+        "cardPurchaseMethod": null,
+        "settledAt": "2027-01-18T10:00:00+11:00",
+        "createdAt": "2027-01-18T10:00:00+11:00",
+        "transactionType": "Transfer",
+        "note": null,
+        "performingCustomer": {
+          "displayName": "Example"
+        },
+        "deepLinkURL": "up://transaction-id/x"
+      },
+      "relationships": {
+        "account": {
+          "data": {
+            "type": "accounts",
+            "id": "a1000000-0000-4000-8000-000000000001"
+          }
+        },
+        "transferAccount": {
+          "data": {
+            "type": "accounts",
+            "id": "a1000000-0000-4000-8000-000000000002"
+          }
+        },
+        "category": {
+          "data": null
+        },
+        "parentCategory": {
+          "data": null
+        },
+        "tags": {
+          "data": []
+        },
+        "attachment": {
+          "data": null
+        }
+      },
+      "links": {
+        "self": "https://api.up.com.au/api/v1/transactions/b1000000-0000-4000-8000-000000000003"
+      }
+    }
+  ],
+  "links": {
+    "prev": null,
+    "next": "https://api.up.com.au/api/v1/accounts/a1000000-0000-4000-8000-000000000001/transactions?page%5Bafter%5D=WyJjdXJzb3IiXQ&page%5Bsize%5D=100&filter%5Bstatus%5D=SETTLED"
+  }
+}

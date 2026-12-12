@@ -11,8 +11,10 @@ from unittest.mock import patch
 
 import pytest
 
-from bank_fixtures import endute_routes
+from bank_fixtures import akahu_routes, endute_routes, up_routes
+from banking.providers.akahu import AkahuProvider
 from banking.providers.endute import EnduteProvider
+from banking.providers.up import UpProvider
 from banking.transport import FixtureTransport
 from database.banking import accounts as accounts_module
 from database.banking import staging as staging_module
@@ -35,6 +37,22 @@ def endute():
     transport = FixtureTransport(endute_routes())
     provider = EnduteProvider(transport, sleep=lambda s: None)
     provider.transport = transport   # tests read transport.calls
+    return provider
+
+
+@pytest.fixture
+def akahu():
+    transport = FixtureTransport(akahu_routes())
+    provider = AkahuProvider(transport, sleep=lambda s: None)
+    provider.transport = transport
+    return provider
+
+
+@pytest.fixture
+def up():
+    transport = FixtureTransport(up_routes())
+    provider = UpProvider(transport, sleep=lambda s: None)
+    provider.transport = transport
     return provider
 
 

@@ -36,4 +36,8 @@ class ProviderTransaction:
     merchant_category_code: str | None = None
     bank_transaction_code: str | None = None  # ISO 20022 domain-family-subfamily, e.g. PMNT-CCRD-POSD
     pending: bool = False
+    reference: str | None = None             # the payer's/payee's reference or message -> transactions.payment_reference
+    detail: str | None = None                # already in transaction_detail vocabulary (CARD_PAYMENT, TRANSFER, ...); wins over the ISO code
+    is_internal: bool | None = None          # the provider knows it is a move between the owner's own accounts
+    is_interest: bool | None = None
     raw: dict = field(default_factory=dict)  # the provider's JSON for this transaction, stored as transactions.raw

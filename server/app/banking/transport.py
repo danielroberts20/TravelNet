@@ -18,12 +18,15 @@ class Transport(Protocol):
 
 
 class HttpTransport:
-    """Bearer-token GET against base_url. The token never appears in an exception or log line."""
+    """GET against base_url with a bearer token (and any extra headers, e.g. Akahu's X-Akahu-Id). Neither the token
+    nor an extra header value ever appears in an exception or log line."""
 
-    def __init__(self, base_url: str, token: str, timeout: float = 30.0, session: requests.Session | None = None):
+    def __init__(self, base_url: str, token: str, timeout: float = 30.0, session: requests.Session | None = None,
+                 extra_headers: dict | None = None):
         self._base = base_url.rstrip("/")
         self._session = session or requests.Session()
-        self._session.headers.update({"Authorization": f"Bearer {token}", "Accept": "application/json"})
+        self._session.headers.update({"Authorization": f"Bearer {token}", "Accept": "application/json",
+                                      **(extra_headers or {})})
         self._timeout = timeout
 
     def get(self, path: str, params: dict | None = None) -> Response:

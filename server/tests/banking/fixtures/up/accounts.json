@@ -1,0 +1,12 @@
+{
+  "data": [
+    {"type": "accounts", "id": "a1000000-0000-4000-8000-000000000001",
+     "attributes": {"displayName": "Spending", "accountType": "TRANSACTIONAL", "ownershipType": "INDIVIDUAL",
+                    "balance": {"currencyCode": "AUD", "value": "100.00", "valueInBaseUnits": 10000}, "createdAt": "2024-01-01T00:00:00+11:00"},
+     "relationships": {"transactions": {"links": {"related": "https://api.up.com.au/api/v1/accounts/a1000000-0000-4000-8000-000000000001/transactions"}}}},
+    {"type": "accounts", "id": "a1000000-0000-4000-8000-000000000002",
+     "attributes": {"displayName": "Savings", "accountType": "SAVER", "ownershipType": "INDIVIDUAL",
+                    "balance": {"currencyCode": "AUD", "value": "2500.00", "valueInBaseUnits": 250000}, "createdAt": "2024-01-01T00:00:00+11:00"}}
+  ],
+  "links": {"prev": null, "next": null}
+}

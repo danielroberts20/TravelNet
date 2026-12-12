@@ -43,6 +43,8 @@ GENERIC_INTEREST_KEYWORDS = ("interest",)
 
 
 def transaction_detail(tx: ProviderTransaction) -> str | None:
+    if tx.detail:
+        return tx.detail
     code = (tx.bank_transaction_code or "").upper().split("-")
     if len(code) >= 2 and code[1] in _FAMILY_DETAIL:
         return _FAMILY_DETAIL[code[1]]
@@ -101,6 +103,8 @@ def to_row(tx: ProviderTransaction, account: dict, provider_name: str, id_prefix
     )
 
     is_internal, is_interest = flags(tx, account)
+    is_internal = int(bool(is_internal or tx.is_internal))
+    is_interest = int(bool(is_interest or tx.is_interest))
     outgoing = tx.amount < 0
     row = {
         "id": f"{id_prefix}-{tx.external_id}",
@@ -112,7 +116,7 @@ def to_row(tx: ProviderTransaction, account: dict, provider_name: str, id_prefix
         "amount_gbp": amount_gbp,
         "amount_normalised": amount_normalised,
         "description": tx.description or None,
-        "payment_reference": None,
+        "payment_reference": tx.reference,
         "payer": None if outgoing else tx.counterparty,
         "payee": tx.counterparty if outgoing else None,
         "merchant": tx.merchant,

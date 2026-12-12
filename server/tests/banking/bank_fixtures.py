@@ -40,3 +40,26 @@ def add_account(db, **fields) -> int:
 
 def account(db, account_id: int) -> dict:
     return dict(db.execute("SELECT * FROM bank_accounts WHERE id = ?", (account_id,)).fetchone())
+
+
+AKAHU_CHECKING = "acc_cl0000000000000000000001"
+UP_SPENDING = "a1000000-0000-4000-8000-000000000001"
+UP_SAVER = "a1000000-0000-4000-8000-000000000002"
+
+
+def akahu_routes() -> dict:
+    """Accounts plus a paged transaction list for the checking account (the cursor picks page 2)."""
+    pages = [load("akahu", "transactions_page1.json"), load("akahu", "transactions_page2.json")]
+    return {
+        "/accounts": load("akahu", "accounts.json"),
+        f"/accounts/{AKAHU_CHECKING}/transactions": lambda params: (200, {}, pages[1] if params.get("cursor") else pages[0]),
+    }
+
+
+def up_routes() -> dict:
+    """Accounts plus a paged transaction list for the spending account (the next link's page[after] picks page 2)."""
+    pages = [load("up", "transactions_page1.json"), load("up", "transactions_page2.json")]
+    return {
+        "/accounts": load("up", "accounts.json"),
+        f"/accounts/{UP_SPENDING}/transactions": lambda params: (200, {}, pages[1] if params.get("page[after]") else pages[0]),
+    }
