@@ -1,0 +1,63 @@
+{
+  "next": "https://api.endute.com/v1/accounts/0b0f6c2e-1111-4a7e-9d01-000000000001/transactions?cursor=cD0yMDI3&from=2027-01-01&to=2027-01-20",
+  "previous": null,
+  "results": [
+    {
+      "id": "aaaaaaaa-0000-4000-8000-00000000000p",
+      "booking_date": "2027-01-20",
+      "value_date": "2027-01-20",
+      "amount": "-4.50",
+      "currency": "GBP",
+      "description": "CARD PAYMENT TO EXAMPLE COFFEE",
+      "counterparty": null,
+      "enrichment": {"merchant_name": "Example Coffee", "category": "Eating out", "brand_domain": null, "confidence": 0.8, "source": "inferred"},
+      "sandbox": false,
+      "upstream_transaction_id": null,
+      "merchant_category_code": "5814",
+      "bank_transaction_code": "PMNT-CCRD-POSD",
+      "proprietary_bank_transaction_code": null,
+      "end_to_end_id": null,
+      "mandate_id": null,
+      "entry_reference": null,
+      "pending": true
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000001",
+      "booking_date": "2027-01-18",
+      "value_date": "2027-01-16",
+      "amount": "-12.34",
+      "currency": "GBP",
+      "description": "Example Market Ltd",
+      "counterparty": "Example Market",
+      "enrichment": {"merchant_name": "Example Market", "category": "Groceries", "brand_domain": "example.com", "confidence": 0.93, "source": "inferred"},
+      "sandbox": false,
+      "upstream_transaction_id": "bank-ref-1",
+      "merchant_category_code": "5411",
+      "bank_transaction_code": "PMNT-CCRD-POSD",
+      "proprietary_bank_transaction_code": "CARD_PAYMENT",
+      "end_to_end_id": null,
+      "mandate_id": null,
+      "entry_reference": null,
+      "pending": false
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000002",
+      "booking_date": "2027-01-10",
+      "value_date": "2027-01-10",
+      "amount": "250.00",
+      "currency": "GBP",
+      "description": "From Example Person",
+      "counterparty": "Example Person",
+      "enrichment": {"merchant_name": null, "category": null, "brand_domain": null, "confidence": null, "source": null},
+      "sandbox": false,
+      "upstream_transaction_id": null,
+      "merchant_category_code": null,
+      "bank_transaction_code": "PMNT-RCDT-ESCT",
+      "proprietary_bank_transaction_code": "TRANSFER",
+      "end_to_end_id": "e2e-2",
+      "mandate_id": null,
+      "entry_reference": null,
+      "pending": false
+    }
+  ]
+}

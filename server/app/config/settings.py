@@ -140,6 +140,16 @@ class Settings(BaseSettings):
     def _credit_low_lenient(cls, v):
         return lenient_float(v, 2.0)
 
+    # --- Bank APIs (banking/) ---
+    # All optional: a provider whose key is unset is simply skipped by the sync flow. Keys are read-only access to the
+    # owner's own accounts and must never be logged. A blank value (NAME=) counts as unset.
+    endute_api_key: Optional[str] = Field(default=None, alias="ENDUTE_API_KEY")
+
+    @field_validator("endute_api_key", mode="before")
+    @classmethod
+    def _blank_key_is_unset(cls, v):
+        return v.strip() or None if isinstance(v, str) else v
+
     # --- Rclone / R2 ---
     age_key_path: str = Field(alias="AGE_KEY_PATH")
     rclone_remote: str = Field(alias="RCLONE_REMOTE")

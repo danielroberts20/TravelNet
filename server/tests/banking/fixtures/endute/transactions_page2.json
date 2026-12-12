@@ -1,0 +1,63 @@
+{
+  "next": null,
+  "previous": "https://api.endute.com/v1/accounts/0b0f6c2e-1111-4a7e-9d01-000000000001/transactions?cursor=cj0x",
+  "results": [
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000002",
+      "booking_date": "2027-01-10",
+      "value_date": "2027-01-10",
+      "amount": "250.00",
+      "currency": "GBP",
+      "description": "From Example Person",
+      "counterparty": "Example Person",
+      "enrichment": {"merchant_name": null, "category": null, "brand_domain": null, "confidence": null, "source": null},
+      "sandbox": false,
+      "upstream_transaction_id": null,
+      "merchant_category_code": null,
+      "bank_transaction_code": "PMNT-RCDT-ESCT",
+      "proprietary_bank_transaction_code": "TRANSFER",
+      "end_to_end_id": "e2e-2",
+      "mandate_id": null,
+      "entry_reference": null,
+      "pending": false
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000003",
+      "booking_date": "2027-01-02",
+      "value_date": "2026-12-31",
+      "amount": "-20.00",
+      "currency": "GBP",
+      "description": "To pocket Holiday",
+      "counterparty": null,
+      "enrichment": {"merchant_name": null, "category": "Transfers", "brand_domain": null, "confidence": 1.0, "source": "rule"},
+      "sandbox": false,
+      "upstream_transaction_id": null,
+      "merchant_category_code": null,
+      "bank_transaction_code": null,
+      "proprietary_bank_transaction_code": null,
+      "end_to_end_id": null,
+      "mandate_id": null,
+      "entry_reference": null,
+      "pending": false
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000004",
+      "booking_date": "2027-01-01",
+      "value_date": "2027-01-01",
+      "amount": "0.42",
+      "currency": "GBP",
+      "description": "Interest earned",
+      "counterparty": null,
+      "enrichment": {"merchant_name": null, "category": null, "brand_domain": null, "confidence": null, "source": null},
+      "sandbox": false,
+      "upstream_transaction_id": null,
+      "merchant_category_code": null,
+      "bank_transaction_code": null,
+      "proprietary_bank_transaction_code": null,
+      "end_to_end_id": null,
+      "mandate_id": null,
+      "entry_reference": null,
+      "pending": false
+    }
+  ]
+}

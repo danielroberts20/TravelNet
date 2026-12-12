@@ -1,0 +1,47 @@
+[
+  {
+    "id": "0b0f6c2e-1111-4a7e-9d01-000000000001",
+    "institution": "Revolut",
+    "name": "Revolut GBP",
+    "masked_identifier": "0001",
+    "account_type": "current",
+    "currency": "GBP",
+    "status": "enabled",
+    "sandbox": false,
+    "last_synced_at": "2027-01-20T08:15:00Z",
+    "oldest_booking_date": "2025-01-21",
+    "transaction_count": 4,
+    "consent_renewal_due": "2027-03-10T00:00:00Z",
+    "available_history_days": 730
+  },
+  {
+    "id": "0b0f6c2e-2222-4a7e-9d01-000000000002",
+    "institution": "Wise",
+    "name": "Wise USD",
+    "masked_identifier": null,
+    "account_type": null,
+    "currency": "usd",
+    "status": null,
+    "sandbox": false,
+    "last_synced_at": "2027-01-19T23:00:00Z",
+    "oldest_booking_date": null,
+    "transaction_count": 0,
+    "consent_renewal_due": null,
+    "available_history_days": 730
+  },
+  {
+    "id": "0b0f6c2e-3333-4a7e-9d01-000000000003",
+    "institution": "Endute Sandbox Bank",
+    "name": "Sandbox current account",
+    "masked_identifier": "9999",
+    "account_type": "current",
+    "currency": "GBP",
+    "status": "enabled",
+    "sandbox": true,
+    "last_synced_at": "2027-01-20T09:00:00Z",
+    "oldest_booking_date": "2026-01-01",
+    "transaction_count": 1,
+    "consent_renewal_due": null,
+    "available_history_days": 365
+  }
+]

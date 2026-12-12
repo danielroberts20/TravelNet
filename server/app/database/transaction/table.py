@@ -11,6 +11,9 @@ batch_insert() is provided for the ingest modules (revolut.py, wise.py) which
 process CSV files and need to insert many rows in a single connection for
 performance and atomicity.
 
+provider / external_id record where a row came from when a bank API (banking/) supplied it; both are NULL for rows
+from file uploads. Bank API rows get the id "<PREFIX>-<provider id>" so they can never collide with an upload's id.
+
 CoL normalisation columns (col_id, amount_normalised) are populated by the
 monthly backfill flow, not at ingest time — they will be NULL until that
 flow has run.
@@ -53,6 +56,8 @@ class TransactionRecord:
     category: str | None = None
     sub_category: str | None = None
     confidence: float | None = None
+    provider: str | None = None     # bank API that supplied the row (e.g. 'endute'); NULL = file upload
+    external_id: str | None = None  # the provider's own transaction id
 
 
 _DDL = """
@@ -83,9 +88,17 @@ _DDL = """
         sub_category        TEXT,
         confidence          REAL,
         raw                 TEXT NOT NULL,
+        provider            TEXT,
+        external_id         TEXT,
         PRIMARY KEY (id, currency, source)
     )
 """
+
+# Columns added after the table first shipped: (name, declaration). init() adds any that an older database lacks.
+_ADDED_COLUMNS = [
+    ("provider", "TEXT"),
+    ("external_id", "TEXT"),
+]
 
 _INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_txn_timestamp  ON transactions(timestamp)",
@@ -103,6 +116,9 @@ _INDEXES = [
     """-- Partial: backfill GBP (avoids full scan in backfill_gbp.py)
     CREATE INDEX IF NOT EXISTS idx_txn_no_gbp
         ON transactions(timestamp) WHERE amount_gbp IS NULL""",
+    """-- Partial: rows that came from a bank API (lineage, dedupe checks)
+    CREATE INDEX IF NOT EXISTS idx_txn_provider_external
+        ON transactions(provider, external_id) WHERE provider IS NOT NULL""",
     """-- Covering: daily summary spend queries (ML feature extraction)
     CREATE INDEX IF NOT EXISTS idx_txn_spend
         ON transactions(timestamp, amount_gbp)
@@ -117,7 +133,7 @@ _INSERT_SQL = """
         fees, transaction_type, transaction_detail, state,
         is_internal, is_interest, running_balance,
         place_id, col_id, category, sub_category, confidence,
-        raw
+        raw, provider, external_id
     ) VALUES (
         :id, :source, :bank, :timestamp, :amount, :currency,
         :amount_gbp, :amount_normalised,
@@ -125,9 +141,17 @@ _INSERT_SQL = """
         :fees, :transaction_type, :transaction_detail, :state,
         :is_internal, :is_interest, :running_balance,
         :place_id, :col_id, :category, :sub_category, :confidence,
-        :raw
+        :raw, :provider, :external_id
     )
 """
+
+
+def add_missing_columns(conn, table_name: str, columns: list[tuple[str, str]]) -> None:
+    """ALTER TABLE ... ADD COLUMN for each (name, declaration) the table does not have yet. Instant in SQLite."""
+    existing = {r[1] for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
+    for name, decl in columns:
+        if name not in existing:
+            conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {name} {decl}")
 
 
 def _as_dict(record: TransactionRecord) -> dict:
@@ -140,6 +164,7 @@ class TransactionsTable(BaseTable[TransactionRecord]):
     def init(self) -> None:
         with get_conn() as conn:
             conn.execute(_DDL)
+            add_missing_columns(conn, "transactions", _ADDED_COLUMNS)
             for idx in _INDEXES:
                 conn.execute(idx)
 
