@@ -119,6 +119,7 @@ export default function ML() {
           <ItemGrid items={ROADMAP} future />
           <p style={{ marginTop: 'var(--space-5)' }} className="reveal">
             <DocsLink to="travelnetLimitations">Current limitations</DocsLink>
+            <Link to="/roadmap" className="docs-link" style={{ marginLeft: 'var(--space-4)' }}>The whole roadmap<span aria-hidden="true"> →</span></Link>
           </p>
         </div>
       </section>

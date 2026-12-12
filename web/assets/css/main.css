@@ -1939,6 +1939,7 @@ section {
   background: currentColor;
 }
 .status-tag--built   { color: var(--accent-teal); }
+.status-tag--progress { color: var(--accent); }
 .status-tag--beta    { color: var(--trevor-text); }
 .status-tag--planned { color: var(--accent-orange); }
 .status-tag--idea    { color: var(--text-secondary); }
@@ -1980,6 +1981,18 @@ section {
   .layer-table { grid-template-columns: 1fr; }
   .layer-table .layer-name { padding-bottom: var(--space-1); }
 }
+
+.roadmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  list-style: none;
+  margin: var(--space-5) 0 0;
+  padding: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.roadmap-legend li { display: inline-flex; align-items: center; gap: var(--space-2); }
 
 .roadmap-grid {
   display: grid;

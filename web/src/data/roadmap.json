@@ -1,0 +1,88 @@
+{
+  "goal": [
+    { "title": "A working demo", "text": "The admin console, open to anyone and read-only, so the platform can be tried without any private data." },
+    { "title": "A published dataset", "text": "A cleaned copy of the trip’s data with private details removed, for others to explore." },
+    { "title": "A working main site", "text": "This website, with its interactive Explorer and its documentation, kept accurate to the end." }
+  ],
+  "themes": [
+    {
+      "id": "collect",
+      "eyebrow": "Collect",
+      "title": "How the data gets in.",
+      "items": [
+        { "title": "Uploads from the phone", "status": "built", "docs": "platformOverview",
+          "text": "Location, health, photos, a daily journal and spending arrive from the phone and are written to one database." },
+        { "title": "Automatic enrichment", "status": "built", "docs": "nightly",
+          "text": "Weather, exchange rates, place names and time zones are added by scheduled jobs." },
+        { "title": "Spending categories", "status": "built", "docs": "pipelines",
+          "text": "A model fills in spending categories, and a review page lets the owner correct them so later runs improve." },
+        { "title": "Photo descriptions", "status": "progress", "docs": "photoFlow",
+          "text": "A vision model describes each photo so photos can be searched and asked about. Rolling out." },
+        { "title": "Spending from bank accounts", "status": "planned",
+          "text": "Spending read directly from accounts in each country, instead of uploaded statement files." }
+      ]
+    },
+    {
+      "id": "understand",
+      "eyebrow": "Understand",
+      "title": "What the data says.",
+      "items": [
+        { "title": "Stays, countries and flights", "status": "built", "docs": "pipelines",
+          "text": "Rule-based detection on the raw GPS trace: stays, visits, country changes, time-zone changes and flights." },
+        { "title": "Feature correlations", "status": "built", "docs": "correlations",
+          "text": "A nightly analysis of which parts of daily life move together, written to be honest about coincidence." },
+        { "title": "Unusual-day detection", "status": "planned", "docs": "ml",
+          "text": "Unusual days flagged in the data, with Trevor explaining them from the journal around them." },
+        { "title": "Travel segmentation", "status": "planned", "docs": "ml",
+          "text": "The trip split into phases discovered from the data rather than declared." },
+        { "title": "Place clustering", "status": "planned", "docs": "ml",
+          "text": "Places grouped by how they were actually lived." },
+        { "title": "Deeper models", "status": "idea", "docs": "ml",
+          "text": "Day embeddings, destination profiles, a causal graph, the settling-in curve, transport modes, and sleep and jet lag." }
+      ]
+    },
+    {
+      "id": "show",
+      "eyebrow": "Show",
+      "title": "How it is presented.",
+      "items": [
+        { "title": "Admin console and demo", "status": "built", "docs": "dashboardOverview",
+          "text": "A private console for the data, with a public, read-only demo on invented data." },
+        { "title": "Trevor", "status": "beta", "docs": "trevorOverview",
+          "text": "An assistant that answers questions about the trip, quotes its sources and suggests follow-up questions. In private use." },
+        { "title": "This website and its Explorer", "status": "built", "docs": "website",
+          "text": "Interactive views over the trip’s data, built from coarse, checked aggregates." },
+        { "title": "A journal timeline", "status": "idea",
+          "text": "A page with one card for each day." },
+        { "title": "Daily briefing and field reports", "status": "idea",
+          "text": "A short morning summary, and a written retrospective when a leg ends." }
+      ]
+    },
+    {
+      "id": "run",
+      "eyebrow": "Keep it running",
+      "title": "So it can run unattended.",
+      "items": [
+        { "title": "Watchdog", "status": "built", "docs": "watchdogOverview",
+          "text": "A second small computer that checks the server every minute, alerts, and recovers it in careful steps." },
+        { "title": "More jobs for the Watchdog", "status": "progress", "docs": "watchdogOverview",
+          "text": "Giving the Watchdog more to do now that it has proved reliable." },
+        { "title": "Generated documentation", "status": "built", "docs": "tour",
+          "text": "Documentation pages for the automations, generated from the real files so they cannot drift." }
+      ]
+    },
+    {
+      "id": "after",
+      "eyebrow": "After the trip",
+      "title": "What is left behind.",
+      "items": [
+        { "title": "A read-only archive", "status": "planned", "docs": "website",
+          "text": "The demo becomes a permanent record of the real trip, built from a cleaned copy of the data." },
+        { "title": "A published dataset", "status": "planned", "docs": "privacy",
+          "text": "The cleaned data, released for others to use. How it will be cleaned has not been decided." },
+        { "title": "Trevor as a standalone record", "status": "planned", "docs": "trevorOverview",
+          "text": "Trevor with no link to the live system, answering from the finished dataset." }
+      ]
+    }
+  ]
+}

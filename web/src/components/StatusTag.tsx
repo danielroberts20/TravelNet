@@ -1,7 +1,8 @@
-export type Status = 'built' | 'beta' | 'planned' | 'idea';
+export type Status = 'built' | 'progress' | 'beta' | 'planned' | 'idea';
 
 const LABEL: Record<Status, string> = {
   built: 'Built',
+  progress: 'In progress',
   beta: 'Private beta',
   planned: 'Planned',
   idea: 'Idea',

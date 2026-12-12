@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useReveal } from '../hooks/useReveal';
 import { LEGS, DEMO_URL } from '../data/travel';
 import { docsUrl, type DocsKey } from '../data/docs';
@@ -152,6 +153,7 @@ export default function Journey() {
 
           <div style={{ marginTop: 'var(--space-6)', display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap', alignItems: 'center' }}>
             <DocsLink to="platformHistory">The full build history</DocsLink>
+            <Link to="/roadmap" className="docs-link">The roadmap<span aria-hidden="true"> →</span></Link>
             <a className="docs-link" href={DEMO_URL} target="_blank" rel="noopener">Try the console demo<span aria-hidden="true"> →</span></a>
           </div>
         </div>

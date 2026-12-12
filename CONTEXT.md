@@ -59,7 +59,8 @@ same piece of work. A change is not finished until its docs PR exists.**
 | Trevor's table policy or tools | `trevor/reference/config.md`, `trevor/decisions.md`, `trevor/guides/operations.md` |
 | The ML feature catalogue or the correlation method (`ml/correlations/`) | `travelnet/reference/correlations.md` (methodology), `travelnet/reference/ml.md`, `plans/ML_CORRELATIONS.md` (progress) |
 | A Dashboard page or control | `dashboard/guides/pages.md`, `dashboard/reference/frontend.md` if components changed |
-| The public website (`TravelNet/web/`) | `platform/website.md`; `platform/privacy.md` if what it shows changes; regenerate `web/scripts/public-docs.txt` when public docs pages move |
+| The public website (`TravelNet/web/`) | `platform/website.md`; `web/src/data/roadmap.json` and `platform/roadmap.md` if an item on the roadmap changes state; `platform/privacy.md` if what it shows changes; regenerate `web/scripts/public-docs.txt` when public docs pages move |
+| A plan starts, finishes or changes state, or a new plan page is added | `plans/ROADMAP.md` (internal, Now/Next/Later/After) and `platform/roadmap.md` (public, no dates); `web/src/data/roadmap.json` for items shown on the website |
 | Watchdog behaviour | `watchdog/` : overview, architecture, decisions, limitations, `reference/` (checks, actions, config, endpoints, failure-modes), `guides/operations.md`, glossary |
 | The compute PC (its boot script, wake path, services, firewall) or `compute/` | `operations/compute-pc.md` (PC side), `travelnet/guides/compute-node.md` (Pi side), `operations/hardware.md` |
 | The host health monitor, cron, units | `operations/host-services.md` |

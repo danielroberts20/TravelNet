@@ -5,6 +5,7 @@ import Home from './pages/Home';
 import About from './pages/About';
 import Journey from './pages/Journey';
 import ML from './pages/ML';
+import Roadmap from './pages/Roadmap';
 import Trevor from './pages/Trevor';
 
 // The Explorer carries its charts and data; load it only when visited.
@@ -30,6 +31,7 @@ export default function App() {
           <Route path="/about" element={<About />} />
           <Route path="/journey" element={<Journey />} />
           <Route path="/explorer" element={<Suspense fallback={<p className="ex-status" role="status">Loading the Explorer…</p>}><Explorer /></Suspense>} />
+          <Route path="/roadmap" element={<Roadmap />} />
           <Route path="/ml" element={<ML />} />
           {/* The old AI Features page was merged into ML & AI; keep its links working. */}
           <Route path="/ai" element={<Navigate to="/ml#roadmap" replace />} />
