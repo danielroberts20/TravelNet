@@ -28,6 +28,7 @@ def _no_syslog():
     ("reboot-graceful", "reboot-graceful", []),
     ("restart-container travelnet", "restart-container", ["travelnet"]),
     ("ping", "ping", []),
+    ("probe", "probe", []),
     ("check-prefect-serve", "check-prefect-serve", []),
     ("logs travelnet", "logs", ["travelnet"]),
     ("logs prefect-server", "logs", ["prefect-server"]),
@@ -157,3 +158,71 @@ def test_read_only_verbs_do_not_take_the_mutation_lock(tmp_path):
             fcntl.flock(held, fcntl.LOCK_EX)
             assert g.main("logs travelnet") == 0         # not blocked by a running restart
             assert g.main("ping") == 0
+
+
+# ---- probe ----
+
+def test_probe_is_read_only_and_takes_no_arguments():
+    assert "probe" in g.READ_ONLY_VERBS
+    for raw in ("probe now", "probe travelnet", "probe; reboot"):
+        with pytest.raises(g.Refused):
+            g.parse_request(raw)
+
+
+def _probe_with(tmp_path, backup_ages_h=(), docker_out="travelnet\ntrevor\n", docker_rc=0, ismount=lambda p: True,
+                usage=(1000, 500, 500)):
+    import os as _os, time as _time
+    d = tmp_path / "db"
+    d.mkdir()
+    for i, age in enumerate(backup_ages_h):
+        f = d / f"b{i}.db.zst"
+        f.write_text("x")
+        t = _time.time() - age * 3600
+        _os.utime(f, (t, t))
+    du = MagicMock(total=usage[0], used=usage[1], free=usage[2])
+    with patch.object(g, "PROBE_BACKUP_DIR", d), patch.object(g.os.path, "ismount", ismount), \
+         patch.object(g.shutil, "disk_usage", return_value=du), \
+         patch.object(g.subprocess, "run", return_value=MagicMock(stdout=docker_out, stderr="", returncode=docker_rc)):
+        return g.probe_facts()
+
+
+def test_probe_reports_mounts_disk_backup_and_containers(tmp_path):
+    f = _probe_with(tmp_path, backup_ages_h=(30, 5))
+    assert f["schema"] == 1 and set(f["mounts"]) == {"/mnt/ssd", "/mnt/linux", "/"}
+    assert f["mounts"]["/mnt/ssd"] == {"mounted": True, "used_pct": 50.0}
+    assert f["backup"]["newest_age_h"] == pytest.approx(5.0, abs=0.1)
+    assert f["running"] == ["travelnet", "trevor"]
+
+
+def test_probe_sees_a_missing_mount_and_no_backups(tmp_path):
+    f = _probe_with(tmp_path, ismount=lambda p: p != "/mnt/linux")
+    assert f["mounts"]["/mnt/linux"] == {"mounted": False, "used_pct": None}
+    assert f["mounts"]["/"]["mounted"] is True
+    assert f["backup"] == {"newest_age_h": None}
+
+
+def test_probe_survives_docker_failure_and_unreadable_backup_dir(tmp_path):
+    f = _probe_with(tmp_path, docker_rc=1)
+    assert f["running"] is None
+    with patch.object(g, "PROBE_BACKUP_DIR", tmp_path / "does-not-exist"), \
+         patch.object(g.os.path, "ismount", lambda p: True), \
+         patch.object(g.shutil, "disk_usage", side_effect=OSError("io")), \
+         patch.object(g.subprocess, "run", side_effect=OSError("no docker")):
+        f = g.probe_facts()
+    assert f["running"] is None and f["mounts"]["/mnt/ssd"] == {"mounted": None, "used_pct": None}
+    assert f["backup"]["newest_age_h"] is None
+
+
+def test_probe_prints_one_json_line(tmp_path, capsys):
+    import json
+    with patch.object(g, "probe_facts", return_value={"schema": 1, "running": []}):
+        assert g.main("probe") == 0
+    out = capsys.readouterr().out.strip()
+    assert "\n" not in out and json.loads(out) == {"schema": 1, "running": []}
+
+
+def test_probe_does_not_take_the_mutation_lock(tmp_path):
+    with patch.object(g, "LOCK_FILE", str(tmp_path / "lock")), \
+         patch.object(g, "probe_facts", return_value={}), patch.object(g, "run_locked") as locked:
+        g.main("probe")
+    locked.assert_not_called()
