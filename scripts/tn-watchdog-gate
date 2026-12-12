@@ -18,6 +18,8 @@ Verbs (read-only first)
   check-prefect-serve         prints "ok" or "dead": is the Prefect scheduler process alive in its container
   logs <container>            last 200 lines of the last 6 minutes of a container's log (allow-listed names)
   status                      host_report.json + container states (read-only)
+  probe                       one JSON line of independent facts: mounts, disk use, newest DB backup age,
+                              running containers (read-only; does NOT use the host monitor's code or report)
   restart-container <name>    docker restart, name must be in ALLOWED_CONTAINERS
   restart-stack               docker compose up -d
   rebuild-stack               ./build.sh
@@ -28,7 +30,11 @@ refusal is written to syslog (journalctl -t tn-watchdog-gate).
 """
 
 import fcntl
+import json
+import os
 import re
+import shutil
+import time
 import subprocess
 import sys
 import syslog
@@ -52,7 +58,12 @@ REQUEST_RE = re.compile(r"^[a-z][a-z-]*(?: [A-Za-z0-9][A-Za-z0-9_.-]*)?$")
 # Containers whose logs may be read (the restart allow-list plus prefect-server, which is only ever read).
 LOGGABLE_CONTAINERS = ALLOWED_CONTAINERS | {"prefect-server"}
 PREFECT_CONTAINER = "server-prefect-worker-1"   # runs `python -m deployments` (the scheduler) as PID 1
-READ_ONLY_VERBS = {"ping", "check-prefect-serve", "status"}
+READ_ONLY_VERBS = {"ping", "check-prefect-serve", "status", "probe"}
+
+# What `probe` looks at. Deliberately its own short list, not imported from check_system_health.py:
+# the probe exists so the Watchdog can catch the host monitor being silent or wrong.
+PROBE_MOUNTS = ("/mnt/ssd", "/mnt/linux", "/")
+PROBE_BACKUP_DIR = Path("/mnt/linux/docker/services/travelnet/data/backups/db")
 
 EXIT_REFUSED = 126
 EXIT_BUSY = 75
@@ -77,7 +88,7 @@ def parse_request(raw: str | None) -> tuple[str, list[str]]:
             raise Refused("logs needs exactly one container name")
         if args[0] not in LOGGABLE_CONTAINERS:
             raise Refused(f"container not allowed: {args[0]}")
-    elif verb in {"ping", "check-prefect-serve", "status", "restart-stack", "rebuild-stack", "reboot-graceful"}:
+    elif verb in {"ping", "check-prefect-serve", "status", "probe", "restart-stack", "rebuild-stack", "reboot-graceful"}:
         if args:
             raise Refused(f"{verb} takes no arguments")
     else:
@@ -106,6 +117,35 @@ def run_status() -> int:
     out = subprocess.run(["docker", "ps", "-a", "--format", "{{.Names}} {{.Status}}"],
                          capture_output=True, text=True, timeout=30)
     print(out.stdout.strip() or out.stderr.strip())
+    return 0
+
+
+def probe_facts() -> dict:
+    """Independent measurements (no shared code or state with the 15-minute host monitor). Never raises."""
+    now = time.time()
+    mounts = {}
+    for m in PROBE_MOUNTS:
+        try:
+            mounted = m == "/" or os.path.ismount(m)
+            u = shutil.disk_usage(m) if mounted else None
+            mounts[m] = {"mounted": mounted, "used_pct": round(100 * u.used / u.total, 1) if u and u.total else None}
+        except OSError:
+            mounts[m] = {"mounted": None, "used_pct": None}
+    try:
+        files = list(PROBE_BACKUP_DIR.glob("*.db.zst"))
+        backup = {"newest_age_h": round((now - max(f.stat().st_mtime for f in files)) / 3600, 1)} if files else {"newest_age_h": None}
+    except OSError:
+        backup = {"newest_age_h": None, "unreadable": True}
+    try:
+        out = subprocess.run(["docker", "ps", "--format", "{{.Names}}"], capture_output=True, text=True, timeout=20)
+        running = sorted(out.stdout.split()) if out.returncode == 0 else None
+    except Exception:
+        running = None
+    return {"schema": 1, "generated_at": int(now), "mounts": mounts, "backup": backup, "running": running}
+
+
+def run_probe() -> int:
+    print(json.dumps(probe_facts(), separators=(",", ":")))
     return 0
 
 
@@ -157,6 +197,8 @@ def main(raw: str | None) -> int:
     syslog.syslog(syslog.LOG_INFO, f"RUN {verb} {' '.join(args)}".strip())
     if verb == "status":
         return run_status()
+    if verb == "probe":
+        return run_probe()
     if verb == "ping":
         return run_ping()
     if verb == "check-prefect-serve":

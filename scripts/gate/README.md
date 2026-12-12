@@ -33,6 +33,11 @@ command after pulling, so the installed copy has them. The Watchdog's SSH check,
 use these when `SSH_TRANSPORT=gate`. If the Watchdog also checks SSH over Tailscale, add its tailnet address to
 the `from=` list of the gate key line (`from="<LAN_IP>,<TAILNET_IP>"`), otherwise that path is refused.
 
+**G1c (gate v3, read-only verb `probe`):** re-run the G1 install command after pulling. `probe` prints one JSON line of
+independent facts (mounts, disk use, newest DB backup age, running containers) that the Watchdog compares with the host
+monitor's report. Until it is re-installed, the Watchdog sees `probe` refused and simply skips the cross-check.
+Check it with `ssh -i ~/.ssh/watchdog_gate_id dan@<MAIN_PI_LAN_IP> probe`.
+
 **Later (after the Watchdog code uses the gate, Phase 5):** remove the old Watchdog key line from
 `authorized_keys`. Until then the old key is still a full shell.
 
