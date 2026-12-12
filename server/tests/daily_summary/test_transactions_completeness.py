@@ -105,3 +105,79 @@ def test_commbank_required_from_account_opened(conn):
     assert _upload_coverage_predicate("2026-09-15", {}, conn) is False
     _add_upload(conn, "commbank", "2026-09-01", "2026-09-30")
     assert _upload_coverage_predicate("2026-09-15", {}, conn) is True
+
+
+# --- live bank API accounts (banking/) ------------------------------------------------------------------------
+
+from unittest.mock import patch
+
+from database.banking.accounts import _DDL as BANK_ACCOUNTS_DDL
+
+
+@pytest.fixture
+def bank_conn(conn):
+    conn.execute(BANK_ACCOUNTS_DDL)
+    return conn
+
+
+def _live(conn, external_id, coverage_source, start_date, synced_through=None, end_date=None, mode="live"):
+    conn.execute(
+        """INSERT INTO bank_accounts (provider, external_id, currency, mode, bank, source_label, coverage_source,
+                                      start_date, end_date, synced_through)
+           VALUES ('endute', ?, 'GBP', ?, 'Bank', 'label', ?, ?, ?, ?)""",
+        (external_id, mode, coverage_source, start_date, end_date, synced_through),
+    )
+
+
+def _uploads(conn, month_start, month_end, sources=("revolut", "wise", "commbank")):
+    for s in sources:
+        _add_upload(conn, s, month_start, month_end)
+
+
+def test_without_bank_accounts_table_uploads_alone_decide(conn):
+    _uploads(conn, "2027-01-01", "2027-01-31")
+    assert _upload_coverage_predicate("2027-01-15", {}, conn) is True
+
+
+def test_a_live_account_replaces_its_sources_upload_from_the_start_date(bank_conn):
+    _uploads(bank_conn, "2027-01-01", "2027-01-31")
+    _live(bank_conn, "a", "revolut", "2027-01-10", synced_through="2027-01-12")
+    assert _upload_coverage_predicate("2027-01-09", {}, bank_conn) is True    # before cutover: the upload counts
+    assert _upload_coverage_predicate("2027-01-12", {}, bank_conn) is True    # synced
+    assert _upload_coverage_predicate("2027-01-13", {}, bank_conn) is False   # not synced yet, upload ignored
+
+
+def test_every_live_account_behind_a_source_must_be_synced(bank_conn):
+    _uploads(bank_conn, "2027-01-01", "2027-01-31", sources=("wise", "commbank"))
+    _live(bank_conn, "gbp", "revolut", "2027-01-01", synced_through="2027-01-20")
+    _live(bank_conn, "usd", "revolut", "2027-01-01", synced_through="2027-01-05")
+    assert _upload_coverage_predicate("2027-01-05", {}, bank_conn) is True
+    assert _upload_coverage_predicate("2027-01-06", {}, bank_conn) is False
+
+
+def test_a_bank_with_no_upload_path_becomes_required_once_live(bank_conn):
+    _uploads(bank_conn, "2027-02-01", "2027-02-28")
+    _live(bank_conn, "up", "up", "2027-02-10", synced_through="2027-02-11")
+    assert _upload_coverage_predicate("2027-02-09", {}, bank_conn) is True    # not required before its start
+    assert _upload_coverage_predicate("2027-02-11", {}, bank_conn) is True
+    assert _upload_coverage_predicate("2027-02-12", {}, bank_conn) is False
+
+
+def test_shadow_accounts_and_accounts_without_coverage_source_change_nothing(bank_conn):
+    _uploads(bank_conn, "2027-01-01", "2027-01-31")
+    _live(bank_conn, "s", "revolut", "2027-01-01", mode="shadow")
+    _live(bank_conn, "n", None, "2027-01-01")
+    assert _upload_coverage_predicate("2027-01-15", {}, bank_conn) is True
+
+
+def test_a_closed_live_account_stops_being_required(bank_conn):
+    _uploads(bank_conn, "2027-03-01", "2027-03-31")
+    _live(bank_conn, "bnz", "bnz", "2027-01-01", synced_through="2027-03-05", end_date="2027-03-05")
+    assert _upload_coverage_predicate("2027-03-20", {}, bank_conn) is True
+
+
+def test_a_closed_upload_source_stops_being_required(conn):
+    _uploads(conn, "2027-05-01", "2027-05-31", sources=("revolut", "wise"))
+    assert _upload_coverage_predicate("2027-05-15", {}, conn) is False
+    with patch.dict("scheduled_tasks.daily_summary.transactions.UPLOAD_SOURCE_END_DATES", {"commbank": "2027-04-30"}):
+        assert _upload_coverage_predicate("2027-05-15", {}, conn) is True

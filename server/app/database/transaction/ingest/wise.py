@@ -13,6 +13,7 @@ from upload.transaction.constants import WISE_SOURCE_MAP
 from notifications import send_notification # required for tests
 from database.exchange.fx import convert_to_gbp
 from database.connection import get_conn, to_iso_str
+from banking.cutover import LiveCutover
 
 # Transaction detail types that indicate internal pot-to-pot moves
 INTERNAL_DETAIL_TYPES = {"CONVERSION", "MONEY_ADDED"}
@@ -153,8 +154,12 @@ def insert(zf: ZipFile, csv_filename: str, source: str = "unknown"):
 
             with get_conn() as conn:
                 cursor = conn.cursor()
+                cutover = LiveCutover(conn)   # rows a live bank API account already owns are skipped (banking/cutover.py)
 
                 for row in rows:
+                    if cutover and cutover.covers(row["source"], row["currency"], datetime.fromisoformat(row["timestamp"]).date()):
+                        skipped += 1
+                        continue
                     row["timestamp"] = to_iso_str(row["timestamp"])
                     lat, lon = get_closest_lat_lon_by_timestamp(cursor, row["timestamp"])
 

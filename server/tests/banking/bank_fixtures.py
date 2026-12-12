@@ -1,0 +1,42 @@
+"""
+Helpers for the bank API tests (imported by conftest.py and the test modules; a unique name so it never clashes
+with another folder's conftest).
+"""
+
+import json
+from pathlib import Path
+
+FIXTURES = Path(__file__).parent / "fixtures"
+REVOLUT_GBP = "0b0f6c2e-1111-4a7e-9d01-000000000001"
+
+
+def load(provider: str, name: str):
+    return json.loads((FIXTURES / provider / name).read_text())
+
+
+def endute_routes(pages=("transactions_page1.json", "transactions_page2.json")) -> dict:
+    """Accounts list plus a paged transactions list for the Revolut GBP account (the cursor picks page 2)."""
+    page_bodies = [load("endute", p) for p in pages]
+
+    def transactions(params):
+        return 200, {}, page_bodies[1] if params.get("cursor") else page_bodies[0]
+
+    return {
+        "/accounts": load("endute", "accounts.json"),
+        f"/accounts/{REVOLUT_GBP}/transactions": transactions,
+    }
+
+
+def add_account(db, **fields) -> int:
+    base = {"provider": "endute", "external_id": REVOLUT_GBP, "currency": "GBP", "institution": "Revolut",
+            "name": "Revolut GBP", "mode": "off"}
+    base.update(fields)
+    cols = ", ".join(base)
+    db.execute(f"INSERT INTO bank_accounts ({cols}) VALUES ({', '.join('?' for _ in base)})", tuple(base.values()))
+    db.commit()
+    return db.execute("SELECT id FROM bank_accounts WHERE provider = ? AND external_id = ?",
+                      (base["provider"], base["external_id"])).fetchone()[0]
+
+
+def account(db, account_id: int) -> dict:
+    return dict(db.execute("SELECT * FROM bank_accounts WHERE id = ?", (account_id,)).fetchone())

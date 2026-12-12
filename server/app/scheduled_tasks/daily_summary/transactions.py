@@ -12,6 +12,7 @@ calendar month. See _upload_coverage_predicate below.
 from config.editable import load_overrides
 load_overrides()
 
+import sqlite3
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from prefect import flow, task
@@ -34,12 +35,39 @@ UPLOAD_SOURCE_START_DATES = {
     "commbank": "2026-08-30",  # CommBank account opened
 }
 
+# Last date (local, ISO) a source can have data: a closed account stops being
+# required after it. Sources not listed have no end.
+UPLOAD_SOURCE_END_DATES: dict[str, str] = {}
+
 
 def _required_sources_for(local_date: str) -> tuple[str, ...]:
     return tuple(
         s for s in REQUIRED_UPLOAD_SOURCES
         if UPLOAD_SOURCE_START_DATES.get(s, "") <= local_date
+        and local_date <= UPLOAD_SOURCE_END_DATES.get(s, "9999-12-31")
     )
+
+
+def _api_coverage_for(local_date: str, conn) -> dict[str, bool]:
+    """Sources a live bank API account stands in for on this date: {coverage_source: every such account synced}.
+
+    A live bank_accounts row with a coverage_source owns that source from its start_date (to its end_date): the
+    source counts as covered on a date once every live account sharing that coverage_source has synced_through on or
+    after it. A source that is not in REQUIRED_UPLOAD_SOURCES (a bank with no upload path) becomes required this way.
+    """
+    try:
+        rows = conn.execute("""
+            SELECT coverage_source,
+                   MIN(CASE WHEN synced_through >= ? THEN 1 ELSE 0 END) AS all_synced
+            FROM bank_accounts
+            WHERE mode = 'live' AND coverage_source IS NOT NULL
+              AND start_date IS NOT NULL AND start_date <= ?
+              AND (end_date IS NULL OR end_date >= ?)
+            GROUP BY coverage_source
+        """, (local_date, local_date, local_date)).fetchall()
+    except sqlite3.OperationalError:   # a database without bank_accounts
+        return {}
+    return {r[0]: bool(r[1]) for r in rows}
 
 
 # ---------------------------------------------------------------------------
@@ -139,13 +167,19 @@ def _upload_coverage_predicate(local_date: str, data: dict, conn) -> bool:
     an upload for that month had ever happened — so a month nobody uploaded
     yet, or a genuine zero-spend month, were indistinguishable and both got
     marked complete. This ties completeness to actual upload coverage.
+
+    Where a live bank API account owns a source on this date (see _api_coverage_for), that source is covered by the
+    API's synced_through instead, and an upload for it no longer counts: from the cutover the uploads skip that
+    account's rows, so an uploaded statement says nothing about whether the API has caught up.
     """
     rows = conn.execute("""
         SELECT source FROM upload_log
         WHERE period_start <= ? AND period_end >= ?
     """, (local_date, local_date)).fetchall()
     covered = {r["source"] for r in rows}
-    return all(source in covered for source in _required_sources_for(local_date))
+    api = _api_coverage_for(local_date, conn)
+    required = set(_required_sources_for(local_date)) | set(api)
+    return all(api[source] if source in api else source in covered for source in required)
 
 
 TRANSACTIONS_DOMAIN = Domain(

@@ -20,6 +20,7 @@ from notifications import send_notification # required for tests
 from database.exchange.fx import convert_to_gbp
 from database.connection import get_conn, to_iso_str
 from database.transaction.ingest.util import get_closest_lat_lon_by_timestamp, maybe_mark_internal, safe_float
+from banking.cutover import LiveCutover
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,7 @@ def insert(csv_text: str, source: str = "revolut"):
 
     with get_conn() as conn:
         cursor = conn.cursor()
+        cutover = LiveCutover(conn)   # rows a live bank API account already owns are skipped (banking/cutover.py)
         for row in rows:
             try:
                 started_str = row.get("Started Date", "").strip()
@@ -124,6 +126,9 @@ def insert(csv_text: str, source: str = "revolut"):
                     continue
 
                 currency = row.get("Currency", "").strip().upper()
+                if cutover and cutover.covers(source, currency, tx_date):
+                    skipped += 1
+                    continue
                 description = row.get("Description", "").strip()
                 tx_type = row.get("Type", "").strip()
                 state = row.get("State", "").strip().upper() or None

@@ -40,6 +40,7 @@ SCHEDULE_CONFIGS = {
     "backfill-gbp":                     ("30 2 * * *",              "Daily backfill of NULL amount_gbp values using stored FX rates"),
     "send-transaction-reminder":        ("0 8 2 * *",               "Monthly push notification to upload transactions"),
     "categorise-transactions":          ("0 3 3,10,17,24 * *",               "Use LLM-based classification to add categories to transaction data"),
+    "sync-bank-accounts":               ("20 */3 * * *",            "Every 3 hours: fetch bank API transactions (shadow accounts to staging, live accounts to transactions)"),
 
     # Health
     "check-health-gaps":                ("0 9 * * *",               "Daily check for missing or partial health metric days"),

@@ -321,6 +321,11 @@ SELF_NAMES = editable("SELF_NAMES", "Names that may appear on transactions as yo
 ])
 CURRENCIES = editable("CURRENCIES", "Currencies used on travel", group="Financial")(["GBP", "USD", "CAD", "EUR", "AUD", "NZD", "FJD", "THB", "KHR", "VND", "LAK"])
 SOURCE_CURRENCY = editable("SOURCE_CURRENCY", "Currency to convert from", group="Financial")("GBP")
+
+# Bank APIs (banking/, the sync-bank-accounts flow)
+BANK_SYNC_OVERLAP_DAYS = editable("BANK_SYNC_OVERLAP_DAYS", "Bank APIs: days before the last synced date that each sync fetches again, to catch transactions the bank booked late", group="Financial")(7)
+BANK_SETTLE_LAG_DAYS = editable("BANK_SETTLE_LAG_DAYS", "Bank APIs: days after the provider last received data before a date counts as fully synced (late bookings)", group="Financial")(3)
+BANK_SHADOW_BACKFILL_DAYS = editable("BANK_SHADOW_BACKFILL_DAYS", "Bank APIs: how far back a shadow account's first sync reaches when it has no start date", group="Financial")(90)
 TRANSACTION_CATEGORIES = editable("TRANSACTION_CATEGORIES", "Distinct categories to classify transactions using LLM-based classification", group="Financial")({
     "Housing": "Rent, mortgage payments, home repairs, property taxes, and home insurance.",
     "Utilities": "Recurring bills for electricity, gas, water, heating, internet, and mobile phone services.",
