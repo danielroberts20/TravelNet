@@ -18,8 +18,8 @@
           "text": "A model fills in spending categories, and a review page lets the owner correct them so later runs improve." },
         { "title": "Photo descriptions", "status": "progress", "docs": "photoFlow",
           "text": "A vision model describes each photo so photos can be searched and asked about. Rolling out." },
-        { "title": "Spending from bank accounts", "status": "planned",
-          "text": "Spending read directly from accounts in each country, instead of uploaded statement files." }
+        { "title": "Spending from bank accounts", "status": "progress",
+          "text": "Spending read directly from accounts in each country, instead of uploaded statement files. Under test alongside the uploads." }
       ]
     },
     {
@@ -65,8 +65,12 @@
       "items": [
         { "title": "Watchdog", "status": "built", "docs": "watchdogOverview",
           "text": "A second small computer that checks the server every minute, alerts, and recovers it in careful steps." },
-        { "title": "More jobs for the Watchdog", "status": "progress", "docs": "watchdogOverview",
-          "text": "Giving the Watchdog more to do now that it has proved reliable." },
+        { "title": "Data-gap and network watches", "status": "built", "docs": "watchdogOverview",
+          "text": "The Watchdog also notices data streams that have gone quiet and network problems, and keeps a history of incidents." },
+        { "title": "Approval from the phone", "status": "built", "docs": "watchdogOverview",
+          "text": "Before a bigger recovery step, the Watchdog asks for approval through a single-use link on the owner’s phone." },
+        { "title": "More recovery by the Watchdog", "status": "progress", "docs": "watchdogOverview",
+          "text": "The Watchdog recovering more of the platform itself, tried in a watch-only mode first." },
         { "title": "Generated documentation", "status": "built", "docs": "tour",
           "text": "Documentation pages for the automations, generated from the real files so they cannot drift." }
       ]
