@@ -19,6 +19,7 @@ platform/glossary
 platform/history
 platform/overview
 platform/privacy
+platform/roadmap
 platform/website
 tour
 travelnet/architecture

@@ -9,6 +9,7 @@ const TITLES: Record<string, string> = {
   '/': 'TravelNet \u2014 Three years. Three continents. One dataset.',
   '/explorer': 'Explorer \u2014 TravelNet',
   '/journey': 'Journey \u2014 TravelNet',
+  '/roadmap': 'Roadmap \u2014 TravelNet',
   '/ml': 'ML & AI \u2014 TravelNet',
   '/trevor': 'Trevor \u2014 TravelNet',
   '/about': 'About \u2014 TravelNet',
@@ -17,6 +18,7 @@ const TITLES: Record<string, string> = {
 const NAV_ITEMS = [
   { title: 'Explorer',    path: '/explorer' },
   { title: 'Journey',     path: '/journey'  },
+  { title: 'Roadmap',     path: '/roadmap'  },
   { title: 'ML & AI',     path: '/ml'       },
   { title: 'Trevor',      path: '/trevor'   },
   { title: 'About',       path: '/about'    },

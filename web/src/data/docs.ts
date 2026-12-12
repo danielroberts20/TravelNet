@@ -17,6 +17,7 @@ export const DOCS = {
   journalFlow: 'platform/flows/journal',
   photoFlow: 'platform/flows/photo',
   website: 'platform/website',
+  roadmap: 'platform/roadmap',
   travelnetOverview: 'travelnet/overview',
   travelnetArchitecture: 'travelnet/architecture',
   travelnetLimitations: 'travelnet/limitations',
