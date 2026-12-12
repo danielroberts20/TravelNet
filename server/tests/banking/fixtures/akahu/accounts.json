@@ -1,0 +1,48 @@
+{
+  "success": true,
+  "items": [
+    {
+      "_id": "acc_cl0000000000000000000001",
+      "_authorisation": "authorisation_cl000000000000001",
+      "connection": {"_id": "conn_cl00000000000000000001", "name": "Example Bank NZ", "logo": "https://example.invalid/logo.png", "connection_type": "classic"},
+      "name": "Everyday",
+      "status": "ACTIVE",
+      "type": "CHECKING",
+      "attributes": ["TRANSACTIONS", "PAYMENT_TO", "PAYMENT_FROM"],
+      "balance": {"currency": "NZD", "current": 100.0, "available": 100.0},
+      "formatted_account": "00-0000-0000000-00",
+      "refreshed": {"balance": "2027-01-20T07:00:00.000Z", "meta": "2027-01-20T07:00:00.000Z", "transactions": "2027-01-20T07:00:00.000Z"}
+    },
+    {
+      "_id": "acc_cl0000000000000000000002",
+      "_authorisation": "authorisation_cl000000000000001",
+      "connection": {"_id": "conn_cl00000000000000000001", "name": "Example Bank NZ", "logo": "https://example.invalid/logo.png", "connection_type": "classic"},
+      "name": "Savings",
+      "status": "INACTIVE",
+      "type": "SAVINGS",
+      "attributes": ["TRANSACTIONS"],
+      "balance": {"currency": "NZD", "current": 2500.0},
+      "refreshed": {}
+    },
+    {
+      "_id": "acc_cl0000000000000000000003",
+      "_authorisation": "authorisation_cl000000000000001",
+      "connection": {"_id": "conn_cl00000000000000000002", "name": "Example KiwiSaver", "connection_type": "classic"},
+      "name": "KiwiSaver",
+      "status": "ACTIVE",
+      "type": "KIWISAVER",
+      "attributes": [],
+      "balance": {"currency": "NZD", "current": 9000.0}
+    },
+    {
+      "_id": "acc_cl0000000000000000000004",
+      "_authorisation": "authorisation_cl000000000000002",
+      "connection": {"_id": "conn_demo000000000000000001", "name": "Demo Bank", "connection_type": "classic"},
+      "name": "Demo Checking",
+      "status": "ACTIVE",
+      "type": "CHECKING",
+      "attributes": ["TRANSACTIONS"],
+      "balance": {"currency": "nzd", "current": 1.0}
+    }
+  ]
+}

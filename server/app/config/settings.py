@@ -144,8 +144,13 @@ class Settings(BaseSettings):
     # All optional: a provider whose key is unset is simply skipped by the sync flow. Keys are read-only access to the
     # owner's own accounts and must never be logged. A blank value (NAME=) counts as unset.
     endute_api_key: Optional[str] = Field(default=None, alias="ENDUTE_API_KEY")
+    # Akahu personal app (NZ): both tokens come from my.akahu.nz/developers; the provider is on only when both are set.
+    akahu_app_token: Optional[str] = Field(default=None, alias="AKAHU_APP_TOKEN")
+    akahu_user_token: Optional[str] = Field(default=None, alias="AKAHU_USER_TOKEN")
+    # Up (AU) personal access token, from the Up app (Data sharing)
+    up_api_token: Optional[str] = Field(default=None, alias="UP_API_TOKEN")
 
-    @field_validator("endute_api_key", mode="before")
+    @field_validator("endute_api_key", "akahu_app_token", "akahu_user_token", "up_api_token", mode="before")
     @classmethod
     def _blank_key_is_unset(cls, v):
         return v.strip() or None if isinstance(v, str) else v

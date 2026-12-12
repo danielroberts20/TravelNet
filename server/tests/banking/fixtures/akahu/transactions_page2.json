@@ -1,0 +1,38 @@
+{
+  "success": true,
+  "items": [
+    {
+      "_id": "trans_cl0000000000000000000002", "_account": "acc_cl0000000000000000000001", "_connection": "conn_cl00000000000000000001", "_user": "user_cl000000000000000001",
+      "created_at": "2027-01-18T02:00:00.000Z", "updated_at": "2027-01-18T02:00:00.000Z",
+      "date": "2027-01-17T11:00:00.000Z",
+      "description": "SALARY EXAMPLE LTD",
+      "amount": 1500,
+      "type": "DIRECT CREDIT",
+      "meta": {"particulars": "PAY", "code": "JAN", "reference": "WAGES", "other_account": "00-0000-0000000-00"}
+    },
+    {
+      "_id": "trans_cl0000000000000000000003", "_account": "acc_cl0000000000000000000001", "_connection": "conn_cl00000000000000000001", "_user": "user_cl000000000000000001",
+      "created_at": "2027-01-15T02:00:00.000Z", "updated_at": "2027-01-15T02:00:00.000Z",
+      "date": "2027-01-14T11:00:00.000Z",
+      "description": "INTEREST PAID",
+      "amount": 0.42,
+      "type": "INTEREST"
+    },
+    {
+      "_id": "trans_cl0000000000000000000009", "_account": "acc_cl0000000000000000000001", "_connection": "conn_cl00000000000000000001", "_user": "user_cl000000000000000001",
+      "date": "2027-01-12T11:00:00.000Z",
+      "description": "A ROW WITH NO AMOUNT",
+      "type": "DEBIT"
+    },
+    {
+      "_id": "trans_cl0000000000000000000004", "_account": "acc_cl0000000000000000000001", "_connection": "conn_cl00000000000000000001", "_user": "user_cl000000000000000001",
+      "created_at": "2027-01-10T02:00:00.000Z", "updated_at": "2027-01-10T02:00:00.000Z",
+      "date": "2027-01-09T11:00:00.000Z",
+      "description": "POWER CO",
+      "amount": "-80.10",
+      "type": "DIRECT DEBIT",
+      "meta": {"code": "DD", "reference": "ACC 1"}
+    }
+  ],
+  "cursor": {"next": null}
+}

@@ -1,0 +1,190 @@
+{
+  "data": [
+    {
+      "type": "transactions",
+      "id": "b1000000-0000-4000-8000-000000000003",
+      "attributes": {
+        "status": "SETTLED",
+        "rawText": null,
+        "description": "Transfer to Savings",
+        "message": "Holiday",
+        "isCategorizable": true,
+        "holdInfo": null,
+        "roundUp": null,
+        "cashback": null,
+        "amount": {
+          "currencyCode": "AUD",
+          "value": "-50.00",
+          "valueInBaseUnits": -5000
+        },
+        "foreignAmount": null,
+        "cardPurchaseMethod": null,
+        "settledAt": "2027-01-18T10:00:00+11:00",
+        "createdAt": "2027-01-18T10:00:00+11:00",
+        "transactionType": "Transfer",
+        "note": null,
+        "performingCustomer": {
+          "displayName": "Example"
+        },
+        "deepLinkURL": "up://transaction-id/x"
+      },
+      "relationships": {
+        "account": {
+          "data": {
+            "type": "accounts",
+            "id": "a1000000-0000-4000-8000-000000000001"
+          }
+        },
+        "transferAccount": {
+          "data": {
+            "type": "accounts",
+            "id": "a1000000-0000-4000-8000-000000000002"
+          }
+        },
+        "category": {
+          "data": null
+        },
+        "parentCategory": {
+          "data": null
+        },
+        "tags": {
+          "data": []
+        },
+        "attachment": {
+          "data": null
+        }
+      },
+      "links": {
+        "self": "https://api.up.com.au/api/v1/transactions/b1000000-0000-4000-8000-000000000003"
+      }
+    },
+    {
+      "type": "transactions",
+      "id": "b1000000-0000-4000-8000-000000000004",
+      "attributes": {
+        "status": "SETTLED",
+        "rawText": null,
+        "description": "Interest",
+        "message": null,
+        "isCategorizable": true,
+        "holdInfo": null,
+        "roundUp": null,
+        "cashback": null,
+        "amount": {
+          "currencyCode": "AUD",
+          "value": "0.31",
+          "valueInBaseUnits": 31
+        },
+        "foreignAmount": null,
+        "cardPurchaseMethod": null,
+        "settledAt": "2027-01-16T00:00:30+11:00",
+        "createdAt": "2027-01-16T00:00:30+11:00",
+        "transactionType": "Interest",
+        "note": null,
+        "performingCustomer": {
+          "displayName": "Example"
+        },
+        "deepLinkURL": "up://transaction-id/x"
+      },
+      "relationships": {
+        "account": {
+          "data": {
+            "type": "accounts",
+            "id": "a1000000-0000-4000-8000-000000000001"
+          }
+        },
+        "transferAccount": {
+          "data": null
+        },
+        "category": {
+          "data": null
+        },
+        "parentCategory": {
+          "data": null
+        },
+        "tags": {
+          "data": []
+        },
+        "attachment": {
+          "data": null
+        }
+      },
+      "links": {
+        "self": "https://api.up.com.au/api/v1/transactions/b1000000-0000-4000-8000-000000000004"
+      }
+    },
+    {
+      "type": "transactions",
+      "id": "b1000000-0000-4000-8000-000000000099",
+      "attributes": {
+        "status": "SETTLED",
+        "amount": {
+          "currencyCode": "AUD"
+        },
+        "createdAt": "2027-01-15T10:00:00+11:00"
+      }
+    },
+    {
+      "type": "transactions",
+      "id": "b1000000-0000-4000-8000-000000000005",
+      "attributes": {
+        "status": "SETTLED",
+        "rawText": null,
+        "description": "Old Shop",
+        "message": null,
+        "isCategorizable": true,
+        "holdInfo": null,
+        "roundUp": null,
+        "cashback": null,
+        "amount": {
+          "currencyCode": "AUD",
+          "value": "-3.00",
+          "valueInBaseUnits": -300
+        },
+        "foreignAmount": null,
+        "cardPurchaseMethod": {
+          "method": "ECOMMERCE",
+          "cardNumberSuffix": "1234"
+        },
+        "settledAt": "2027-01-02T10:00:00+11:00",
+        "createdAt": "2027-01-02T10:00:00+11:00",
+        "transactionType": "Purchase",
+        "note": null,
+        "performingCustomer": {
+          "displayName": "Example"
+        },
+        "deepLinkURL": "up://transaction-id/x"
+      },
+      "relationships": {
+        "account": {
+          "data": {
+            "type": "accounts",
+            "id": "a1000000-0000-4000-8000-000000000001"
+          }
+        },
+        "transferAccount": {
+          "data": null
+        },
+        "category": {
+          "data": null
+        },
+        "parentCategory": {
+          "data": null
+        },
+        "tags": {
+          "data": []
+        },
+        "attachment": {
+          "data": null
+        }
+      },
+      "links": {
+        "self": "https://api.up.com.au/api/v1/transactions/b1000000-0000-4000-8000-000000000005"
+      }
+    }
+  ],
+  "links": {
+    "prev": null,
+    "next": null
+  }
+}

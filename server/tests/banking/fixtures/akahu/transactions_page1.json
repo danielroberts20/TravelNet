@@ -1,0 +1,27 @@
+{
+  "success": true,
+  "items": [
+    {
+      "_id": "trans_cl0000000000000000000001", "_account": "acc_cl0000000000000000000001", "_connection": "conn_cl00000000000000000001", "_user": "user_cl000000000000000001",
+      "created_at": "2027-01-20T02:00:00.000Z", "updated_at": "2027-01-20T02:00:00.000Z",
+      "date": "2027-01-19T11:00:00.000Z",
+      "description": "EXAMPLE CAFE AUCKLAND",
+      "amount": -5.5,
+      "balance": 94.5,
+      "type": "EFTPOS",
+      "merchant": {"_id": "merchant_cl000000000000000001", "name": "Example Cafe", "website": "https://example.invalid"},
+      "category": {"_id": "nzfcc_cl0000000000000000001", "name": "Cafes and restaurants", "groups": {"personal_finance": {"_id": "group_cl000000000000000001", "name": "Lifestyle"}}},
+      "meta": {"card_suffix": "1234", "logo": "https://example.invalid/logo.png"}
+    },
+    {
+      "_id": "trans_cl0000000000000000000002", "_account": "acc_cl0000000000000000000001", "_connection": "conn_cl00000000000000000001", "_user": "user_cl000000000000000001",
+      "created_at": "2027-01-18T02:00:00.000Z", "updated_at": "2027-01-18T02:00:00.000Z",
+      "date": "2027-01-17T11:00:00.000Z",
+      "description": "SALARY EXAMPLE LTD",
+      "amount": 1500,
+      "type": "DIRECT CREDIT",
+      "meta": {"particulars": "PAY", "code": "JAN", "reference": "WAGES", "other_account": "00-0000-0000000-00"}
+    }
+  ],
+  "cursor": {"next": "cur_page2"}
+}
