@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from auth import require_upload_token
+from auth import require_phone_token, require_trevor_token, require_upload_token
 from database.journal.table import JournalTable
 from upload.journal import router as journal_router_mod
 
@@ -56,7 +56,8 @@ def db(tmp_path):
 def client(db):
     app = FastAPI()
     app.include_router(journal_router_mod.router, prefix="/upload/journal")
-    app.dependency_overrides[require_upload_token] = lambda: None
+    for guard in (require_upload_token, require_phone_token, require_trevor_token):
+        app.dependency_overrides[guard] = lambda: None
     return TestClient(app)
 
 

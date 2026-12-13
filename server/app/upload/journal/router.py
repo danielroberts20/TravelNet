@@ -12,7 +12,7 @@ import httpx
 from pydantic import BaseModel, Field, field_validator  # type: ignore
 
 from config.settings import settings
-from auth import require_upload_token
+from auth import require_phone_token, require_trevor_token, require_upload_token
 from config.general import DATA_DIR, JOURNAL_DIR
 from database.connection import get_conn
 from database.journal.enrich import enrich, latest_timezone
@@ -196,7 +196,7 @@ class ImportPayload(BaseModel):
     entries: list[ImportEntry] = Field(max_length=2000)
 
 
-@router.post("/import", dependencies=[Depends(require_upload_token)])
+@router.post("/import", dependencies=[Depends(require_trevor_token)])
 def upload_journal_import(payload: ImportPayload, background_tasks: BackgroundTasks):
     """Import parsed Apple Journal entries into journal_entries (idempotent on import_key)."""
     inserted, ids, days = 0, [], []
@@ -236,7 +236,7 @@ def upload_journal_import(payload: ImportPayload, background_tasks: BackgroundTa
             "inserted": inserted, "skipped": len(payload.entries) - inserted}
 
 
-@router.post("/quick", dependencies=[Depends(require_upload_token)])
+@router.post("/quick", dependencies=[Depends(require_phone_token)])
 def upload_journal_quick(payload: QuickEntryPayload, background_tasks: BackgroundTasks):
     """Quick journal capture. Stored in journal_entries, enriched from TravelNet's own data.
 
@@ -336,7 +336,7 @@ async def _trigger_trevor_ingestion(zip_path: Path) -> None:
         logger.error("Failed to trigger Trevor ingestion: %s", e)
 
 
-@router.post("/export", dependencies=[Depends(require_upload_token)])
+@router.post("/export", dependencies=[Depends(require_phone_token)])
 async def upload_journal_export(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),

@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from auth import require_upload_token
+from auth import require_phone_token, require_trevor_token, require_upload_token
 from database.journal import sync as sync_mod
 from database.journal.mood import find_healthkit_mood, resolve_mood
 from database.journal.sync import build_trevor_entry, push_to_trevor, reconcile_all
@@ -144,7 +144,8 @@ def test_reconcile_all_sends_everything(get_conn):
 def client(get_conn):
     app = FastAPI()
     app.include_router(router_mod.router, prefix="/upload/journal")
-    app.dependency_overrides[require_upload_token] = lambda: None
+    for guard in (require_upload_token, require_phone_token, require_trevor_token):
+        app.dependency_overrides[guard] = lambda: None
     with patch.object(router_mod, "get_conn", get_conn), patch.object(router_mod, "_after_save") as after:
         client = TestClient(app); client.after = after; client.get_conn = get_conn
         yield client

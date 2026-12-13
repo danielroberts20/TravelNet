@@ -9,7 +9,7 @@ from fastapi import APIRouter, Query, HTTPException, Body, Depends  # type: igno
 from fastapi.responses import Response  # type: ignore
 import socket as _socket
 
-from auth import require_compute_or_upload_token, require_upload_token
+from auth import require_compute_or_upload_token, require_phone_token, require_upload_token, require_watchdog_read
 from database.exchange.fx import get_api_usage
 from health_gaps import events as health_gap_events
 from database.location.gap_annotations.table import table as gap_annotations_table, GapAnnotationRecord
@@ -23,7 +23,6 @@ from pydantic import BaseModel  # type: ignore
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from triggers.location_change import label_place  # type: ignore
 from scheduled_tasks.update_timezone import update_timezones_flow
 
 
@@ -47,7 +46,7 @@ def _push_to_pico(payload: dict) -> bool:
 class DisplayMessageRequest(BaseModel):
     text: str
 
-@router.post("/display/message", dependencies=[Depends(require_upload_token)])
+@router.post("/display/message", dependencies=[Depends(require_phone_token)])
 def push_display_message(body: DisplayMessageRequest):
     """Push a short message to the home Pico display (from Dan, anywhere in world)."""
     text = body.text.strip()
@@ -68,7 +67,7 @@ def get_logs(lines: int = Query(200, ge=1, le=1000)):
     return Response(content=logs, media_type="text/plain")
 
 
-@router.get("/watchdog", dependencies=[Depends(require_upload_token)])
+@router.get("/watchdog", dependencies=[Depends(require_watchdog_read)])
 def get_watchdog():
     import os
     BREAK_FILE = "/app/BREAK_WATCHDOG"
@@ -81,7 +80,7 @@ def get_watchdog():
     }
 
 
-@router.get("/readiness", dependencies=[Depends(require_upload_token)])
+@router.get("/readiness", dependencies=[Depends(require_watchdog_read)])
 def get_readiness_endpoint():
     """Host/DB readiness for the Watchdog. Always 200 when the API is up: the Watchdog
     must alert on `ready: false`, never power-cycle (liveness stays /metadata/watchdog)."""
@@ -275,7 +274,7 @@ class DeploymentTzRequest(BaseModel):
     longitude: float | None = None
 
 
-@router.post("/deployment_tz", dependencies=[Depends(require_upload_token)])
+@router.post("/deployment_tz", dependencies=[Depends(require_phone_token)])
 async def update_deployment_tz(body: DeploymentTzRequest):
     """Update all Prefect deployment cron schedules to fire at the same wall-clock time
     in the given timezone. No-ops if the timezone hasn't changed since the last update."""
@@ -326,22 +325,6 @@ def widget_status():
         "color": "green"
     }
 
-@router.post("/label-place")
-def label_location(body):
-    label = body.get("label", {})
-    place_id = body.get("id", {})
-
-    if place_id:
-        logger.info(f"Received label '{label}' for location ID {place_id}")
-        if label_place(place_id, label):
-            return {"status": "success"}
-        else:
-            logger.warning(f"Place ID {place_id} not in known_places table")
-            raise HTTPException(status_code=404, detail="Place ID not found")
-    else:
-        logger.warning("No location ID provided in label-location request")
-        raise HTTPException(status_code=400, detail="Place ID is required")
-    
 class PcStateRequest(BaseModel):
     state: str  # 'checking' | 'remote' | 'clear' | 'off'
 

@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, field_validator  # type: ignore
 from database.transaction.ingest.revolut import insert as insert_revolut
 from database.transaction.ingest.commbank import CommbankParseError, insert as insert_commbank, parse_commbank_pdf
 
-from auth import require_upload_token
+from auth import require_phone_token
 from database.exchange.fx import convert_to_gbp
 from database.connection import get_conn, to_iso_str
 from database.transaction.upload_log import table as upload_log_table, UploadLogRecord
@@ -76,7 +76,7 @@ def _commbank_upload_task(txs: list[dict], period_start: str, period_end: str) -
     _record_upload("commbank", period_start, period_end, row_count)
 
 
-@router.post("/wise", dependencies=[Depends(require_upload_token)])
+@router.post("/wise", dependencies=[Depends(require_phone_token)])
 async def upload_wise(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
@@ -113,7 +113,7 @@ async def upload_wise(
     return {"status": "queued", "files": csv_files}
 
 
-@router.post("/revolut", dependencies=[Depends(require_upload_token)])
+@router.post("/revolut", dependencies=[Depends(require_phone_token)])
 async def upload_revolut(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
@@ -142,7 +142,7 @@ async def upload_revolut(
     return {"status": "queued"}
 
 
-@router.post("/commbank", dependencies=[Depends(require_upload_token)])
+@router.post("/commbank", dependencies=[Depends(require_phone_token)])
 async def upload_commbank(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
@@ -221,7 +221,7 @@ class CashTransactionResponse(BaseModel):
     message: str
 
 
-@router.post("/cash", response_model=CashTransactionResponse, dependencies=[Depends(require_upload_token)])
+@router.post("/cash", response_model=CashTransactionResponse, dependencies=[Depends(require_phone_token)])
 async def add_cash_transaction(tx: CashTransactionRequest):
     """
     Manually log a cash transaction in any currency.

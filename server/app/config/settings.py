@@ -60,8 +60,12 @@ class Settings(BaseSettings):
     # Narrow token for the PC itself (its boot script, power guard and jobs): accepted only on /compute/* and
     # /metadata/display/pc, never on uploads or data routes. Unset = the PC must still use the upload token.
     compute_api_token: Optional[str] = Field(default=None, alias="COMPUTE_API_TOKEN")
+    # Narrow tokens for the phone (plan: docs plans/NARROW_TOKENS.md). PHONE_TOKEN is the iOS Shortcuts' token (Data Jar);
+    # HEALTH_TOKEN is Health Auto Export's (its three health upload routes only). Unset = only the owner token works there.
+    phone_token: Optional[str] = Field(default=None, alias="PHONE_TOKEN")
+    health_token: Optional[str] = Field(default=None, alias="HEALTH_TOKEN")
 
-    @field_validator("compute_api_token", mode="before")
+    @field_validator("compute_api_token", "phone_token", "health_token", mode="before")
     @classmethod
     def _compute_token_blank_is_unset(cls, v):
         return v if isinstance(v, str) and v.strip() else None
@@ -106,7 +110,9 @@ class Settings(BaseSettings):
     # Bearer token for the Watchdog's control routes (its WATCHDOG_ADMIN_TOKEN); the shutdown ping needs it.
     # Separate from UPLOAD_TOKEN: only the Dashboard sends it, to the destructive table-reset route. Unset = route disabled.
     admin_token: Optional[str] = Field(default=None, alias="ADMIN_TOKEN")
-    # Key for the stable per-area offset in /public/location. Unset = derived from UPLOAD_TOKEN (nothing to configure).
+    # Key for the stable per-area offset in /public/location. Unset = derived from UPLOAD_TOKEN. "hex:<64 hex digits>" is
+    # read as raw key bytes, so the derived key can be pinned here before the upload token is rotated
+    # (scripts/token_setup.py pin-public-location-key).
     public_location_key: Optional[str] = Field(default=None, alias="PUBLIC_LOCATION_KEY")
     watchdog_admin_token: Optional[str] = Field(default=None, alias="WATCHDOG_ADMIN_TOKEN")
 

@@ -5,7 +5,7 @@ from typing import Any
 
 from database.health.mood.table import table as mood_table
 from upload.health.workouts import handle_workout_upload
-from auth import require_upload_token
+from auth import require_health_token
 from config.general import HEALTH_BACKUP_DIR, WORKOUT_BACKUP_DIR, MOOD_BACKUP_DIR
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends
 from upload.health.processing import handle_health_upload
@@ -22,7 +22,7 @@ def _append_backup(directory, data: dict) -> None:
         f.write(json.dumps(data, ensure_ascii=False) + "\n")
 
 
-@router.post("/data", dependencies=[Depends(require_upload_token)])
+@router.post("/data", dependencies=[Depends(require_health_token)])
 async def upload_health(
     data: dict[str, Any],
     background_tasks: BackgroundTasks,
@@ -46,7 +46,7 @@ async def upload_health(
     return {"status": "success", "metrics_received": metric_count}
 
 
-@router.post("/workout", dependencies=[Depends(require_upload_token)])
+@router.post("/workout", dependencies=[Depends(require_health_token)])
 async def upload_workout(
     data: dict[str, Any],
     background_tasks: BackgroundTasks,
@@ -70,7 +70,7 @@ async def upload_workout(
     return {"status": "success", "workouts_received": workout_count}
 
 
-@router.post("/mood", dependencies=[Depends(require_upload_token)])
+@router.post("/mood", dependencies=[Depends(require_health_token)])
 async def upload_mood(
     data: dict[str, Any],
     background_tasks: BackgroundTasks,
