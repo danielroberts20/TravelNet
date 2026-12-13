@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from auth import require_upload_token
+from auth import require_phone_token, require_upload_token
 from conftest import app, db, row_count, upload_log_rows
 from database.transaction.ingest.commbank import CommbankParseError, _assign_ids, parse_commbank_text
 from test_commbank_parse import SAMPLE, make_text
@@ -105,6 +105,7 @@ def test_bad_row_counted_as_error_not_fatal(db):
 @pytest.fixture
 def commbank_client(db, tmp_path):
     app.dependency_overrides[require_upload_token] = lambda: None
+    app.dependency_overrides[require_phone_token] = lambda: None
     with patch("upload.transaction.router.parse_commbank_pdf") as mock_parse, \
          patch("upload.transaction.router.insert_commbank") as mock_insert, \
          patch("upload.transaction.router.COMMBANK_BACKUP_DIR", tmp_path), \
