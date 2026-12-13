@@ -11,7 +11,7 @@ import logging
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile  # type: ignore
 
-from auth import require_upload_token
+from auth import require_phone_token
 from automation import shortcut_file
 from automation import store
 from automation.store import AutomationStoreError, parse_archive_flag, save_upload
@@ -20,7 +20,7 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-@router.post("", dependencies=[Depends(require_upload_token)])
+@router.post("", dependencies=[Depends(require_phone_token)])
 def upload_shortcut(
     file: UploadFile = File(..., description="An exported .shortcut file, or a Scriptable .js script"),
     archive: str | None = Form(None, description="1 to mark it archived, 0 to bring it back; absent keeps the state"),

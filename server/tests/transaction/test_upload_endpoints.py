@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from auth import require_upload_token
+from auth import require_phone_token, require_upload_token
 from conftest import db, make_revolut_csv, make_wise_csv, make_wise_zip, upload_log_rows, app
 
 
@@ -24,6 +24,7 @@ from conftest import db, make_revolut_csv, make_wise_csv, make_wise_zip, upload_
 def revolut_client(db, tmp_path):
     # Bypass token auth for the duration of the test
     app.dependency_overrides[require_upload_token] = lambda: None
+    app.dependency_overrides[require_phone_token] = lambda: None
     with patch("upload.transaction.router.insert_revolut") as mock_insert, \
          patch("upload.transaction.router.convert_to_gbp", return_value=-8.0), \
          patch("upload.transaction.router.REVOLUT_BACKUP_DIR", tmp_path), \
@@ -178,6 +179,7 @@ def test_revolut_reupload_updates_existing_upload_log_row(revolut_client, db):
 def wise_client(db, tmp_path):
     # Bypass token auth for the duration of the test
     app.dependency_overrides[require_upload_token] = lambda: None
+    app.dependency_overrides[require_phone_token] = lambda: None
     with patch("upload.transaction.router.parse_wise_upload") as mock_upload, \
          patch("upload.transaction.router.WISE_BACKUP_DIR", tmp_path), \
          patch("database.transaction.upload_log.get_conn", return_value=db):

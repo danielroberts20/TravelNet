@@ -39,9 +39,14 @@ _MIN_OFFSET_FRACTION = 0.4        # the offset is never near zero
 # ---------------------------------------------------------------------------
 
 def _key() -> bytes:
-    """HMAC key for the per-cell offset: PUBLIC_LOCATION_KEY, else derived from UPLOAD_TOKEN."""
+    """HMAC key for the per-cell offset: PUBLIC_LOCATION_KEY, else derived from UPLOAD_TOKEN.
+
+    "hex:<digits>" is read as raw key bytes: that is how the derived key is pinned before the upload token is rotated.
+    """
     explicit = settings.public_location_key
     if explicit:
+        if explicit.startswith("hex:"):
+            return bytes.fromhex(explicit[4:].strip())
         return explicit.encode()
     return hmac.new(settings.upload_token.encode(), b"travelnet-public-location-v1", hashlib.sha256).digest()
 

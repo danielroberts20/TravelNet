@@ -14,7 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from auth import require_compute_or_upload_token, require_compute_token
+from auth import require_compute_or_upload_token, require_compute_token, require_wake_token
 from compute import power
 from compute.ssh import get_last_wol, reachability, shutdown_now, wake_pc
 from database.connection import get_conn
@@ -39,7 +39,7 @@ def _limits() -> dict:
             "away_minutes": float(COMPUTE_AWAY_MINUTES)}
 
 
-@router.post("/wake", dependencies=[Depends(require_compute_or_upload_token)])
+@router.post("/wake", dependencies=[Depends(require_wake_token)])
 def wake(source: str = Query("api")):
     """Record the wake (so the PC's boot script recognises it, even after an API restart), then send the packet."""
     src = source if source in WAKE_SOURCES else "api"
@@ -64,7 +64,7 @@ def last_wol():
     return {"timestamp": ts or get_last_wol(), "window_seconds": _limits()["wake_window_seconds"]}
 
 
-@router.post("/shutdown", dependencies=[Depends(require_compute_or_upload_token)])
+@router.post("/shutdown", dependencies=[Depends(require_wake_token)])
 def shutdown(source: str = Query("api")):
     """Record the request (the PC's power guard carries it out within ~10 min, even in shadow mode and with WSL
     down), then try to shut down straight away over SSH and say whether that worked.

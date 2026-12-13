@@ -137,6 +137,17 @@ FLIGHT_DISTANCE_MIN_KM = editable("FLIGHT_DISTANCE_MIN_KM", description="Minimum
 
 PUBLIC_ALLOWED_PREFIXES: list[str] = ["/public/"]
 API_ALLOWED_PREFIXES: list[str] = ["/upload/", "/metadata/status", "/metadata/deployment_tz"]
+# The internet allowlist once every caller has its own token (docs plans/NARROW_TOKENS.md, phase 6): the Shortcuts' and
+# Health Auto Export's upload routes, Overland, the Watchdog heartbeat and the status route. Exact paths. Until it
+# replaces API_ALLOWED_PREFIXES, the middleware only logs internet requests that fall outside it.
+API_ALLOWED_PATHS_NARROW: list[str] = [
+    "/upload/shortcut", "/upload/location/shortcut", "/upload/location/overland", "/upload/location/discard",
+    "/upload/health/data", "/upload/health/mood", "/upload/health/workout",
+    "/upload/transaction/cash", "/upload/transaction/commbank", "/upload/transaction/revolut", "/upload/transaction/wise",
+    "/upload/journal/quick", "/upload/journal/export",
+    "/upload/photos", "/upload/photos/file", "/upload/photos/cursor",
+    "/upload/watchdog/heartbeat", "/metadata/status", "/metadata/deployment_tz",
+]
 
 
 # ---------------------------------------------------------------------------

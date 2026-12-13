@@ -2,7 +2,7 @@ import logging
 from base64 import b64decode
 from datetime import datetime, timedelta, timezone
 
-from auth import require_upload_token
+from auth import require_phone_token, require_upload_token
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import ValidationError, field_validator
@@ -296,7 +296,7 @@ def _parse_start(start: Optional[str]) -> Optional[datetime]:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
-@router.get("/cursor", dependencies=[Depends(require_upload_token)])
+@router.get("/cursor", dependencies=[Depends(require_phone_token)])
 def photos_cursor(kind: str = Query("metadata", pattern="^(metadata|files)$"),
                   start: Optional[str] = Query(None, description="Never resume earlier than this: 'trip' (the trip start), a date or an ISO datetime"),
                   from_: Optional[str] = Query(None, alias="from", description="Repair: resume EXACTLY here, overriding the cursor and `start`")):
@@ -371,7 +371,7 @@ def parse_photos(raw) -> list[dict]:
     return out
 
 
-@router.post("", dependencies=[Depends(require_upload_token)])
+@router.post("", dependencies=[Depends(require_phone_token)])
 async def upload_photos(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -504,7 +504,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime(_TS)
 
 
-@router.post("/file", dependencies=[Depends(require_upload_token)])
+@router.post("/file", dependencies=[Depends(require_phone_token)])
 def upload_photo_file(
     file: UploadFile = File(...),
     filename: Optional[str] = Form(None), file_path: Optional[str] = Form(None),

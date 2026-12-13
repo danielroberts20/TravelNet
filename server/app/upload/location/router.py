@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from fastapi import APIRouter, Query, UploadFile, File, HTTPException, status, Depends, BackgroundTasks  # type: ignore
 from config.general import LOCATION_SHORTCUTS_BACKUP_DIR
-from auth import require_upload_token, verify_overland_token
+from auth import require_phone_token, verify_overland_token
 from database.location.overland.table import table as overland_table
 from models.telemetry import OverlandPayload
 from upload.location.shortcuts import input_csv
@@ -16,7 +16,7 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-@router.post("/shortcut", dependencies=[Depends(require_upload_token)])
+@router.post("/shortcut", dependencies=[Depends(require_phone_token)])
 async def upload_csv(
         file: UploadFile = File(...),
         background_tasks: BackgroundTasks = None,

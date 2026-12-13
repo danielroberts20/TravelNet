@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import config.general as cfg
-from auth import require_upload_token
+from auth import require_phone_token, require_trevor_token, require_upload_token
 from database.photos.files import PhotoFilesTable
 from database.photos.table import PhotoMetadataTable
 from upload.photos import imaging, router as photos_router, storage
@@ -98,7 +98,8 @@ def client(tmp_path):
         PhotoFilesTable().init()
     app = FastAPI()
     app.include_router(photos_router.router, prefix="/upload/photos")
-    app.dependency_overrides[require_upload_token] = lambda: None
+    for guard in (require_upload_token, require_phone_token, require_trevor_token):
+        app.dependency_overrides[guard] = lambda: None
     with patch.object(photos_router, "get_conn", get_conn), patch("database.photos.table.get_conn", get_conn), \
          patch("database.photos.files.get_conn", get_conn), patch.object(photos_router, "get_place_id", lambda a, b: 7), \
          patch.object(cfg, "PHOTOS_DIR", photos), patch.object(cfg, "PHOTOS_REQUIRE_MOUNT", False):
