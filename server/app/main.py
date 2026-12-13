@@ -101,7 +101,7 @@ async def health() -> dict:
     """Liveness probe for Docker healthchecks and the dashboard.
 
     Deliberately trivial (no DB, no auth): it answers on the event loop, so a
-    wedged or starved process fails it. Not in API_ALLOWED_PREFIXES, so it is
+    wedged or starved process fails it. Not in API_ALLOWED_PATHS, so it is
     not reachable through the public api.travelnet.dev hostname.
     """
     return {"status": "ok"}

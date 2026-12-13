@@ -204,8 +204,8 @@ def test_route_is_private_and_token_protected():
     assert route.dependencies, "route must require the upload token"
     with patch("openai_budget.get_budget", return_value={"configured": False}):
         assert r.get_openai_budget() == {"configured": False}
-    from config.general import API_ALLOWED_PREFIXES
-    assert not any("/metadata/openai-budget".startswith(p) for p in API_ALLOWED_PREFIXES if p != "/metadata/status")
+    import middleware
+    assert not middleware._api_path_allowed("/metadata/openai-budget")
 
 
 # ---- the settings must never stop the API from starting (a blank template line once broke CI) ----

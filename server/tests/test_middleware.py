@@ -3,7 +3,7 @@ test_middleware.py — Unit tests for PublicPathFilterMiddleware and get_rate_li
 
 Covers PublicPathFilterMiddleware:
   - public.travelnet.dev: allowed paths pass, others return 403
-  - api.travelnet.dev: /upload/ prefix passes, exact metadata paths pass, others 403
+  - api.travelnet.dev: only exact allowlisted paths pass (one trailing slash tolerated), others 403
   - Internal/no-host requests are unaffected
   - Multiple allowed prefixes all pass
 
@@ -24,7 +24,7 @@ PUBLIC_HOST = "public.travelnet.dev"
 API_HOST = "api.travelnet.dev"
 INTERNAL_HOST = "travelnet.internal"
 ALLOWED = ["/public/"]
-API_ALLOWED = ["/upload/", "/metadata/status", "/metadata/deployment_tz"]
+API_ALLOWED = ["/upload/location/shortcut", "/metadata/status", "/metadata/deployment_tz"]
 
 
 def _make_client(allowed_prefixes=None):
@@ -61,11 +61,15 @@ def _make_api_client(api_allowed=None):
 
     app = FastAPI()
 
-    with patch("middleware.API_ALLOWED_PREFIXES", api_allowed):
+    with patch("middleware.API_ALLOWED_PATHS", api_allowed):
         app.add_middleware(PublicPathFilterMiddleware)
 
-    @app.get("/upload/location")
+    @app.get("/upload/location/shortcut")
     def upload():
+        return {"ok": True}
+
+    @app.get("/upload/journal/entries")
+    def journal_entries():
         return {"ok": True}
 
     @app.get("/metadata/status")
@@ -168,10 +172,21 @@ class TestPublicPathFilterMiddleware:
 
 class TestApiHostPathFilter:
 
-    def test_upload_prefix_passes(self):
+    def test_allowlisted_upload_path_passes(self):
         client = _make_api_client()
-        resp = client.get("/upload/location", headers={"host": API_HOST})
+        resp = client.get("/upload/location/shortcut", headers={"host": API_HOST})
         assert resp.status_code == 200
+
+    def test_one_trailing_slash_is_tolerated(self):
+        client = _make_api_client()
+        resp = client.get("/upload/location/shortcut/", headers={"host": API_HOST}, follow_redirects=False)
+        assert resp.status_code != 403
+
+    def test_other_upload_paths_return_403(self):
+        """2026-12-13: the old "/upload/" prefix let the internet reach every upload route; now only exact paths."""
+        client = _make_api_client()
+        assert client.get("/upload/journal/entries", headers={"host": API_HOST}).status_code == 403
+        assert client.get("/upload/location/shortcut/extra", headers={"host": API_HOST}).status_code == 403
 
     def test_metadata_status_exact_passes(self):
         client = _make_api_client()
@@ -217,7 +232,7 @@ class TestApiHostPathFilter:
     def test_public_host_still_blocks_non_public_paths(self):
         """public.travelnet.dev behaviour is unchanged after api.travelnet.dev logic was added."""
         client = _make_api_client()
-        resp = client.get("/upload/location", headers={"host": PUBLIC_HOST})
+        resp = client.get("/upload/location/shortcut", headers={"host": PUBLIC_HOST})
         assert resp.status_code == 403
 
     def test_public_host_still_allows_public_path(self):
