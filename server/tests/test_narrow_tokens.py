@@ -317,3 +317,25 @@ def test_rotate_replaces_in_place_and_needs_the_pin_for_the_upload_token(env):
 def test_rejects_names_that_are_not_variables(env):
     with pytest.raises(SystemExit):
         token_setup.main(["--env", str(env), "add", "bad-name"])
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ('"tok" # the owner token', "tok"),
+    ("'tok'", "tok"),
+    ("tok # comment", "tok"),
+    ("tok#not-a-comment", "tok#not-a-comment"),
+    ('"has # inside"', "has # inside"),
+    ("  tok  ", "tok"),
+])
+def test_values_are_read_as_compose_reads_them(raw, expected):
+    """2026-12-13: a quoted UPLOAD_TOKEN followed by a comment was read with its quotes and comment, so the first pin
+    wrote the wrong key and the public offsets moved for three minutes until it was re-pinned from the running API."""
+    assert token_setup._value([f"UPLOAD_TOKEN={raw}\n"], "UPLOAD_TOKEN") == expected
+
+
+def test_pin_uses_the_value_compose_reads(tmp_path):
+    p = tmp_path / ".env"
+    p.write_text('UPLOAD_TOKEN="tok" # owner\n')
+    token_setup.main(["--env", str(p), "pin-public-location-key"])
+    assert token_setup._value(p.read_text().splitlines(), "PUBLIC_LOCATION_KEY") == \
+        "hex:" + token_setup.derived_location_key("tok").hex()
