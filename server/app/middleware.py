@@ -6,10 +6,14 @@ Custom ASGI middleware for the TravelNet API.
 PublicPathFilterMiddleware enforces hostname-based path allowlists:
 
   - public.travelnet.dev: only paths in PUBLIC_ALLOWED_PREFIXES pass.
-  - api.travelnet.dev: only paths in API_ALLOWED_PREFIXES pass.
-    Entries ending in "/" are prefix-matched; others are exact-matched.
+  - api.travelnet.dev: only the exact paths in API_ALLOWED_PATHS pass (one trailing slash tolerated).
 
 Requests via any other hostname (Tailscale, localhost) are unaffected.
+
+Refused requests are logged ("refused:" lines): a 401 from any token check as a warning, a 403 from the host filter as
+info. Each (status, method, path, caller) is logged at most once per REFUSAL_LOG_INTERVAL_S, and at most
+REFUSAL_LOG_BUDGET lines per hour in all, so a scanner cannot flood the log; the count it suppressed is logged when the
+next hour starts. Tokens are never logged; only whether an Authorization header was sent.
 """
 
 import logging
@@ -20,38 +24,45 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from config.general import API_ALLOWED_PATHS_NARROW, API_ALLOWED_PREFIXES, PUBLIC_ALLOWED_PREFIXES
+from config.general import API_ALLOWED_PATHS, PUBLIC_ALLOWED_PREFIXES
 
 logger = logging.getLogger(__name__)
 
-# Internet requests the narrow allowlist would refuse are logged once per path per hour (plan NARROW_TOKENS.md).
-NARROW_LOG_INTERVAL_S = 3600
-_narrow_logged: dict[str, float] = {}
-_narrow_lock = threading.Lock()
+REFUSAL_LOG_INTERVAL_S = 600
+REFUSAL_LOG_BUDGET = 100          # lines per hour, all refusals together
+_refusal_logged: dict[tuple, float] = {}
+_refusal_window = {"start": 0.0, "used": 0, "suppressed": 0}
+_refusal_lock = threading.Lock()
 
 
-def _note_outside_narrow(method: str, path: str) -> None:
-    if path in API_ALLOWED_PATHS_NARROW:
-        return
+def _log_refusal(request: Request, status_code: int, why: str) -> None:
+    from auth import _caller  # local import: auth pulls in settings
+    caller = _caller(request)
+    key = (status_code, request.method, request.url.path, caller)
     now = time.monotonic()
-    with _narrow_lock:
-        last = _narrow_logged.get(path)
-        if last is not None and now - last < NARROW_LOG_INTERVAL_S:
+    with _refusal_lock:
+        if now - _refusal_window["start"] >= 3600:
+            if _refusal_window["suppressed"]:
+                logger.warning("refused: %d more refusal(s) not logged in the last hour (log budget)",
+                               _refusal_window["suppressed"])
+            _refusal_window.update(start=now, used=0, suppressed=0)
+            if len(_refusal_logged) > 5000:
+                _refusal_logged.clear()
+        last = _refusal_logged.get(key)
+        if last is not None and now - last < REFUSAL_LOG_INTERVAL_S:
             return
-        _narrow_logged[path] = now
-    logger.info("token-switch: internet request %s %s is outside the narrow allowlist and will be refused after phase 6",
-                method, path)
-
+        if _refusal_window["used"] >= REFUSAL_LOG_BUDGET:
+            _refusal_window["suppressed"] += 1
+            return
+        _refusal_window["used"] += 1
+        _refusal_logged[key] = now
+    level = logging.WARNING if status_code == 401 else logging.INFO
+    logger.log(level, "refused: %d %s %s from %s (%s)", status_code, request.method, request.url.path, caller, why)
 
 def _api_path_allowed(path: str) -> bool:
-    for entry in API_ALLOWED_PREFIXES:
-        if entry.endswith("/"):
-            if path.startswith(entry):
-                return True
-        else:
-            if path == entry:
-                return True
-    return False
+    if path != "/" and path.endswith("/"):
+        path = path[:-1]
+    return path in API_ALLOWED_PATHS
 
 
 def get_rate_limit_key(request: Request) -> str:
@@ -67,9 +78,14 @@ class PublicPathFilterMiddleware(BaseHTTPMiddleware):
         host = request.headers.get("host", "")
         if "public.travelnet.dev" in host:
             if not any(request.url.path.startswith(p) for p in PUBLIC_ALLOWED_PREFIXES):
+                _log_refusal(request, 403, "not on the public host's allowlist")
                 return JSONResponse({"detail": "Forbidden"}, status_code=403)
         elif "api.travelnet.dev" in host:
             if not _api_path_allowed(request.url.path):
+                _log_refusal(request, 403, "not on the internet allowlist")
                 return JSONResponse({"detail": "Forbidden"}, status_code=403)
-            _note_outside_narrow(request.method, request.url.path)
-        return await call_next(request)
+        response = await call_next(request)
+        if response.status_code == 401:
+            sent = request.headers.get("authorization")
+            _log_refusal(request, 401, "wrong token" if sent else "no token sent")
+        return response

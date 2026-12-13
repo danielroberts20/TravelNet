@@ -218,31 +218,84 @@ def test_phone_and_health_tokens_cannot_reach_owner_routes():
             assert c.delete("/upload/photos/1", headers=h).status_code == 401
 
 
-# --- the narrow internet allowlist log ------------------------------------------------------------------------------
+# --- the internet allowlist (phase 6) -------------------------------------------------------------------------------
 
-def test_internet_request_outside_the_narrow_list_is_logged_once(caplog):
+def test_internet_reaches_only_the_allowlisted_routes_of_the_real_app():
+    """Every allowlisted path is a real route; owner-only routes are refused from the internet; the phone's,
+    Health Auto Export's, Overland's and the Watchdog heartbeat's routes all pass."""
+    from config.general import API_ALLOWED_PATHS
     import middleware
-    middleware._narrow_logged.clear()
-    caplog.set_level(logging.INFO, logger="middleware")
+    real = {path for _, path in _guards()}
+    assert set(API_ALLOWED_PATHS) <= real, set(API_ALLOWED_PATHS) - real
+    for path in ("/database/download", "/metadata/config", "/upload/journal/entries", "/upload/photos/1",
+                 "/metadata/logs", "/compute/wake", "/upload/journal/import", "/metadata/watchdog"):
+        assert not middleware._api_path_allowed(path), path
+    for path in ("/upload/shortcut", "/upload/health/data", "/upload/photos/file", "/upload/location/overland",
+                 "/upload/watchdog/heartbeat", "/metadata/status"):
+        assert middleware._api_path_allowed(path), path
+
+
+def test_internet_request_outside_the_list_is_refused():
+    import middleware
     app = FastAPI()
     app.add_middleware(middleware.PublicPathFilterMiddleware)
     app.add_api_route("/upload/journal/entries", lambda: {}, methods=["GET"])
     app.add_api_route("/upload/shortcut", lambda: {}, methods=["POST"])
     c = TestClient(app)
-    for _ in range(2):
-        assert c.get("/upload/journal/entries", headers={"host": "api.travelnet.dev"}).status_code == 200
-    c.post("/upload/shortcut", headers={"host": "api.travelnet.dev"})
-    c.get("/upload/journal/entries")  # not via the internet: never logged
-    lines = [r.getMessage() for r in caplog.records if "token-switch" in r.getMessage()]
-    assert lines == ["token-switch: internet request GET /upload/journal/entries is outside the narrow allowlist and "
-                     "will be refused after phase 6"]
+    assert c.get("/upload/journal/entries", headers={"host": "api.travelnet.dev"}).status_code == 403
+    assert c.post("/upload/shortcut", headers={"host": "api.travelnet.dev"}).status_code == 200
+    assert c.get("/upload/journal/entries").status_code == 200  # LAN and tailnet are unaffected
 
 
-def test_narrow_list_is_a_subset_of_todays_internet_list():
-    from config.general import API_ALLOWED_PATHS_NARROW
+def _refusal_app():
     import middleware
-    assert all(middleware._api_path_allowed(p) for p in API_ALLOWED_PATHS_NARROW)
-    assert not any(p.startswith(("/database", "/metadata/config")) for p in API_ALLOWED_PATHS_NARROW)
+    middleware._refusal_logged.clear()
+    middleware._refusal_window.update(start=0.0, used=0, suppressed=0)
+    from fastapi import Depends
+    from auth import require_phone_token
+    app = FastAPI()
+    app.add_middleware(middleware.PublicPathFilterMiddleware)
+    app.add_api_route("/upload/shortcut", lambda: {}, methods=["POST"], dependencies=[Depends(require_phone_token)])
+    app.add_api_route("/upload/journal/entries", lambda: {}, methods=["GET"])
+    return middleware, TestClient(app)
+
+
+def test_refusals_are_logged_once_without_the_token(caplog):
+    caplog.set_level(logging.INFO, logger="middleware")
+    middleware, c = _refusal_app()
+    with patch("auth.settings", _settings()):
+        for _ in range(3):
+            assert c.post("/upload/shortcut", headers={"Authorization": "Bearer not-the-token"}).status_code == 401
+        assert c.post("/upload/shortcut").status_code == 401
+        assert c.post("/upload/shortcut", headers={"Authorization": f"Bearer {PHONE}"}).status_code == 200
+        assert c.get("/upload/journal/entries", headers={"host": "api.travelnet.dev"}).status_code == 403
+    lines = [(r.levelname, r.getMessage()) for r in caplog.records if r.getMessage().startswith("refused:")]
+    assert len(lines) == 2
+    assert lines[0][0] == "WARNING" and lines[0][1].startswith("refused: 401 POST /upload/shortcut from ")
+    assert lines[0][1].endswith("(wrong token)")
+    assert lines[1] == ("INFO", "refused: 403 GET /upload/journal/entries from internet (Cloudflare) "
+                                "(not on the internet allowlist)")
+    assert not any("not-the-token" in m for _, m in lines)
+
+
+def test_no_token_is_named_as_such(caplog):
+    caplog.set_level(logging.INFO, logger="middleware")
+    middleware, c = _refusal_app()
+    with patch("auth.settings", _settings()):
+        c.post("/upload/shortcut")
+    assert any(r.getMessage().endswith("(no token sent)") for r in caplog.records)
+
+
+def test_refusal_log_has_an_hourly_budget(caplog):
+    caplog.set_level(logging.INFO, logger="middleware")
+    middleware, c = _refusal_app()
+    with patch.object(middleware, "REFUSAL_LOG_BUDGET", 3):
+        for i in range(6):
+            c.get(f"/scan/{i}", headers={"host": "api.travelnet.dev"})
+        assert len([r for r in caplog.records if r.getMessage().startswith("refused: 403")]) == 3
+        middleware._refusal_window["start"] -= 3601
+        c.get("/scan/next", headers={"host": "api.travelnet.dev"})
+    assert any("3 more refusal(s) not logged" in r.getMessage() for r in caplog.records)
 
 
 # --- PUBLIC_LOCATION_KEY hex form, and the setup script --------------------------------------------------------------
