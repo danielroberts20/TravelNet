@@ -36,16 +36,23 @@ NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 LOCATION_CONTEXT = b"travelnet-public-location-v1"
 
 
+def _parse(raw: str) -> str:
+    """A .env value as Docker Compose and python-dotenv read it: a quoted value ends at its closing quote (anything after,
+    such as `# comment`, is ignored); an unquoted value ends at ` #`."""
+    v = raw.strip()
+    if v[:1] in ("\"", "'"):
+        end = v.find(v[0], 1)
+        return v[1:end] if end != -1 else v[1:]
+    return re.split(r"\s+#", v, maxsplit=1)[0].strip()
+
+
 def _value(lines: list[str], name: str) -> str | None:
-    """The value of NAME (last assignment wins, as with python-dotenv), unquoted; None if absent."""
+    """The value of NAME (last assignment wins, as with python-dotenv); None if absent."""
     found = None
     for line in lines:
-        m = re.match(rf"^\s*(?:export\s+)?{re.escape(name)}\s*=(.*)$", line)
+        m = re.match(rf"^\s*(?:export\s+)?{re.escape(name)}\s*=(.*)$", line.rstrip("\n"))
         if m:
-            v = m.group(1).strip()
-            if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
-                v = v[1:-1]
-            found = v
+            found = _parse(m.group(1))
     return found
 
 
