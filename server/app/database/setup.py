@@ -19,6 +19,7 @@ from database.connection import get_conn
 from database.places.table import table as places_table
 from database.schema_version.table import table as schema_version_table
 from database.periods.table import table as periods_table
+from database.periods.accessor import sync_travel_start_from_settings
 from database.cellular.table import table as cellular_table, CellularRecord
 from database.exchange.table import table as fx_table
 from database.location.table import table as location_table, LocationRecord
@@ -125,6 +126,7 @@ def init_db() -> None:
     noise_table.init_clean_view()
     known_places_table.init_cleaned_view()
     daily_summary_table.init_complete_view()
+    sync_travel_start_from_settings()        # the setting is still the editable source of the start
     periods_table.backfill_daily_summary()   # derived column; only fills NULLs
 
     log_config_summary()

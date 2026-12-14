@@ -18,7 +18,7 @@ from scheduled_tasks.daily_summary.base import DATE_CONTEXT_COLUMNS, get_date_co
 @pytest.fixture(autouse=True)
 def db(tmp_path):
     with patch("database.connection.DB_FILE", tmp_path / "t.db"), \
-         patch("config.general.TRAVEL_START_DATE", datetime(2026, 6, 11)):
+         patch("config.general.COUNTRY_DEPARTURE_DATES", {"UK": datetime(2026, 6, 11)}):
         yield
 
 

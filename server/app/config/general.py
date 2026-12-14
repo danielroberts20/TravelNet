@@ -159,19 +159,29 @@ COUNTRY_DEPARTURE_DATES = editable("COUNTRY_DEPARTURE_DATES", "Dates", group="Tr
     "USA": datetime(year=2026, month=9, day=2)
 })
 
-# Derived from COUNTRY_DEPARTURE_DATES["UK"]; re-synced by _refresh_derived() after
-# a runtime override. Consumed by data-filter logic (Trevor, public stats, etc.).
-TRAVEL_START_DATE = COUNTRY_DEPARTURE_DATES.get("UK")
-TRAVEL_START_DATE_TIMESTAMP = int(TRAVEL_START_DATE.timestamp())
+# TRAVEL_START_DATE and TRAVEL_START_DATE_TIMESTAMP are not stored here: they are read through the
+# periods accessor (database/periods/accessor.py), which returns the start of the current travel period.
+# COUNTRY_DEPARTURE_DATES["UK"] stays the editable source of the first trip's start until the travel.yml
+# split (see plans/LONG_TERM_AUDIT.md); the accessor's sync keeps the seeded period equal to it.
+# Consumed by data-filter logic (journal days, photo cursor, pruning guard). Tests may still patch them.
+def __getattr__(name):
+    if name in ("TRAVEL_START_DATE", "TRAVEL_START_DATE_TIMESTAMP"):
+        from database.periods.accessor import travel_start_datetime  # lazy: database.* imports this module
+        start = travel_start_datetime()
+        if start is None:
+            raise AttributeError(f"{name}: no travel period and COUNTRY_DEPARTURE_DATES has no 'UK' date")
+        return start if name == "TRAVEL_START_DATE" else int(start.timestamp())
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _refresh_derived():
-    """Recompute constants derived from editable values. Called by load_overrides() after patching."""
-    import config.general as _m
-    uk_date = _m.COUNTRY_DEPARTURE_DATES.get("UK")
-    if isinstance(uk_date, datetime):
-        _m.TRAVEL_START_DATE = uk_date
-        _m.TRAVEL_START_DATE_TIMESTAMP = int(uk_date.timestamp())
+    """Called by load_overrides() after patching editables. Keeps the Travel period's start equal to the
+    COUNTRY_DEPARTURE_DATES setting. Best effort: the table may not exist yet on a first start."""
+    try:
+        from database.periods.accessor import sync_travel_start_from_settings
+        sync_travel_start_from_settings()
+    except Exception as e:  # noqa: BLE001 - never block startup on a derived value
+        print(f"[config] Could not sync the Travel period start: {e}")
 
 
 # ---------------------------------------------------------------------------
