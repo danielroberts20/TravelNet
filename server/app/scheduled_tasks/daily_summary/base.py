@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 import sqlite3
 
 from database.connection import get_conn
+from database.periods.table import period_id_for
 
 
 # ---------------------------------------------------------------------------
@@ -143,13 +144,14 @@ def get_date_context(conn, local_date: str) -> dict:
         "utc_offset": utc_offset,
         "utc_start":  local_midnight.astimezone(dt_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "utc_end":    next_midnight .astimezone(dt_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "period_id":  period_id_for(conn, local_date),
     }
 
 
 # Date context columns — always (re)written by any subflow to keep them
 # consistent, since they're cheap to derive and don't belong to any domain.
 DATE_CONTEXT_COLUMNS = frozenset({
-    "date", "timezone", "utc_offset", "utc_start", "utc_end",
+    "date", "timezone", "utc_offset", "utc_start", "utc_end", "period_id",
 })
 
 

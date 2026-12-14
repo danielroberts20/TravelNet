@@ -17,6 +17,8 @@ from models.telemetry import Log
 
 from database.connection import get_conn
 from database.places.table import table as places_table
+from database.schema_version.table import table as schema_version_table
+from database.periods.table import table as periods_table
 from database.cellular.table import table as cellular_table, CellularRecord
 from database.exchange.table import table as fx_table
 from database.location.table import table as location_table, LocationRecord
@@ -62,6 +64,7 @@ from database.cost_of_living.table import table as cost_of_living_table
 
 TABLE_REGISTRY: list[BaseTable] = [
     places_table,           # Must be first — FK target for all place_id columns
+    schema_version_table,   # schema ledger
     cellular_table,
     fx_table,
     location_table,         # location_shortcuts
@@ -102,6 +105,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     power_table,
     photo_table,
     photo_files_table,      # photo_files (FK → photo_metadata)
+    periods_table,          # before daily_summary: period_id is backfilled from it
     daily_summary_table,
     cost_of_living_table,
 ]
@@ -121,6 +125,7 @@ def init_db() -> None:
     noise_table.init_clean_view()
     known_places_table.init_cleaned_view()
     daily_summary_table.init_complete_view()
+    periods_table.backfill_daily_summary()   # derived column; only fills NULLs
 
     log_config_summary()
 

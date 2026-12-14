@@ -30,6 +30,7 @@ class DailySummaryRecord:
     utc_start:  Optional[str] = None
     utc_end:    Optional[str] = None
     day_label:  Optional[str] = None
+    period_id:  Optional[int] = None   # derived: see database/periods
 
     # Location
     movement_entropy: Optional[float] = None
@@ -260,7 +261,17 @@ class DailySummaryTable(BaseTable[DailySummaryRecord]):
             except Exception:
                 pass  # Column already exists
             self._init_journal_columns(conn)
-    
+            self._init_period_column(conn)
+
+    def _init_period_column(self, conn) -> None:
+        """period_id: derived from the periods table, rebuildable (database/periods)."""
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(daily_summary)")}
+        if "period_id" not in cols:
+            conn.execute("ALTER TABLE daily_summary ADD COLUMN period_id INTEGER REFERENCES periods(id)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_daily_summary_period ON daily_summary(period_id)"
+        )
+
     def _init_journal_columns(self, conn) -> None:
         """Journal columns (owned by scheduled_tasks.daily_summary.journal)."""
         for ddl in (
