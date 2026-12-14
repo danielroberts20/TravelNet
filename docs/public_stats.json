@@ -1,6 +1,6 @@
 {
   "status": "travelling",
-  "days_travelling": 185,
+  "days_travelling": 186,
   "countries_visited": 2,
   "stopover_countries": 1,
   "total_countries": 3,
@@ -10,9 +10,9 @@
     "emoji": "🇦🇺",
     "stopover": false
   },
-  "gps_points": 661082,
-  "health_records": 117029,
+  "gps_points": 664657,
+  "health_records": 117598,
   "transactions": 1203,
-  "last_synced": "2026-12-13T19:54:29Z",
-  "generated_at": "2026-12-13T20:00:17Z"
+  "last_synced": "2026-12-14T19:30:11Z",
+  "generated_at": "2026-12-14T20:00:16Z"
 }
