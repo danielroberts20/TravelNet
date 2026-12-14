@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field  # type: ignore
 import config.general as cfg
 from auth import require_upload_token
 from database.connection import get_conn
+from database.periods.accessor import first_period_start
 from database.journal import locks, manage
 from database.journal.enrich import latest_timezone
 from database.journal.sync import push_entry_ids, reconcile_all
@@ -43,7 +44,9 @@ def _parse_day(day: str) -> date:
 def get_days(mode: str = Query("gaps", pattern="^(gaps|all)$")):
     with get_conn(read_only=True) as conn:
         today = datetime.now(timezone.utc).astimezone(latest_timezone(conn)).date()
-        days = manage.list_days(conn, mode, today, cfg.TRAVEL_START_DATE.date(), cfg.JOURNAL_RETRO_COUNT_DAYS)
+        record_start = first_period_start(conn)     # the first period's start: the record, not just the current trip
+        days = [] if record_start is None else manage.list_days(
+            conn, mode, today, record_start.date(), cfg.JOURNAL_RETRO_COUNT_DAYS)
     return {"mode": mode, "count": len(days), "days": days}
 
 

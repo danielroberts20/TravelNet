@@ -38,6 +38,8 @@ class Period:
     home_country: Optional[str]
     home_timezone: Optional[str]
     capture_mode: str
+    journal_cadence: str = "daily"
+    journal_retro_days: Optional[int] = None
 
     @property
     def start(self) -> date:
@@ -66,7 +68,8 @@ def _fallback_periods() -> list[Period]:
 
 def _rows(conn: sqlite3.Connection) -> list[Period]:
     cur = conn.execute("""
-        SELECT id, name, kind, start_date, end_date, home_country, home_timezone, capture_mode
+        SELECT id, name, kind, start_date, end_date, home_country, home_timezone, capture_mode,
+               journal_cadence, journal_retro_days
         FROM periods ORDER BY start_date, id
     """)
     return [Period(*tuple(r)) for r in cur.fetchall()]
@@ -122,6 +125,16 @@ def travel_start_datetime(conn: Optional[sqlite3.Connection] = None) -> Optional
     """Start of the current travel period as a naive midnight datetime: the value TRAVEL_START_DATE has always had."""
     p = get_current_period(conn, kind="travel")
     return datetime(p.start.year, p.start.month, p.start.day) if p else None
+
+
+def first_period_start(conn: Optional[sqlite3.Connection] = None) -> Optional[datetime]:
+    """Start of the earliest period as a naive midnight datetime: where the record begins. The pruning guard and the
+    journal day list use it, so a later trip never shortens what they protect or show."""
+    periods = list_periods(conn)
+    if not periods:
+        return None
+    s = min(p.start for p in periods)
+    return datetime(s.year, s.month, s.day)
 
 
 def sync_travel_start_from_settings(conn: Optional[sqlite3.Connection] = None) -> bool:

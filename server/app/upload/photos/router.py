@@ -12,6 +12,7 @@ import time
 from typing import Optional
 import config.general as cfg
 from database.connection import get_conn
+from database.periods.accessor import get_current_period
 from database.photos.files import PhotoFileRecord, insert_file
 from ml.photos.trevor_sync import reconcile_after_change
 from database.photos.table import table as photos_table, PhotoMetadataRecord
@@ -283,12 +284,20 @@ FIRST_RUN_LOOKBACK = timedelta(days=60)      # before the trip start, when nothi
 _TS = "%Y-%m-%dT%H:%M:%SZ"
 
 
+def _period_start() -> datetime:
+    """Start of the current period (the trip, today) as UTC midnight."""
+    p = get_current_period()
+    if p is None:
+        raise HTTPException(status_code=503, detail="no period is configured")
+    return datetime(p.start.year, p.start.month, p.start.day, tzinfo=timezone.utc)
+
+
 def _parse_start(start: Optional[str]) -> Optional[datetime]:
-    """`start` for the cursor: 'trip' (TRAVEL_START_DATE), a date (UTC midnight) or an ISO datetime."""
+    """`start` for the cursor: 'trip' or 'period' (the current period's start), a date (UTC midnight) or an ISO datetime."""
     if not isinstance(start, str) or not start:      # also guards internal callers that leave a FastAPI default
         return None
-    if start.strip().lower() == "trip":
-        return cfg.TRAVEL_START_DATE.replace(tzinfo=timezone.utc)
+    if start.strip().lower() in ("trip", "period"):
+        return _period_start()
     try:
         dt = datetime.fromisoformat(start.strip().replace("Z", "+00:00"))
     except ValueError:
@@ -298,7 +307,7 @@ def _parse_start(start: Optional[str]) -> Optional[datetime]:
 
 @router.get("/cursor", dependencies=[Depends(require_phone_token)])
 def photos_cursor(kind: str = Query("metadata", pattern="^(metadata|files)$"),
-                  start: Optional[str] = Query(None, description="Never resume earlier than this: 'trip' (the trip start), a date or an ISO datetime"),
+                  start: Optional[str] = Query(None, description="Never resume earlier than this: 'trip' or 'period' (the current period's start), a date or an ISO datetime"),
                   from_: Optional[str] = Query(None, alias="from", description="Repair: resume EXACTLY here, overriding the cursor and `start`")):
     """Where the Photos shortcut should resume.
 
@@ -318,7 +327,7 @@ def photos_cursor(kind: str = Query("metadata", pattern="^(metadata|files)$"),
         newest = min(datetime.strptime(row["newest"], _TS).replace(tzinfo=timezone.utc), now)   # ignore future-dated photos
         since = newest - (CURSOR_OVERLAP if now - newest <= CATCHUP_AFTER else CATCHUP_OVERLAP)
     else:
-        since = cfg.TRAVEL_START_DATE.replace(tzinfo=timezone.utc) - FIRST_RUN_LOOKBACK
+        since = _period_start() - FIRST_RUN_LOOKBACK
     floor = _parse_start(start)
     if floor is not None and floor > since:
         since = floor

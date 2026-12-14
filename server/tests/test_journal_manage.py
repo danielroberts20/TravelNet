@@ -233,7 +233,7 @@ def client(get_conn):
     app.dependency_overrides[require_upload_token] = lambda: None
     with patch.object(manage_routes, "get_conn", get_conn), patch.object(manage_routes, "push_entry_ids") as push, \
          patch.object(manage_routes, "_after_delete") as after, patch.object(manage_routes, "reconcile_all") as rec, \
-         patch.object(cfg, "TRAVEL_START_DATE", datetime(2026, 6, 11)):
+         patch.object(manage_routes, "first_period_start", return_value=datetime(2026, 6, 11)):
         c = TestClient(app); c.get_conn, c.push, c.after, c.rec = get_conn, push, after, rec
         yield c
 

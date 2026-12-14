@@ -17,7 +17,7 @@ UPLOAD = {"Authorization": "Bearer upload-token"}
 
 @pytest.fixture(autouse=True)
 def trip_start():
-    with patch("config.general.TRAVEL_START_DATE", START):
+    with patch("database.pruning.first_period_start", return_value=START):
         yield
 
 
