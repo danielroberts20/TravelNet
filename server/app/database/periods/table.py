@@ -6,8 +6,8 @@ at home). It is the join key for per-phase journal rules, baselines and models.
 
 Step 1 of the long-term refactor (plans/LONG_TERM_AUDIT.md) only adds the table,
 seeds one `travel` period from today's settings, and fills the derived
-`daily_summary.period_id`. Nothing else reads it yet: TRAVEL_START_DATE and
-COUNTRY_DEPARTURE_DATES remain the source of truth until later steps.
+`daily_summary.period_id`. Reads go through `accessor.py` (step 2); COUNTRY_DEPARTURE_DATES stays
+the editable source of the first start until step 6.
 
 `daily_summary.period_id` is derived and rebuildable: `backfill_daily_summary()`
 sets it from the period dates wherever it is NULL.
@@ -22,6 +22,7 @@ from database.connection import get_conn
 
 HOME_DEFAULT_TIMEZONE = "Europe/London"
 HOME_DEFAULT_COUNTRY = "GB"
+SEED_PERIOD_NAME = "Travel"   # accessor.py syncs this period's start from COUNTRY_DEPARTURE_DATES
 
 
 @dataclass
@@ -65,9 +66,9 @@ class PeriodsTable(BaseTable[PeriodRecord]):
     def _seed_record() -> PeriodRecord:
         """The one period that exists today, from the current settings."""
         return PeriodRecord(
-            name="Travel",
+            name=SEED_PERIOD_NAME,
             kind="travel",
-            start_date=general.TRAVEL_START_DATE.date().isoformat(),
+            start_date=general.COUNTRY_DEPARTURE_DATES["UK"].date().isoformat(),
             home_country=HOME_DEFAULT_COUNTRY,
             home_timezone=HOME_DEFAULT_TIMEZONE,
             capture_mode="full",
