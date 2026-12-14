@@ -63,7 +63,7 @@ def test_cursor_advances_with_uploads_whatever_the_phone_holds(client):
 
 
 def test_empty_table_falls_back_to_before_the_trip_start(client):
-    with patch.object(cfg, "TRAVEL_START_DATE", datetime(2026, 6, 11)):
+    with patch("upload.photos.router._period_start", return_value=datetime(2026, 6, 11, tzinfo=timezone.utc)):
         r = client.get("/upload/photos/cursor").json()
     assert r["since"] == "2026-04-12T00:00:00Z" and r["stored"] == 0 and r["newest_taken_at"] is None
 

@@ -14,6 +14,8 @@ from typing import Optional
 
 from database.journal import locks
 from database.journal.coverage import counted_days
+from database.journal.rules import rule_for
+from database.periods.accessor import list_periods
 from scheduled_tasks.daily_summary.base import get_date_context
 
 CARD_COLUMNS = (
@@ -99,7 +101,8 @@ def list_days(conn, mode: str, today: date, trip_start: date, retro_count_days: 
     end = today - timedelta(days=1)
     if end < trip_start:
         return []
-    counted = counted_days(conn, trip_start, end, retro_count_days)
+    periods = list_periods(conn)
+    counted = counted_days(conn, trip_start, end, retro_count_days, periods)
 
     cols = ", ".join(CARD_COLUMNS)
     summaries = {r["date"]: r for r in conn.execute(
@@ -127,7 +130,10 @@ def list_days(conn, mode: str, today: date, trip_start: date, retro_count_days: 
     d = end
     while d >= trip_start:
         iso = d.isoformat()
-        if mode == "all" or d not in counted:
+        rule = rule_for(periods, d, retro_count_days)
+        # 'off' periods expect nothing; a weekly period's week is not missed until it is over
+        expected = rule.cadence == "daily" or (rule.cadence == "weekly" and d - timedelta(days=d.weekday()) + timedelta(days=6) < today)
+        if mode == "all" or (d not in counted and expected):
             card = {k: summaries[iso][k] for k in CARD_COLUMNS} if iso in summaries else {"date": iso}
             card["date"] = iso
             card["counted"] = d in counted

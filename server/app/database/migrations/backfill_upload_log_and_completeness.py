@@ -194,15 +194,15 @@ def main() -> None:
         "--apply", action="store_true",
         help="Write changes. Without this flag, everything runs but is rolled back (dry-run).",
     )
-    parser.add_argument("--start-date", default=None, help="YYYY-MM-DD, defaults to TRAVEL_START_DATE")
+    parser.add_argument("--start-date", default=None, help="YYYY-MM-DD, defaults to the start of the first period")
     parser.add_argument("--end-date", default=None, help="YYYY-MM-DD, defaults to today")
     args = parser.parse_args()
 
     if args.start_date:
         start = date.fromisoformat(args.start_date)
     else:
-        from config.general import TRAVEL_START_DATE
-        start = TRAVEL_START_DATE.date()
+        from database.periods.accessor import first_period_start
+        start = first_period_start().date()
     end = date.fromisoformat(args.end_date) if args.end_date else date.today()
 
     conn = sqlite3.connect(args.db)

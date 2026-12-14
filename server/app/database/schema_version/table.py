@@ -8,17 +8,21 @@ This is only the ledger. The tables still create themselves with
 pattern is a later step (see plans/LONG_TERM_DATA_MODEL.md). Recording the
 version now means a rebuilt database and production can be compared.
 
-Bump CURRENT_SCHEMA_VERSION and SCHEMA_VERSION_NOTE whenever a change adds or
-alters a table. init() records the current version once, so a restart never
-adds duplicate rows.
+Add a SCHEMA_HISTORY entry whenever a change adds or alters a table. init()
+records missing versions once, so a restart never adds duplicate rows.
 """
 from dataclasses import dataclass
 
 from database.base import BaseTable
 from database.connection import get_conn
 
-CURRENT_SCHEMA_VERSION = 1
-SCHEMA_VERSION_NOTE = "Baseline ledger; adds periods and daily_summary.period_id"
+# Every step so far. init() records any that are missing, so a rebuilt database lists the same history as production.
+SCHEMA_HISTORY = {
+    1: "Baseline ledger; adds periods and daily_summary.period_id",
+    2: "periods gain journal_cadence and journal_retro_days (per-period journal rules)",
+}
+CURRENT_SCHEMA_VERSION = max(SCHEMA_HISTORY)
+SCHEMA_VERSION_NOTE = SCHEMA_HISTORY[CURRENT_SCHEMA_VERSION]
 
 
 @dataclass
@@ -39,7 +43,8 @@ class SchemaVersionTable(BaseTable[SchemaVersionRecord]):
                     note        TEXT
                 )
             """)
-        self.insert(SchemaVersionRecord(CURRENT_SCHEMA_VERSION, SCHEMA_VERSION_NOTE))
+        for version, note in SCHEMA_HISTORY.items():
+            self.insert(SchemaVersionRecord(version, note))
 
     def insert(self, record: SchemaVersionRecord) -> None:
         """Record a version. A version that is already recorded is left alone."""

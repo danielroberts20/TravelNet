@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Optional
 
 from config.general import DB_FILE
+from database.periods.accessor import first_period_start
 
 logger = logging.getLogger(__name__)
 
@@ -468,14 +469,14 @@ def validate_cutoff(cutoff: str | datetime, tables: Optional[list[str]] = None) 
     Never in the future (that would delete everything), and trip-data tables may only be pruned from before
     the trip started. Log tables are exempt from the second rule.
     """
-    import config.general as general   # read at call time: the departure date can be overridden at runtime
-
     when = cutoff if isinstance(cutoff, datetime) else datetime.fromisoformat(str(cutoff).replace("Z", "+00:00"))
     if when.tzinfo is None:
         when = when.replace(tzinfo=timezone.utc)
     if when > datetime.now(timezone.utc):
         raise ValueError("The cutoff is in the future; that would delete every row in the selected tables.")
-    start = general.TRAVEL_START_DATE
+    start = first_period_start()       # the earliest period, so a later trip never loosens the guard
+    if start is None:
+        raise ValueError("No period start is known, so trip data cannot be pruned safely.")
     if start.tzinfo is None:
         start = start.replace(tzinfo=timezone.utc)
     trip_tables = sorted(t for t in (tables or default_prune_tables()) if t not in LOG_TABLES)

@@ -34,6 +34,8 @@ class PeriodRecord:
     home_country: Optional[str] = None
     home_timezone: Optional[str] = None
     capture_mode: str = "full"
+    journal_cadence: str = "daily"            # 'daily' | 'weekly' | 'off'
+    journal_retro_days: Optional[int] = None   # None: use JOURNAL_RETRO_COUNT_DAYS
 
 
 class PeriodsTable(BaseTable[PeriodRecord]):
@@ -50,11 +52,20 @@ class PeriodsTable(BaseTable[PeriodRecord]):
                     home_country   TEXT,
                     home_timezone  TEXT,
                     capture_mode   TEXT NOT NULL DEFAULT 'full',
+                    journal_cadence    TEXT NOT NULL DEFAULT 'daily'
+                        CHECK (journal_cadence IN ('daily', 'weekly', 'off')),
+                    journal_retro_days INTEGER,
                     created_at     TEXT NOT NULL
                         DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
                     UNIQUE (name, start_date)
                 )
             """)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(periods)")}
+            if "journal_cadence" not in cols:    # tables made by step 1
+                conn.execute("ALTER TABLE periods ADD COLUMN journal_cadence TEXT NOT NULL DEFAULT 'daily' "
+                             "CHECK (journal_cadence IN ('daily', 'weekly', 'off'))")
+            if "journal_retro_days" not in cols:
+                conn.execute("ALTER TABLE periods ADD COLUMN journal_retro_days INTEGER")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_periods_start ON periods(start_date)"
             )
@@ -79,10 +90,12 @@ class PeriodsTable(BaseTable[PeriodRecord]):
         with get_conn() as conn:
             conn.execute("""
                 INSERT OR IGNORE INTO periods
-                    (name, kind, start_date, end_date, home_country, home_timezone, capture_mode)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (name, kind, start_date, end_date, home_country, home_timezone, capture_mode,
+                     journal_cadence, journal_retro_days)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (record.name, record.kind, record.start_date, record.end_date,
-                  record.home_country, record.home_timezone, record.capture_mode))
+                  record.home_country, record.home_timezone, record.capture_mode,
+                  record.journal_cadence, record.journal_retro_days))
             row = conn.execute(
                 "SELECT id FROM periods WHERE name = ? AND start_date = ?",
                 (record.name, record.start_date),
@@ -113,8 +126,7 @@ def period_id_for(conn: sqlite3.Connection, local_date: str) -> Optional[int]:
     """Id of the period that contains `local_date` (YYYY-MM-DD), or None.
 
     Takes a connection so it can run inside the daily-summary transaction. The
-    full accessor (current period, period for a date, wrapping TRAVEL_START_DATE)
-    is step 2.
+    general lookups (current period, the start dates) are in accessor.py.
     """
     try:
         row = conn.execute("""

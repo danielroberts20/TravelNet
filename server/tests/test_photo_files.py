@@ -246,7 +246,7 @@ def test_start_floor_skips_ahead_but_never_goes_backwards(client):
 
 
 def test_start_trip_means_the_trip_start_date_and_applies_to_an_empty_table(client):
-    with patch.object(cfg, "TRAVEL_START_DATE", datetime(2026, 6, 11)):
+    with patch("upload.photos.router._period_start", return_value=datetime(2026, 6, 11, tzinfo=timezone.utc)):
         files = client.get("/upload/photos/cursor?kind=files&start=trip").json()
     assert files["since"] == "2026-06-11T00:00:00Z" and files["stored"] == 0      # beats the 60-day-earlier fallback
 
@@ -254,7 +254,7 @@ def test_start_trip_means_the_trip_start_date_and_applies_to_an_empty_table(clie
 def test_start_skips_pre_trip_files_that_were_already_uploaded(client):
     up(client, make_jpeg(exif=False), file_path="/old.jpg", date_created="2026-04-13T10:00:00+10:00")   # pre-trip, with an image
     assert client.get("/upload/photos/cursor?kind=files").json()["newest_taken_at"] == "2026-04-13T00:00:00Z"
-    with patch.object(cfg, "TRAVEL_START_DATE", datetime(2026, 6, 11)):
+    with patch("upload.photos.router._period_start", return_value=datetime(2026, 6, 11, tzinfo=timezone.utc)):
         since = client.get("/upload/photos/cursor?kind=files&start=trip").json()["since"]
     assert since == "2026-06-11T00:00:00Z"        # not April: the backfill resumes at the trip, whatever was uploaded before
 

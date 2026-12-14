@@ -42,7 +42,7 @@ load_overrides()
 import config.general as cfg
 from database.connection import get_conn
 from database.journal import timing
-from database.journal.coverage import covered_today, entry_saved_since, missed_streak
+from database.journal.coverage import cadence_for, covered_today, entry_saved_since, missed_streak
 from notifications import journal_notification, notify_on_completion, log_on_success, record_flow_result
 
 NOTIFY_DEPLOYMENT_NAME = "Send Journal Reminder"
@@ -109,6 +109,9 @@ def plan_reminder(conn, now_utc: datetime) -> dict:
     mode, streak = current_mode(conn, today)
     base = {"mode": mode, "streak": streak}
 
+    cadence = cadence_for(conn, today, cfg.JOURNAL_RETRO_COUNT_DAYS)
+    if cadence != "daily":     # a weekly (home) or off period has no daily nudges; the weekly nudge comes later
+        return {**base, "action": "none", "reason": f"the current period's journal cadence is {cadence}"}
     if nudged_since(conn, midnight_utc):
         return {**base, "action": "none", "reason": "already nudged today"}
     if pending_schedule(conn, mode, now_utc):
@@ -156,6 +159,8 @@ def should_send(conn, mode: str, planned_created_at: str, now_utc: datetime) -> 
 
     if nudged_since(conn, midnight_utc):
         return False, "already nudged today"
+    if cadence_for(conn, now_local.date(), cfg.JOURNAL_RETRO_COUNT_DAYS) != "daily":
+        return False, "the current period no longer asks for daily entries"
     if entry_saved_since(conn, planned_created_at):
         return False, "an entry was saved since this was scheduled"
     now_mode, _ = current_mode(conn, now_local.date())

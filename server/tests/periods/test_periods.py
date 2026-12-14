@@ -9,7 +9,7 @@ import pytest
 
 from database.connection import get_conn
 from database.periods.table import PeriodRecord, PeriodsTable, period_id_for
-from database.schema_version.table import CURRENT_SCHEMA_VERSION, SchemaVersionTable
+from database.schema_version.table import CURRENT_SCHEMA_VERSION, SCHEMA_HISTORY, SchemaVersionTable
 from database.summary.table import DailySummaryTable
 from database.transition.timezone.table import table as tz_table
 from scheduled_tasks.daily_summary.base import DATE_CONTEXT_COLUMNS, get_date_context
@@ -71,13 +71,21 @@ class TestSeed:
 
 
 class TestSchemaVersion:
-    def test_records_current_version_once(self):
+    def test_records_the_whole_history_once(self):
         t = SchemaVersionTable()
         t.init()
         t.init()
         with get_conn() as conn:
-            rows = conn.execute("SELECT version FROM schema_version").fetchall()
-        assert [r["version"] for r in rows] == [CURRENT_SCHEMA_VERSION]
+            rows = conn.execute("SELECT version FROM schema_version ORDER BY version").fetchall()
+        assert [r["version"] for r in rows] == sorted(SCHEMA_HISTORY)
+        assert t.current() == CURRENT_SCHEMA_VERSION
+
+    def test_an_older_ledger_gains_only_the_missing_versions(self):
+        t = SchemaVersionTable()
+        t.init()
+        with get_conn() as conn:
+            conn.execute("DELETE FROM schema_version WHERE version = ?", (CURRENT_SCHEMA_VERSION,))
+        t.init()
         assert t.current() == CURRENT_SCHEMA_VERSION
 
 
