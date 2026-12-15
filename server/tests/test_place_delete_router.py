@@ -98,3 +98,15 @@ def test_restore(env):
     _delete(client)
     assert client.post("/upload/places/1/restore").json() == {"status": "restored", "id": 1}
     assert len(client.get("/upload/places/list").json()["places"]) == 1
+
+
+def test_list_reports_sub_place_counts(env):
+    client, conn = env
+    conn.execute("""INSERT INTO sub_places (known_place_id, name, latitude, longitude, created_at)
+                    VALUES (1, 'with coords', 1.0, 2.0, '2026-08-22T01:30:01Z')""")
+    conn.execute("""INSERT INTO sub_places (known_place_id, name, created_at, archived_at)
+                    VALUES (1, 'archived', '2026-08-22T01:30:01Z', '2026-08-23T00:00:00Z')""")
+    conn.commit()
+    p = client.get("/upload/places/list").json()["places"][0]
+    assert p["sub_place_count"] == 2          # 'x' (no coords) and 'with coords'; archived is not counted
+    assert p["sub_places_missing_coords"] == 1
