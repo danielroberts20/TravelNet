@@ -170,13 +170,20 @@ def list_places():
             SELECT
                 kp.id, kp.label, kp.notes, kp.latitude, kp.longitude,
                 kp.first_seen, kp.last_visited, kp.visit_count, kp.total_time_mins, kp.radius_m,
-                p.display_name, p.geocoded_at, p.timezone
+                p.display_name, p.geocoded_at, p.timezone,
+                (SELECT COUNT(*) FROM sub_places sp
+                  WHERE sp.known_place_id = kp.id AND sp.archived_at IS NULL) AS sub_place_count,
+                (SELECT COUNT(*) FROM sub_places sp
+                  WHERE sp.known_place_id = kp.id AND sp.archived_at IS NULL
+                    AND (sp.latitude IS NULL OR sp.longitude IS NULL)) AS sub_places_missing_coords
             FROM known_places kp
             LEFT JOIN places p ON p.id = kp.place_id
             WHERE kp.deleted_at IS NULL
             ORDER BY kp.last_visited DESC, kp.first_seen DESC
         """).fetchall()
-    return {"places": [_place_row_to_dict(r) for r in rows]}
+    return {"places": [{**_place_row_to_dict(r),
+                        "sub_place_count": r["sub_place_count"],
+                        "sub_places_missing_coords": r["sub_places_missing_coords"]} for r in rows]}
 
 
 @router.post("/add-current", dependencies=[Depends(require_upload_token)])
