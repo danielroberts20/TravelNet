@@ -18,7 +18,7 @@ from models.telemetry import Log
 from database.connection import get_conn
 from database.places.table import table as places_table
 from database.schema_version.table import table as schema_version_table
-from database.periods.table import table as periods_table
+from database.periods.table import HOME_DEFAULT_TIMEZONE, table as periods_table
 from database.periods.accessor import sync_travel_start_from_settings
 from database.cellular.table import table as cellular_table, CellularRecord
 from database.exchange.table import table as fx_table
@@ -137,8 +137,8 @@ def init_db() -> None:
             conn.execute("""
                 INSERT INTO transition_timezone
                     (transitioned_at, from_tz, to_tz, from_offset, to_offset)
-                VALUES ('2020-01-01T00:00:00Z', NULL, 'Europe/London', NULL, '+00:00')
-            """)
+                VALUES ('2020-01-01T00:00:00Z', NULL, ?, NULL, '+00:00')
+            """, (HOME_DEFAULT_TIMEZONE,))
 
 
 def insert_log(log: Log) -> None:

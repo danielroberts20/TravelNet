@@ -107,7 +107,7 @@ ABBREV_TO_IANA: dict[str, str] = {
     "NZDT": "Pacific/Auckland",     # New Zealand Daylight UTC+13
 }
 
-PI_TIMEZONE = "Europe/London"
+# The Pi lives at home: its clock follows the home timezone of the current period (periods table), Europe/London by default.
 
 
 # ---------------------------------------------------------------------------
@@ -152,7 +152,8 @@ def resolve_timezone(tz_str: str) -> tuple[str, int]:
 
 def get_pi_utc_offset_minutes() -> int:
     """Return the Pi's current UTC offset in minutes (accounts for BST/GMT automatically)."""
-    zi = ZoneInfo(PI_TIMEZONE)
+    from database.periods.accessor import home_timezone
+    zi = ZoneInfo(home_timezone())
     return int(datetime.now(zi).utcoffset().total_seconds() / 60)
 
 

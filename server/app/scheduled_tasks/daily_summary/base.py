@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 import sqlite3
 
 from database.connection import get_conn
+from database.periods.accessor import home_timezone
 from database.periods.table import period_id_for
 
 
@@ -123,17 +124,15 @@ def get_date_context(conn, local_date: str) -> dict:
         tz_name    = row["to_tz"]
         utc_offset = row["to_offset"]
     else:
-        # No transition recorded yet — infer from system timezone.
-        # Pre-departure the Pi is in London, so this is correct.
-        # Post-departure, transition_timezone will always have a row.
-        import zoneinfo
-        system_tz = datetime.now().astimezone().tzinfo
-        # Use a known default rather than relying on system tzinfo name
-        tz_name    = "Europe/London"
-        utc_offset = datetime.now(ZoneInfo("Europe/London")).strftime("%z")
-        utc_offset = f"{utc_offset[:3]}:{utc_offset[3:]}"
-    
+        # No transition recorded yet: the day is at home, so use the home timezone of the period it falls in
+        # (Europe/London when no period says otherwise). The offset is the one in force on that day.
+        tz_name    = home_timezone(conn, day=local_date)
+        utc_offset = None
+
     tz = ZoneInfo(tz_name)
+    if utc_offset is None:
+        off = datetime.strptime(local_date, "%Y-%m-%d").replace(tzinfo=tz).strftime("%z")
+        utc_offset = f"{off[:3]}:{off[3:]}"
 
     local_midnight = datetime.strptime(local_date, "%Y-%m-%d").replace(tzinfo=tz)
     next_midnight  = local_midnight + timedelta(days=1)

@@ -19,10 +19,11 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from config import general
 from database.connection import get_conn
-from database.periods.table import SEED_PERIOD_NAME
+from database.periods.table import HOME_DEFAULT_TIMEZONE, SEED_PERIOD_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ def _fallback_periods() -> list[Period]:
     start = _setting_start()
     if start is None:
         return []
-    return [Period(None, SEED_PERIOD_NAME, "travel", start.isoformat(), None, "GB", "Europe/London", "full")]
+    return [Period(None, SEED_PERIOD_NAME, "travel", start.isoformat(), None, "GB", HOME_DEFAULT_TIMEZONE, "full")]
 
 
 def _rows(conn: sqlite3.Connection) -> list[Period]:
@@ -119,6 +120,39 @@ def get_current_period(conn: Optional[sqlite3.Connection] = None, kind: Optional
     if kind:
         periods = [p for p in periods if p.kind == kind]
     return _pick_current(periods, today or _today())
+
+
+HOME_MARKER = "home"   # a schedule pin of "home" means the home timezone of the current period
+
+
+def _valid_zone(name: Optional[str]) -> bool:
+    if not name:
+        return False
+    try:
+        ZoneInfo(name)
+        return True
+    except (ZoneInfoNotFoundError, ValueError):
+        return False
+
+
+def home_timezone(conn: Optional[sqlite3.Connection] = None, day: Optional[str] = None,
+                  today: Optional[str] = None) -> str:
+    """IANA home timezone: of the period containing `day` (YYYY-MM-DD), else of the current period.
+
+    Falls back to HOME_DEFAULT_TIMEZONE when there is no period, the period sets none, or the name is not a real zone.
+    Never raises (it runs inside schedule registration and the daily summary).
+    """
+    try:
+        p = period_for(day, conn) if day else get_current_period(conn, today=today)
+    except Exception:
+        p = None
+    tz = p.home_timezone if p else None
+    return tz if _valid_zone(tz) else HOME_DEFAULT_TIMEZONE
+
+
+def resolve_timezone(value: str) -> str:
+    """A schedule's pinned timezone: the marker "home" becomes the home timezone, any IANA name stays as it is."""
+    return home_timezone() if value == HOME_MARKER else value
 
 
 def travel_start_datetime(conn: Optional[sqlite3.Connection] = None) -> Optional[datetime]:

@@ -2,6 +2,7 @@ from prefect import serve
 from prefect.schedules import Cron
 
 from config.schedules import FIXED_TIMEZONES, SCHEDULE_CONFIGS
+from database.periods.accessor import resolve_timezone
 
 from scheduled_tasks.get_fx import get_fx_flow
 from scheduled_tasks.geocode_places import geocode_places_flow
@@ -63,7 +64,8 @@ def get_current_timezone() -> str:
                 return row[0]
     except Exception:
         pass
-    return "Europe/London"
+    from database.periods.accessor import home_timezone
+    return home_timezone()
 
 
 FLOW_REGISTRY = {
@@ -134,7 +136,7 @@ if __name__ == "__main__":
     deployments = [
         FLOW_REGISTRY[name].to_deployment(
             name=FLOW_REGISTRY[name].name,
-            schedule=Cron(cron, timezone=FIXED_TIMEZONES.get(name, current_tz)) if cron else None,
+            schedule=Cron(cron, timezone=resolve_timezone(FIXED_TIMEZONES[name]) if name in FIXED_TIMEZONES else current_tz) if cron else None,
             description=desc,
             tags=_deployment_tags(FLOW_REGISTRY[name]),
         )

@@ -341,12 +341,12 @@ def test_hide_and_delete_reconcile_trevor_and_delete_removes_descriptions():
 def test_describe_photos_is_weekly_in_uk_time_and_registered():
     from config.schedules import FIXED_TIMEZONES, SCHEDULE_CONFIGS
     assert SCHEDULE_CONFIGS["describe-photos"][0] == "5 10 * * 0"
-    assert FIXED_TIMEZONES == {"describe-photos": "Europe/London"}
+    assert FIXED_TIMEZONES == {"describe-photos": "home"}   # the marker: the home timezone of the current period
     assert SCHEDULE_CONFIGS["sync-photo-descriptions-to-trevor"][0] == "40 4 * * *"
     dep = (APP / "deployments.py").read_text()
     assert '"describe-photos":             describe_photos_flow' in dep
     assert '"sync-photo-descriptions-to-trevor": sync_photo_descriptions_flow' in dep
-    assert "FIXED_TIMEZONES.get(name, current_tz)" in dep
+    assert "resolve_timezone(FIXED_TIMEZONES[name]) if name in FIXED_TIMEZONES else current_tz" in dep
     upd = (APP / "scheduled_tasks" / "update_timezone.py").read_text()
     assert "if deployment.name in FIXED_TIMEZONES:" in upd
 
