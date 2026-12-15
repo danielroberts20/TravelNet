@@ -1,6 +1,6 @@
 """
 Describe photos for Trevor on the GPU PC.
-Scheduled: Sundays 10:05 UK time (pinned to Europe/London, see config/schedules.py FIXED_TIMEZONES), inside the PC's
+Scheduled: Sundays 10:05 UK time (pinned to the home timezone, see config/schedules.py FIXED_TIMEZONES), inside the PC's
 Windows active hours so an update restart does not cut a run short. Run by hand from Prefect for "describe now"
 (parameter redescribe=true re-describes photos written with an older prompt version).
 

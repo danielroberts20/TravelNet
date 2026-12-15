@@ -20,6 +20,14 @@ import ast
 import re
 from pathlib import Path
 
+
+def _resolve_pin(tz: str | None) -> str | None:
+    """The "home" pin shows as the home timezone of the current period; IANA names stay as written."""
+    if not tz:
+        return tz
+    from database.periods.accessor import resolve_timezone
+    return resolve_timezone(tz)
+
 _SKIP_CALLS = {
     "print", "len", "dict", "list", "str", "int", "float", "bool", "isinstance", "range", "sorted", "min", "max",
     "set", "tuple", "enumerate", "zip", "sum", "any", "all", "round", "abs", "repr", "getattr", "setattr", "hasattr",
@@ -192,7 +200,7 @@ class FlowReader:
             "module": mod.rel,
             "function": function,
             "schedule": schedule,
-            "fixed_timezone": fixed_tz,
+            "fixed_timezone": _resolve_pin(fixed_tz),
             "docstring": doc.strip(),
             "summary": summary,
             "parameters": self._parameters(fn),

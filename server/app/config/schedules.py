@@ -107,7 +107,8 @@ SCHEDULE_CONFIGS = {
 
 # Deployments whose schedule stays in a fixed timezone instead of following the trip's timezone. update_timezone.py
 # leaves these alone. describe-photos must run inside the GPU PC's Windows active hours (10:00 to 02:00 UK time), so
-# a Windows Update restart does not cut a run short.
+# a Windows Update restart does not cut a run short. The PC lives at home, so the pin is the marker "home": the home
+# timezone of the current period (database/periods/accessor.py resolve_timezone). Any IANA name is also allowed.
 FIXED_TIMEZONES = {
-    "describe-photos": "Europe/London",
+    "describe-photos": "home",
 }
