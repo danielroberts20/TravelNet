@@ -15,11 +15,12 @@ import subprocess
 from config.general import (
     DATABASE_BACKUP_DIR, FX_BACKUP_DIR, HEALTH_BACKUP_DIR,
     LOCATION_OVERLAND_BACKUP_DIR, LOCATION_SHORTCUTS_BACKUP_DIR,
-    COMMBANK_BACKUP_DIR, REVOLUT_BACKUP_DIR, STALE_DAYS, WISE_BACKUP_DIR, WORKOUT_BACKUP_DIR,
+    COMMBANK_BACKUP_DIR, REVOLUT_BACKUP_DIR, STALE_DAYS, STALE_DAYS_FX, STALE_DAYS_REVOLUT, STALE_DAYS_WISE,
+    WISE_BACKUP_DIR, WORKOUT_BACKUP_DIR,
 )
 
 
-def _backup_info(path) -> dict | None:
+def _backup_info(path, stale_days: float = STALE_DAYS) -> dict | None:
     """Return info dict for a single backup file, or None if it doesn't exist."""
     try:
         stat = path.stat()
@@ -28,13 +29,13 @@ def _backup_info(path) -> dict | None:
             "size_mb":     round(stat.st_size / (1024 * 1024), 2),
             "modified_ts": int(stat.st_mtime),
             "modified":    datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-            "stale":       (datetime.now(tz=timezone.utc).timestamp() - stat.st_mtime) > (STALE_DAYS * 86400),
+            "stale":       (datetime.now(tz=timezone.utc).timestamp() - stat.st_mtime) > (stale_days * 86400),
         }
     except Exception:
         return None
 
 
-def _latest_in_dir(directory, pattern="*", index: int = 0) -> dict | None:
+def _latest_in_dir(directory, pattern="*", index: int = 0, stale_days: float = STALE_DAYS) -> dict | None:
     """Return backup info for the most recently modified file matching pattern.
 
     index: Which file to return. Default is most recent file (0).
@@ -45,9 +46,9 @@ def _latest_in_dir(directory, pattern="*", index: int = 0) -> dict | None:
         if not files:
             return None
         try:
-            info = _backup_info(files[index])
+            info = _backup_info(files[index], stale_days)
         except IndexError:
-            info = _backup_info(files[-1])  # fall back to oldest if index out of range
+            info = _backup_info(files[-1], stale_days)  # fall back to oldest if index out of range
         if info:
             info["count"] = len(files)
         return info
@@ -66,8 +67,8 @@ def get_local_backups() -> dict:
             "shortcut": _latest_in_dir(LOCATION_SHORTCUTS_BACKUP_DIR, "*.csv"),
             "overland": _latest_in_dir(LOCATION_OVERLAND_BACKUP_DIR, "*.jsonl", index=1),
         },
-        "revolut":  _latest_in_dir(REVOLUT_BACKUP_DIR, "*.csv"),
-        "wise":     _latest_in_dir(WISE_BACKUP_DIR, "*.zip"),
+        "revolut":  _latest_in_dir(REVOLUT_BACKUP_DIR, "*.csv", stale_days=STALE_DAYS_REVOLUT),
+        "wise":     _latest_in_dir(WISE_BACKUP_DIR, "*.zip", stale_days=STALE_DAYS_WISE),
         "commbank": _latest_in_dir(COMMBANK_BACKUP_DIR, "*.pdf"),
     }
 

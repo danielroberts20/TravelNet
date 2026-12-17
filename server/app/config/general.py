@@ -83,6 +83,9 @@ if DATA_DIR.exists():
     JOURNAL_DIR.mkdir(parents=True, exist_ok=True)
 
 STALE_DAYS = editable("STALE_DAYS", "Number of days to consider a backup stale", group="Storage & Backups")(7)
+STALE_DAYS_REVOLUT = editable("STALE_DAYS_REVOLUT", "Days before the Revolut upload backup counts as stale (manual monthly export, so just over a month)", group="Storage & Backups")(35)
+STALE_DAYS_WISE = editable("STALE_DAYS_WISE", "Days before the Wise upload backup counts as stale (manual monthly export, so just over a month)", group="Storage & Backups")(35)
+STALE_DAYS_FX = editable("STALE_DAYS_FX", "Days before FX rates count as stale. The daily flow fetches today minus 2 days, so the newest date is naturally up to ~3.6 days old", group="Storage & Backups")(4)
 PAGE_SIZE = editable("PAGE_SIZE", "Number of records to fetch at a time", group="Storage & Backups")(2000)
 
 
