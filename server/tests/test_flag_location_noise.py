@@ -260,6 +260,14 @@ class TestFlagTier2Noise:
             count = flag_tier2_noise.fn(db)
             assert count == 0
 
+    def test_tier3_flag_later_in_the_day_does_not_hide_an_unscanned_spike(self, db):
+        """Tier 3 flags points up to the newest fixes; the tier-2 resume point must only follow tier-1/2 flags."""
+        self._spike_sequence(db, extra_trailing=1)
+        late = _insert_point(db, _ts(7200), 0.0, 0.0001)
+        _flag_noise(db, late, tier=3, reason="kalman_gate")
+        _insert_point(db, _ts(7210), 0.0, 0.0001)
+        assert flag_tier2_noise.fn(db) == 1
+
     def test_multiple_spikes_all_flagged(self, db):
         """Two independent out-and-back spikes in one pass are both flagged."""
         # Spike 1

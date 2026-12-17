@@ -212,6 +212,12 @@ TIER2_TRAILING_SKIP = editable("TIER2_TRAILING_SKIP", "Number of most recent poi
 TIER2_DISPLACEMENT_M = editable("TIER2_DISPLACEMENT_M", "Distance in meters that a point must displace from its predecessor to be considered a potential noise spike in tier 2 detection", group="Location")(150)
 TIER2_RETURN_M = editable("TIER2_RETURN_M", "Distance in meters that the point following a potential tier 2 spike must return to be considered an out-and-back noise signature", group="Location")(150)
 TIER2_WINDOW_S = editable("TIER2_WINDOW_S", "Time window in seconds to look for the next point when applying tier 2 noise flags", group="Location")(30)
+TIER3_MODE = editable("TIER3_MODE", "Tier 3 (Kalman gate) GPS noise: off, shadow (write the smoothed track, only count what would be flagged) or live (also write tier-3 noise flags)", group="Location")("shadow")
+TIER3_CHI2 = editable("TIER3_CHI2", "Tier 3: a fix is an outlier only if its normalised innovation squared (2 degrees of freedom) is above this; 25 is about 1 in 270,000 for a clean fix", group="Location")(25.0)
+TIER3_MIN_DEVIATION_M = editable("TIER3_MIN_DEVIATION_M", "Tier 3: and only if it is also at least this many metres from where the filter expected it", group="Location")(40.0)
+TIER3_GAP_S = editable("TIER3_GAP_S", "Tier 3: a silence longer than this many seconds starts a new filter run", group="Location")(300)
+TIER3_RESET_AFTER = editable("TIER3_RESET_AFTER", "Tier 3: after this many rejections in a row the device is taken to have really moved (phone off, flight) and the filter restarts", group="Location")(5)
+TIER3_REPROCESS_HOURS = editable("TIER3_REPROCESS_HOURS", "Tier 3: the nightly flow rebuilds tier-3 flags and the smoothed track for this many recent hours", group="Location")(48)
 
 LOCATION_TIME_WINDOW = editable(
     "LOCATION_TIME_WINDOW",

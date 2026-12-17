@@ -101,7 +101,7 @@ def _detect_transitions(conn, logger) -> dict:
                 u.timestamp,
                 p.timezone,
                 p.id AS place_id
-            FROM location_unified u
+            FROM location_unified_clean u
             JOIN places p ON u.place_id = p.id
             WHERE p.timezone IS NOT NULL
               AND p.timezone != ''

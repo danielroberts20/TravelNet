@@ -115,7 +115,7 @@ def _detect_transitions(conn, logger) -> dict:
                 p.country_code,
                 p.country,
                 p.id AS place_id
-            FROM location_unified u
+            FROM location_unified_clean u
             JOIN places p ON u.place_id = p.id
             WHERE p.country_code IS NOT NULL
               AND p.country_code != ''

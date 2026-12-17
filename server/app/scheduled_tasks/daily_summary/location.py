@@ -45,7 +45,7 @@ def _dominant_place(conn, ctx: dict) -> dict:
     """
     row = conn.execute("""
         SELECT place_id, COUNT(*) AS c
-        FROM location_unified
+        FROM location_unified_clean
         WHERE timestamp >= ? AND timestamp < ?
           AND place_id IS NOT NULL
         GROUP BY place_id
@@ -116,7 +116,7 @@ def _movement(conn, ctx: dict) -> dict:
     """, (ctx["utc_start"], ctx["utc_end"])).fetchone()
 
     distinct = conn.execute("""
-        SELECT COUNT(DISTINCT place_id) AS n FROM location_unified
+        SELECT COUNT(DISTINCT place_id) AS n FROM location_unified_clean
         WHERE timestamp >= ? AND timestamp < ?
           AND place_id IS NOT NULL
     """, (ctx["utc_start"], ctx["utc_end"])).fetchone()

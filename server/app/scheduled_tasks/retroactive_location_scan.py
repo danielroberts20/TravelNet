@@ -114,7 +114,7 @@ def _get_points_from(cursor: str | None) -> list:
         if cursor is None:
             rows = conn.execute("""
                 SELECT timestamp, latitude, longitude
-                FROM location_unified
+                FROM location_unified_clean
                 ORDER BY timestamp ASC
             """).fetchall()
         else:
@@ -124,7 +124,7 @@ def _get_points_from(cursor: str | None) -> list:
             cutoff = cutoff_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
             rows = conn.execute("""
                 SELECT timestamp, latitude, longitude
-                FROM location_unified
+                FROM location_unified_clean
                 WHERE timestamp >= ?
                 ORDER BY timestamp ASC
             """, (cutoff,)).fetchall()

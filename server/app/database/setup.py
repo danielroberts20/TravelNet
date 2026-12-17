@@ -47,6 +47,7 @@ from database.location.known_places.table import table as known_places_table
 from database.location.sub_places.table import table as sub_places_table
 from database.location.visit_sub_places.table import table as visit_sub_places_table
 from database.location.noise.table import table as noise_table
+from database.location.track.table import table as track_table
 from database.weather.table import table as weather_table
 from database.weather.fetch_log import weather_fetch_log
 from database.logging.digest.table import table as log_digest_table
@@ -104,6 +105,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     ml_correlations_table,
     compute_power_table,
     noise_table,
+    track_table,
     transition_timezone_table,
     transition_country_table,
     watchdog_table,
@@ -128,6 +130,8 @@ def init_db() -> None:
     # Must be last — depends on location_shortcuts and location_overland tables
     location_table.init_unified_view()
     noise_table.init_clean_view()
+    noise_table.init_unified_clean_view()
+    track_table.init_view()
     known_places_table.init_cleaned_view()
     daily_summary_table.init_complete_view()
     sync_travel_start_from_settings()        # the setting is still the editable source of the start
