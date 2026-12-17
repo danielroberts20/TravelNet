@@ -1,0 +1,311 @@
+"""
+test_aliases_queue.py — soft matching, friendly-name rules and the shared review queue.
+
+Covers:
+  similarity: card noise is stripped from merchant names; near names match; amounts are same / distant / unique
+  review queue: items are unique per finder, a dismissed item is not raised again, counts, close and reopen
+  alias rules: a rule names look-alikes, leaves unique amounts for review (once), never overwrites a manual name,
+               is undone cleanly, and can be previewed without saving
+  category hint: only the owner's reviewed answers are suggested, and a unique amount gets no suggestion
+  routes: validation of names and places, the queue routes, the hint on the review sample
+"""
+
+import sys
+import types
+from contextlib import ExitStack
+from unittest.mock import patch
+
+# server/app/prompt.py is private and untracked, so it does not exist in CI.
+try:
+    import prompt  # noqa: F401
+except ImportError:
+    _stub = types.ModuleType("prompt")
+    _stub.TRANSACTION_PROMPT = "CATEGORIES:\n{category_block}\nPAIRS:\n{valid_pairs_block}\n"
+    sys.modules["prompt"] = _stub
+
+import pytest
+from fastapi.testclient import TestClient
+
+from auth import require_upload_token
+from conftest import app
+from database.review.queue import ReviewQueueTable
+from database.transaction.aliases import TransactionAliasesTable
+from database.transaction.feedback import CategoryFeedbackTable
+from database.transaction.lookalikes import lookalikes, load_candidates, suggest_category
+from database.transaction.similarity import (
+    DISTANT, SAME, UNIQUE, amount_relation, merchant_key, name_score,
+)
+
+GET_CONN_PATHS = [
+    "database.review.queue.get_conn",
+    "database.transaction.aliases.get_conn",
+    "database.transaction.feedback.get_conn",
+    "upload.transaction.aliases.get_conn",
+    "upload.transaction.review.get_conn",
+]
+
+
+@pytest.fixture
+def env(db):
+    """One in-memory database behind every module that opens a connection, with all the tables these tests need."""
+    db.executescript(
+        """
+        CREATE TABLE known_places (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE sub_places (id INTEGER PRIMARY KEY, known_place_id INTEGER NOT NULL, name TEXT);
+        INSERT INTO known_places VALUES (1, 'Nomads St Kilda'), (2, 'Elsewhere');
+        INSERT INTO sub_places VALUES (10, 1, 'Jekyll and Hyde'), (20, 2, 'Other');
+        """
+    )
+    with ExitStack() as stack:
+        for path in GET_CONN_PATHS:
+            stack.enter_context(patch(path, side_effect=lambda read_only=False: db))
+        feedback = CategoryFeedbackTable()
+        feedback.init()
+        queue = ReviewQueueTable()
+        queue.init()
+        aliases = TransactionAliasesTable()
+        aliases.init()
+        with patch("database.transaction.aliases.review_queue", queue):
+            yield types.SimpleNamespace(db=db, queue=queue, aliases=aliases, feedback=feedback)
+
+
+def add_tx(db, tx_id, merchant, amount, *, currency="AUD", source="revolut", category=None, sub_category=None,
+           ts="2026-11-01T00:00:00Z", internal=0, description="Card payment"):
+    db.execute(
+        "INSERT INTO transactions (id, source, bank, timestamp, amount, currency, description, merchant, category, "
+        "sub_category, is_internal, raw) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (tx_id, source, "Revolut", ts, amount, currency, description, merchant, category, sub_category, internal, "{}"),
+    )
+    db.commit()   # an HTTPException inside a route's "with conn" rolls the shared test connection back
+
+
+def review(env, tx_id, category, sub_category, *, source="revolut", currency="AUD"):
+    env.db.execute(
+        "INSERT INTO category_feedback (id, source, currency, category, sub_category, verdict, reviewed_at) "
+        "VALUES (?,?,?,?,?,?,?)", (tx_id, source, currency, category, sub_category, "corrected", "2026-11-02T00:00:00Z"))
+    env.db.commit()
+
+
+# ───────────────────────────── similarity ─────────────────────────────
+
+def test_merchant_key_strips_card_noise():
+    assert merchant_key("SQ *VELUDO 12345 ST KILDA") == "veludo st kilda"
+    assert merchant_key("Tst* The Local Pub") == "the local pub"
+    assert merchant_key("  Uber   *Trip  ") == "uber trip"
+    assert merchant_key(None) == ""
+
+
+def test_name_score_close_names_match_and_different_names_do_not():
+    assert name_score("VELUDO", "SQ *VELUDO 99887") == 1.0
+    assert name_score("Veludo", "Veludo St Kilda") >= 0.85          # one name extends the other
+    assert name_score("Woolworths 1234", "Woolworths") >= 0.85
+    assert name_score("Woolworths", "Coles") < 0.5
+    assert name_score("", "Coles") == 0.0
+
+
+def test_amount_relation_bands():
+    assert amount_relation(-24.0, -24.0) == SAME
+    assert amount_relation(-28.0, -24.0) == SAME            # within 5 units
+    assert amount_relation(-130.0, -120.0) == SAME          # within 25%
+    assert amount_relation(-40.0, -24.0) == DISTANT         # not the same, not alarming
+    assert amount_relation(-2400.0, -24.0) == UNIQUE        # 100x
+    assert amount_relation(-2.0, -24.0) == UNIQUE           # tiny against usual
+    assert amount_relation(24.0, -24.0) == DISTANT          # a refund is not the same event
+
+
+# ───────────────────────────── review queue ─────────────────────────────
+
+def test_queue_dedupes_and_never_reraises_a_dismissed_item(env):
+    first = env.queue.add("finance", "unique_amount", "a|b|c", "Unusual amount", {"x": 1})
+    assert first is not None
+    assert env.queue.add("finance", "unique_amount", "a|b|c", "Unusual amount") is None
+    env.queue.close(first, "dismissed", "fine")
+    assert env.queue.add("finance", "unique_amount", "a|b|c", "Unusual amount") is None
+    assert env.queue.list(status="open") == []
+    [only] = env.queue.list(status="dismissed")
+    assert only["payload"] == {"x": 1} and only["resolution"] == "fine"
+
+
+def test_queue_counts_close_reopen_and_bad_input(env):
+    env.queue.add("finance", "k1", "1", "t")
+    env.queue.add("finance", "k1", "2", "t")
+    env.queue.add("health", "k2", "1", "t")
+    counts = env.queue.counts()
+    assert counts["finance"] == {"total": 2, "kinds": {"k1": 2}}
+    assert counts["location"]["total"] == 0 and counts["health"]["total"] == 1
+    item = env.queue.list(domain="health")[0]
+    assert env.queue.close(item["id"], "resolved")["status"] == "resolved"
+    assert env.queue.counts()["health"]["total"] == 0
+    assert env.queue.reopen(item["id"])["status"] == "open"
+    assert env.queue.close(9999, "resolved") is None
+    with pytest.raises(ValueError):
+        env.queue.add("nonsense", "k", "1", "t")
+    with pytest.raises(ValueError):
+        env.queue.close(item["id"], "open")
+
+
+# ───────────────────────────── alias rules ─────────────────────────────
+
+def seed_veludo(env):
+    add_tx(env.db, "v1", "SQ *VELUDO", -24.0, ts="2026-11-01T10:00:00Z")
+    add_tx(env.db, "v2", "VELUDO", -27.5, ts="2026-11-08T10:00:00Z")
+    add_tx(env.db, "v3", "Veludo St Kilda", -22.0, ts="2026-11-15T10:00:00Z")
+    add_tx(env.db, "v4", "VELUDO", -2400.0, ts="2026-11-20T10:00:00Z")           # a function booking: unique
+    add_tx(env.db, "v5", "VELUDO", -24.0, currency="GBP", source="wise_gbp")     # another currency: not matched
+    add_tx(env.db, "c1", "Coles", -24.0)
+    add_tx(env.db, "t1", "Transfer to Veludo", -24.0, internal=1)                 # internal: never matched
+
+
+def annotations(env):
+    return {r["id"]: r for r in env.db.execute("SELECT * FROM transaction_annotations")}
+
+
+def test_rule_names_lookalikes_and_flags_the_unique_amount_once(env):
+    seed_veludo(env)
+    made = env.aliases.create_rule("v1", "revolut", "AUD", friendly_name="Jekyll and Hyde",
+                                   known_place_id=1, sub_place_id=10)
+    assert made["applied"] == 3 and made["flagged"] == 1
+    got = annotations(env)
+    assert set(got) == {"v1", "v2", "v3"}
+    assert all(r["display_name"] == "Jekyll and Hyde" and r["sub_place_id"] == 10 and r["origin"] == "rule"
+               for r in got.values())
+    [flag] = env.queue.list(domain="finance", kind="unique_amount")
+    assert flag["payload"]["id"] == "v4" and flag["payload"]["usual_amount"] == -24.0
+    # Running again changes nothing and raises nothing new.
+    assert env.aliases.apply_rules() == {"applied": 0, "flagged": 0}
+    assert len(env.queue.list(kind="unique_amount")) == 1
+
+
+def test_new_matching_rows_are_named_on_the_next_apply(env):
+    seed_veludo(env)
+    env.aliases.create_rule("v1", "revolut", "AUD", friendly_name="Jekyll and Hyde", known_place_id=1, sub_place_id=None)
+    add_tx(env.db, "v6", "SQ *VELUDO 5521", -26.0, ts="2026-12-01T00:00:00Z")
+    assert env.aliases.apply_rules()["applied"] == 1
+    assert annotations(env)["v6"]["display_name"] == "Jekyll and Hyde"
+
+
+def test_manual_annotation_is_never_overwritten_and_replaces_a_rule(env):
+    seed_veludo(env)
+    env.aliases.set_manual("v2", "revolut", "AUD", display_name="Birthday drinks", known_place_id=None, sub_place_id=None)
+    env.aliases.create_rule("v1", "revolut", "AUD", friendly_name="Jekyll and Hyde", known_place_id=None, sub_place_id=None)
+    got = annotations(env)
+    assert got["v2"]["display_name"] == "Birthday drinks" and got["v2"]["origin"] == "manual"
+    assert got["v1"]["origin"] == "rule"
+    env.aliases.set_manual("v1", "revolut", "AUD", display_name="Mine", known_place_id=None, sub_place_id=None)
+    assert annotations(env)["v1"]["origin"] == "manual" and annotations(env)["v1"]["alias_id"] is None
+
+
+def test_removing_a_rule_undoes_only_what_it_applied(env):
+    seed_veludo(env)
+    env.aliases.set_manual("v2", "revolut", "AUD", display_name="Mine", known_place_id=None, sub_place_id=None)
+    made = env.aliases.create_rule("v1", "revolut", "AUD", friendly_name="Jekyll and Hyde", known_place_id=None, sub_place_id=None)
+    assert env.aliases.remove_rule(made["id"]) == {"removed_annotations": 2}
+    assert set(annotations(env)) == {"v2"}
+    assert env.aliases.list_rules() == []
+    assert env.aliases.remove_rule(made["id"]) is None
+
+
+def test_preview_saves_nothing_and_counts_matches(env):
+    seed_veludo(env)
+    p = env.aliases.preview("v1", "revolut", "AUD")
+    assert p["matches"] == 3 and p["unique"] == 1 and p["already_named"] == 0
+    assert env.aliases.list_rules() == [] and annotations(env) == {}
+    assert env.aliases.preview("nope", "revolut", "AUD") is None
+    env.aliases.set_manual("v2", "revolut", "AUD", display_name="Mine", known_place_id=None, sub_place_id=None)
+    assert env.aliases.preview("v1", "revolut", "AUD")["already_named"] == 1
+
+
+def test_rule_needs_a_merchant_to_match_on(env):
+    add_tx(env.db, "x1", None, -5.0, description=None)
+    with pytest.raises(ValueError):
+        env.aliases.create_rule("x1", "revolut", "AUD", friendly_name="X", known_place_id=None, sub_place_id=None)
+
+
+# ───────────────────────────── category hint ─────────────────────────────
+
+def test_suggestion_uses_only_owner_reviewed_look_alikes(env):
+    add_tx(env.db, "p1", "Veludo", -24.0, category="Food & Drink", sub_category="Bars")      # model guess only
+    add_tx(env.db, "p2", "Veludo", -26.0, category="Entertainment", sub_category="Nightlife")  # reviewed
+    add_tx(env.db, "p3", "Veludo", -25.0)                                                    # the row being asked about
+    review(env, "p2", "Entertainment", "Nightlife")
+    cands = load_candidates(env.db)
+    anchor = {"id": "p3", "source": "revolut", "currency": "AUD", "amount": -25.0, "merchant": "Veludo"}
+    s = suggest_category(lookalikes(cands, anchor))
+    assert (s["category"], s["sub_category"], s["count"]) == ("Entertainment", "Nightlife", 1)
+
+
+def test_unique_amount_gets_no_suggestion(env):
+    add_tx(env.db, "p1", "Veludo", -24.0, category="Food & Drink", sub_category="Bars")
+    review(env, "p1", "Food & Drink", "Bars")
+    anchor = {"id": "p9", "source": "revolut", "currency": "AUD", "amount": -2400.0, "merchant": "Veludo"}
+    found = lookalikes(load_candidates(env.db), anchor)
+    assert suggest_category(found) is None
+    assert len(found[UNIQUE]) == 1
+
+
+# ───────────────────────────── routes ─────────────────────────────
+
+@pytest.fixture
+def client(env):
+    app.dependency_overrides[require_upload_token] = lambda: None
+    try:
+        with patch("upload.review_queue.queue", env.queue), patch("upload.transaction.aliases.aliases", env.aliases):
+            with TestClient(app) as c:
+                yield c
+    finally:
+        app.dependency_overrides.pop(require_upload_token, None)
+
+
+def test_alias_routes_validate_names_and_places(client, env):
+    seed_veludo(env)
+    base = {"id": "v1", "source": "revolut", "currency": "AUD"}
+    assert client.post("/upload/transaction/aliases", json=base).status_code == 400                      # nothing to give
+    assert client.post("/upload/transaction/aliases", json={**base, "sub_place_id": 10}).status_code == 400  # no place
+    bad = {**base, "friendly_name": "J&H", "known_place_id": 1, "sub_place_id": 20}
+    assert client.post("/upload/transaction/aliases", json=bad).status_code == 400                       # wrong parent
+    assert client.post("/upload/transaction/aliases", json={**base, "known_place_id": 99}).status_code == 400
+    assert client.post("/upload/transaction/aliases", json={**base, "id": "zzz", "friendly_name": "J"}).status_code == 404
+    ok = client.post("/upload/transaction/aliases", json={**base, "friendly_name": "J&H", "known_place_id": 1, "sub_place_id": 10})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["applied"] == 3
+    assert len(client.get("/upload/transaction/aliases").json()["rules"]) == 1
+    assert client.delete(f"/upload/transaction/aliases/{ok.json()['id']}").json() == {"removed_annotations": 3}
+    assert client.delete("/upload/transaction/aliases/999").status_code == 404
+
+
+def test_alias_preview_annotation_and_similar_routes(client, env):
+    seed_veludo(env)
+    key = {"id": "v1", "source": "revolut", "currency": "AUD"}
+    assert client.post("/upload/transaction/aliases/preview", json=key).json()["matches"] == 3
+    put = client.put("/upload/transaction/aliases/annotation", json={**key, "display_name": "Mine"})
+    assert put.status_code == 200 and put.json()["origin"] == "manual"
+    assert client.post("/upload/transaction/aliases/annotation/clear", json=key).json() == {"cleared": True}
+    assert client.get("/upload/transaction/aliases/similar", params=key).json()["same"] == 2
+    assert client.get("/upload/transaction/aliases/similar", params={**key, "id": "nope"}).status_code == 404
+
+
+def test_queue_routes(client, env):
+    env.queue.add("finance", "k", "1", "A")
+    env.queue.add("health", "k", "2", "B")
+    assert len(client.get("/upload/review-queue").json()["items"]) == 2
+    assert len(client.get("/upload/review-queue", params={"domain": "health"}).json()["items"]) == 1
+    assert client.get("/upload/review-queue", params={"domain": "x"}).status_code == 400
+    assert client.get("/upload/review-queue", params={"status": "x"}).status_code == 400
+    assert client.get("/upload/review-queue/counts").json()["finance"]["total"] == 1
+    item = client.get("/upload/review-queue", params={"domain": "finance"}).json()["items"][0]
+    done = client.post(f"/upload/review-queue/{item['id']}/dismiss", json={"resolution": "fine"})
+    assert done.json()["status"] == "dismissed"
+    assert client.get("/upload/review-queue", params={"domain": "finance"}).json()["items"] == []
+    assert len(client.get("/upload/review-queue", params={"status": "all"}).json()["items"]) == 2
+    assert client.post(f"/upload/review-queue/{item['id']}/reopen").json()["status"] == "open"
+    assert client.post("/upload/review-queue/999/resolve").status_code == 404
+
+
+def test_review_sample_carries_the_category_hint(client, env):
+    add_tx(env.db, "p2", "Veludo", -26.0, category="Entertainment", sub_category="Nightlife", ts="2026-11-01T00:00:00Z")
+    review(env, "p2", "Entertainment", "Nightlife")
+    add_tx(env.db, "p3", "Veludo", -25.0, category="Food & Drink", sub_category="Bars", ts="2026-11-02T00:00:00Z")
+    items = client.get("/upload/transaction/review/sample", params={"limit": 10}).json()["items"]
+    [row] = [i for i in items if i["id"] == "p3"]
+    assert row["hint"]["suggestion"]["category"] == "Entertainment"
+    assert row["hint"]["unique"] is False and row["hint"]["similar"] == 1
