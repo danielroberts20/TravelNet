@@ -63,13 +63,15 @@ def db():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.executescript("""
-        CREATE TABLE location_unified (
+        CREATE TABLE location_unified_clean (
             id        INTEGER PRIMARY KEY AUTOINCREMENT,
             timestamp TEXT NOT NULL,
             latitude  REAL NOT NULL,
             longitude REAL NOT NULL,
             altitude  REAL
         );
+        -- the real-time trigger the scan reuses still reads the raw view; in this fixture both see the same rows
+        CREATE VIEW location_unified AS SELECT * FROM location_unified_clean;
         CREATE TABLE known_places (
             id               INTEGER PRIMARY KEY AUTOINCREMENT,
             label            TEXT,
@@ -105,7 +107,7 @@ def db():
 
 def _pt(db, lat, lon, ts, alt=None):
     db.execute(
-        "INSERT INTO location_unified (timestamp, latitude, longitude, altitude) VALUES (?,?,?,?)",
+        "INSERT INTO location_unified_clean (timestamp, latitude, longitude, altitude) VALUES (?,?,?,?)",
         (ts, lat, lon, alt),
     )
     db.commit()

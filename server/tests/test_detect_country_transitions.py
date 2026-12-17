@@ -49,7 +49,7 @@ def db():
             place_id   INTEGER REFERENCES places(id)
         );
 
-        CREATE VIEW location_unified AS
+        CREATE VIEW location_unified_clean AS
         SELECT
             'overland' AS source,
             o.id       AS source_id,
