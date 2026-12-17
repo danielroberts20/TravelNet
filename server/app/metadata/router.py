@@ -16,7 +16,10 @@ from database.location.gap_annotations.table import table as gap_annotations_tab
 from metadata.system import get_db_stats, get_pending_digest_count, get_uptime, read_last_lines_efficient
 from metadata.uploads import get_fx_latest_date, get_last_uploads, get_last_watchdog_heartbeat, get_row_counts
 from metadata.backups import get_local_backups, get_remote_backups
-from config.general import GAP_ANNOTATION_TOLERANCE_MINUTES, LOG_FILE, OVERRIDES_PATH, STALE_DAYS
+from config.general import (
+    GAP_ANNOTATION_TOLERANCE_MINUTES, LOG_FILE, OVERRIDES_PATH, STALE_DAYS, STALE_DAYS_FX, STALE_DAYS_REVOLUT,
+    STALE_DAYS_WISE,
+)
 from config.settings import settings
 from notifications import send_notification
 from pydantic import BaseModel  # type: ignore
@@ -201,7 +204,12 @@ def get_backups():
     return {
         "local":  get_local_backups(),
         "remote": get_remote_backups(),
-        "stale_days": get_value("STALE_DAYS", STALE_DAYS)
+        "stale_days": get_value("STALE_DAYS", STALE_DAYS),
+        "stale_days_by_source": {
+            "revolut": get_value("STALE_DAYS_REVOLUT", STALE_DAYS_REVOLUT),
+            "wise":    get_value("STALE_DAYS_WISE", STALE_DAYS_WISE),
+            "fx":      get_value("STALE_DAYS_FX", STALE_DAYS_FX),
+        },
     }
 
 
