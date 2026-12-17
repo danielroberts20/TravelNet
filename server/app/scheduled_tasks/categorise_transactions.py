@@ -5,6 +5,7 @@ from prefect import flow, get_run_logger, task
 
 from config.general import TRANSACTION_SUBCATEGORIES
 from database.connection import get_conn
+from database.transaction.aliases import table as aliases_table
 from database.transaction.feedback import table as feedback_table, normalise_merchant
 from llm.provider.openai import OpenAIProvider
 from notifications import notify_on_completion, log_on_success, record_flow_result
@@ -237,6 +238,15 @@ async def categorise_transactions_flow():
         except Exception as e:
             logger.error(f"Batch {i+1} LLM call failed: {e}")
             continue
-    result = {"categorised": valid_txns, "rejected": reject_txns, "from_known_merchants": known_txns}
+    # Give new transactions the owner's friendly names and places, and flag unusual amounts for review. A failure
+    # here is logged and must not fail the categorisation that has already happened.
+    try:
+        named = aliases_table.apply_rules()
+        logger.info(f"Name rules: {named['applied']} transactions named, {named['flagged']} flagged for review.")
+    except Exception as e:
+        logger.warning(f"Name rules could not be applied: {e}")
+        named = {"applied": 0, "flagged": 0}
+    result = {"categorised": valid_txns, "rejected": reject_txns, "from_known_merchants": known_txns,
+              "named": named["applied"], "flagged": named["flagged"]}
     record_flow_result(result)
     return result

@@ -16,7 +16,10 @@ import logging
 
 from auth import require_upload_token
 from config.general import TRANSACTION_SUBCATEGORIES
+from database.connection import get_conn
 from database.transaction.feedback import table as feedback_table
+from database.transaction.lookalikes import is_unique_for_merchant, load_candidates, lookalikes, suggest_category
+from database.transaction.similarity import SAME
 from fastapi import APIRouter, Depends, HTTPException, Query  # type: ignore
 from pydantic import BaseModel  # type: ignore
 
@@ -34,9 +37,33 @@ class ReviewRequest(BaseModel):
     sub_category: str
 
 
+def _with_hints(items: list[dict]) -> list[dict]:
+    """Add ``hint`` to each sampled row: what the owner decided for look-alikes, so the page can ask "use the same?".
+
+    ``hint.suggestion`` is the owner's most common category for transactions like this one (same merchant, similar
+    amount), or None. ``hint.unique`` says this merchant has been seen before but never at an amount like this, so a
+    suggestion would be a guess. A failure here must never stop the page loading, so the hints are best-effort.
+    """
+    if not items:
+        return items
+    try:
+        with get_conn(read_only=True) as conn:
+            candidates = load_candidates(conn)
+        for it in items:
+            found = lookalikes(candidates, it)
+            it["hint"] = {
+                "suggestion": suggest_category(found),
+                "unique": is_unique_for_merchant(found),
+                "similar": len(found[SAME]),
+            }
+    except Exception:
+        logger.exception("Could not work out category hints")
+    return items
+
+
 @router.get("/sample", dependencies=[Depends(require_upload_token)])
 def review_sample(limit: int = Query(10, ge=1, le=SAMPLE_MAX)):
-    return {"items": feedback_table.sample(limit)}
+    return {"items": _with_hints(feedback_table.sample(limit))}
 
 
 @router.get("/categories", dependencies=[Depends(require_upload_token)])
