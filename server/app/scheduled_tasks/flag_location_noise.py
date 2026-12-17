@@ -132,5 +132,10 @@ def flag_location_noise_flow():
         t1 = flag_tier1_noise(conn)
         t2 = flag_tier2_noise(conn)
     result = {"tier1": t1, "tier2": t2}
+    try:  # review items are a convenience: they must never fail the noise run
+        from database.review.location_scan import scan
+        result["review"] = scan()
+    except Exception as e:
+        get_run_logger().warning("Location review scan failed: %s", e)
     record_flow_result(result)
     return result
