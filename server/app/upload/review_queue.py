@@ -9,6 +9,7 @@ Routes behind the hubs' Review tabs, mounted at /upload/review-queue.
     POST /{id}/dismiss   body {"resolution": "..."}   not a problem; the finder will not raise it again
     POST /{id}/reopen                                  put a closed item back
     POST /scan/location                                run the Location finders now (unnamed places, GPS jumps)
+    POST /scan/health                                  run the Health finders now (implausible heart rate, overlapping sleep)
 
 Items are raised by finders (flows and routes) through ``database.review.queue``, never through these routes.
 """
@@ -16,7 +17,7 @@ Items are raised by finders (flows and routes) through ``database.review.queue``
 import logging
 
 from auth import require_upload_token
-from database.review import location_scan
+from database.review import health_scan, location_scan
 from database.review.queue import DOMAINS, STATUS_DISMISSED, STATUS_RESOLVED, table as queue
 from fastapi import APIRouter, Depends, HTTPException, Query  # type: ignore
 from pydantic import BaseModel  # type: ignore
@@ -79,7 +80,9 @@ def reopen(item_id: int):
 
 @router.post("/scan/{domain}", dependencies=[Depends(require_upload_token)])
 def scan(domain: str):
-    """Run a domain's finders on demand. Only Location has any so far; Finance raises items as it categorises."""
-    if domain != "location":
-        raise HTTPException(status_code=400, detail="Only the location scan exists")
-    return location_scan.scan()
+    """Run a domain's finders on demand. Finance raises items as it categorises, so only Location and Health have a scan."""
+    if domain == "location":
+        return location_scan.scan()
+    if domain == "health":
+        return health_scan.scan()
+    raise HTTPException(status_code=400, detail="Only the location and health scans exist")

@@ -168,5 +168,10 @@ def check_health_gaps_flow() -> dict:
 
     result = {"upload_stale": recency["stale"], "stale_hours": recency["stale_hours"], **gaps,
               "recovery": recovery.get("status")}
+    try:  # review items are a convenience: they must never fail the health check
+        from database.review.health_scan import scan
+        result["review"] = scan()
+    except Exception as e:
+        get_run_logger().warning("Health review scan failed: %s", e)
     record_flow_result(result)
     return result
