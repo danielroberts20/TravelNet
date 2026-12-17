@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-16T22:50:21Z",
+  "generated_at": "2026-12-17T22:50:25Z",
   "through_week": "2026-11-30",
   "weeks": [
     {
@@ -549,14 +549,14 @@
   "categories": [
     {
       "category": "Eating out",
-      "share_pct": 22
-    },
-    {
-      "category": "Other",
-      "share_pct": 21
+      "share_pct": 23
     },
     {
       "category": "Travel and leisure",
+      "share_pct": 21
+    },
+    {
+      "category": "Other",
       "share_pct": 20
     },
     {
@@ -576,55 +576,55 @@
       "share_pct": 5
     }
   ],
-  "categorised_pct": 95,
+  "categorised_pct": 93,
   "correlations": [
     {
       "a": "active_energy_kcal",
       "b": "distinct_places",
-      "rho": 0.03,
-      "n_eff": 176,
+      "rho": 0.02,
+      "n_eff": 177,
       "robust": false
     },
     {
       "a": "active_energy_kcal",
       "b": "flights_climbed",
       "rho": 0.31,
-      "n_eff": 173,
+      "n_eff": 174,
       "robust": true
     },
     {
       "a": "active_energy_kcal",
       "b": "movement_entropy",
-      "rho": 0.11,
-      "n_eff": 176,
+      "rho": 0.1,
+      "n_eff": 177,
       "robust": false
     },
     {
       "a": "active_energy_kcal",
       "b": "new_places_visited",
       "rho": -0.04,
-      "n_eff": 176,
+      "n_eff": 177,
       "robust": false
     },
     {
       "a": "active_energy_kcal",
       "b": "precipitation_mm",
       "rho": -0.0,
-      "n_eff": 173,
+      "n_eff": 174,
       "robust": false
     },
     {
       "a": "active_energy_kcal",
       "b": "relative_humidity_avg_pct",
       "rho": -0.07,
-      "n_eff": 174,
+      "n_eff": 175,
       "robust": false
     },
     {
       "a": "active_energy_kcal",
       "b": "sleep_hours",
-      "rho": 0.05,
-      "n_eff": 135,
+      "rho": 0.06,
+      "n_eff": 137,
       "robust": false
     },
     {
@@ -637,50 +637,50 @@
     {
       "a": "active_energy_kcal",
       "b": "sunshine_duration_s",
-      "rho": 0.12,
-      "n_eff": 173,
+      "rho": 0.11,
+      "n_eff": 174,
       "robust": false
     },
     {
       "a": "active_energy_kcal",
       "b": "temp_avg_c",
       "rho": -0.07,
-      "n_eff": 174,
+      "n_eff": 175,
       "robust": false
     },
     {
       "a": "active_energy_kcal",
       "b": "uv_index_max",
       "rho": -0.01,
-      "n_eff": 174,
-      "robust": false
-    },
-    {
-      "a": "distance_km",
-      "b": "active_energy_kcal",
-      "rho": 0.63,
-      "n_eff": 176,
-      "robust": true
-    },
-    {
-      "a": "distance_km",
-      "b": "distinct_places",
-      "rho": 0.11,
       "n_eff": 175,
       "robust": false
     },
     {
       "a": "distance_km",
+      "b": "active_energy_kcal",
+      "rho": 0.62,
+      "n_eff": 177,
+      "robust": true
+    },
+    {
+      "a": "distance_km",
+      "b": "distinct_places",
+      "rho": 0.12,
+      "n_eff": 176,
+      "robust": false
+    },
+    {
+      "a": "distance_km",
       "b": "flights_climbed",
-      "rho": 0.34,
-      "n_eff": 169,
+      "rho": 0.33,
+      "n_eff": 170,
       "robust": true
     },
     {
       "a": "distance_km",
       "b": "movement_entropy",
-      "rho": 0.19,
-      "n_eff": 174,
+      "rho": 0.2,
+      "n_eff": 175,
       "robust": false
     },
     {
@@ -693,22 +693,22 @@
     {
       "a": "distance_km",
       "b": "precipitation_mm",
-      "rho": -0.03,
-      "n_eff": 167,
+      "rho": -0.04,
+      "n_eff": 168,
       "robust": false
     },
     {
       "a": "distance_km",
       "b": "relative_humidity_avg_pct",
       "rho": -0.1,
-      "n_eff": 162,
+      "n_eff": 163,
       "robust": false
     },
     {
       "a": "distance_km",
       "b": "sleep_hours",
-      "rho": 0.04,
-      "n_eff": 141,
+      "rho": 0.02,
+      "n_eff": 142,
       "robust": false
     },
     {
@@ -721,21 +721,21 @@
     {
       "a": "distance_km",
       "b": "sunshine_duration_s",
-      "rho": 0.19,
-      "n_eff": 162,
+      "rho": 0.2,
+      "n_eff": 163,
       "robust": false
     },
     {
       "a": "distance_km",
       "b": "temp_avg_c",
-      "rho": -0.08,
+      "rho": -0.09,
       "n_eff": 152,
       "robust": false
     },
     {
       "a": "distance_km",
       "b": "uv_index_max",
-      "rho": -0.04,
+      "rho": -0.03,
       "n_eff": 169,
       "robust": false
     },
@@ -743,21 +743,21 @@
       "a": "distinct_places",
       "b": "new_places_visited",
       "rho": 0.6,
-      "n_eff": 178,
+      "n_eff": 179,
       "robust": false
     },
     {
       "a": "distinct_places",
       "b": "precipitation_mm",
       "rho": -0.19,
-      "n_eff": 173,
+      "n_eff": 174,
       "robust": false
     },
     {
       "a": "distinct_places",
       "b": "relative_humidity_avg_pct",
       "rho": -0.2,
-      "n_eff": 173,
+      "n_eff": 174,
       "robust": false
     },
     {
@@ -771,55 +771,55 @@
       "a": "distinct_places",
       "b": "sunshine_duration_s",
       "rho": 0.06,
-      "n_eff": 172,
+      "n_eff": 173,
       "robust": false
     },
     {
       "a": "distinct_places",
       "b": "temp_avg_c",
       "rho": 0.15,
-      "n_eff": 171,
+      "n_eff": 172,
       "robust": false
     },
     {
       "a": "distinct_places",
       "b": "uv_index_max",
-      "rho": 0.2,
-      "n_eff": 174,
+      "rho": 0.21,
+      "n_eff": 175,
       "robust": false
     },
     {
       "a": "flights_climbed",
       "b": "distinct_places",
       "rho": 0.11,
-      "n_eff": 172,
+      "n_eff": 173,
       "robust": false
     },
     {
       "a": "flights_climbed",
       "b": "movement_entropy",
-      "rho": 0.14,
-      "n_eff": 171,
+      "rho": 0.13,
+      "n_eff": 172,
       "robust": false
     },
     {
       "a": "flights_climbed",
       "b": "new_places_visited",
       "rho": 0.06,
-      "n_eff": 167,
+      "n_eff": 168,
       "robust": false
     },
     {
       "a": "flights_climbed",
       "b": "precipitation_mm",
-      "rho": 0.06,
-      "n_eff": 166,
+      "rho": 0.07,
+      "n_eff": 167,
       "robust": false
     },
     {
       "a": "flights_climbed",
       "b": "relative_humidity_avg_pct",
-      "rho": -0.09,
+      "rho": -0.1,
       "n_eff": 162,
       "robust": false
     },
@@ -827,7 +827,7 @@
       "a": "flights_climbed",
       "b": "sleep_hours",
       "rho": -0.09,
-      "n_eff": 138,
+      "n_eff": 139,
       "robust": false
     },
     {
@@ -840,50 +840,50 @@
     {
       "a": "flights_climbed",
       "b": "sunshine_duration_s",
-      "rho": -0.01,
-      "n_eff": 161,
+      "rho": -0.02,
+      "n_eff": 162,
       "robust": false
     },
     {
       "a": "flights_climbed",
       "b": "temp_avg_c",
-      "rho": 0.06,
+      "rho": 0.07,
       "n_eff": 153,
       "robust": false
     },
     {
       "a": "flights_climbed",
       "b": "uv_index_max",
-      "rho": -0.03,
-      "n_eff": 166,
+      "rho": -0.04,
+      "n_eff": 167,
       "robust": false
     },
     {
       "a": "movement_entropy",
       "b": "distinct_places",
       "rho": 0.77,
-      "n_eff": 178,
+      "n_eff": 179,
       "robust": true
     },
     {
       "a": "movement_entropy",
       "b": "new_places_visited",
-      "rho": 0.6,
-      "n_eff": 177,
+      "rho": 0.59,
+      "n_eff": 178,
       "robust": true
     },
     {
       "a": "movement_entropy",
       "b": "precipitation_mm",
       "rho": -0.18,
-      "n_eff": 172,
+      "n_eff": 173,
       "robust": false
     },
     {
       "a": "movement_entropy",
       "b": "relative_humidity_avg_pct",
       "rho": -0.29,
-      "n_eff": 171,
+      "n_eff": 172,
       "robust": true
     },
     {
@@ -904,28 +904,28 @@
       "a": "movement_entropy",
       "b": "temp_avg_c",
       "rho": 0.08,
-      "n_eff": 168,
+      "n_eff": 169,
       "robust": false
     },
     {
       "a": "movement_entropy",
       "b": "uv_index_max",
-      "rho": 0.17,
-      "n_eff": 173,
+      "rho": 0.16,
+      "n_eff": 174,
       "robust": false
     },
     {
       "a": "new_places_visited",
       "b": "precipitation_mm",
       "rho": -0.07,
-      "n_eff": 167,
+      "n_eff": 168,
       "robust": false
     },
     {
       "a": "new_places_visited",
       "b": "relative_humidity_avg_pct",
       "rho": -0.09,
-      "n_eff": 160,
+      "n_eff": 161,
       "robust": false
     },
     {
@@ -939,77 +939,77 @@
       "a": "new_places_visited",
       "b": "sunshine_duration_s",
       "rho": -0.06,
-      "n_eff": 161,
+      "n_eff": 162,
       "robust": false
     },
     {
       "a": "new_places_visited",
       "b": "temp_avg_c",
       "rho": 0.12,
-      "n_eff": 146,
+      "n_eff": 147,
       "robust": false
     },
     {
       "a": "new_places_visited",
       "b": "uv_index_max",
       "rho": 0.04,
-      "n_eff": 168,
+      "n_eff": 169,
       "robust": false
     },
     {
       "a": "precipitation_mm",
       "b": "relative_humidity_avg_pct",
       "rho": 0.5,
-      "n_eff": 156,
+      "n_eff": 157,
       "robust": true
     },
     {
       "a": "precipitation_mm",
       "b": "sunshine_duration_s",
       "rho": -0.54,
-      "n_eff": 159,
+      "n_eff": 160,
       "robust": true
     },
     {
       "a": "precipitation_mm",
       "b": "uv_index_max",
       "rho": -0.48,
-      "n_eff": 165,
+      "n_eff": 167,
       "robust": true
     },
     {
       "a": "sleep_hours",
       "b": "distinct_places",
-      "rho": -0.11,
-      "n_eff": 141,
+      "rho": -0.12,
+      "n_eff": 142,
       "robust": false
     },
     {
       "a": "sleep_hours",
       "b": "movement_entropy",
-      "rho": -0.18,
-      "n_eff": 141,
+      "rho": -0.19,
+      "n_eff": 142,
       "robust": false
     },
     {
       "a": "sleep_hours",
       "b": "new_places_visited",
       "rho": -0.12,
-      "n_eff": 141,
+      "n_eff": 142,
       "robust": false
     },
     {
       "a": "sleep_hours",
       "b": "precipitation_mm",
-      "rho": -0.01,
-      "n_eff": 138,
+      "rho": -0.0,
+      "n_eff": 139,
       "robust": false
     },
     {
       "a": "sleep_hours",
       "b": "relative_humidity_avg_pct",
-      "rho": 0.08,
-      "n_eff": 139,
+      "rho": 0.07,
+      "n_eff": 140,
       "robust": false
     },
     {
@@ -1022,22 +1022,22 @@
     {
       "a": "sleep_hours",
       "b": "sunshine_duration_s",
-      "rho": 0.06,
-      "n_eff": 138,
+      "rho": 0.04,
+      "n_eff": 139,
       "robust": false
     },
     {
       "a": "sleep_hours",
       "b": "temp_avg_c",
-      "rho": -0.11,
-      "n_eff": 139,
+      "rho": -0.09,
+      "n_eff": 140,
       "robust": false
     },
     {
       "a": "sleep_hours",
       "b": "uv_index_max",
-      "rho": 0.09,
-      "n_eff": 139,
+      "rho": 0.07,
+      "n_eff": 140,
       "robust": false
     },
     {
@@ -1078,36 +1078,36 @@
     {
       "a": "steps",
       "b": "active_energy_kcal",
-      "rho": 0.59,
-      "n_eff": 176,
+      "rho": 0.58,
+      "n_eff": 177,
       "robust": true
     },
     {
       "a": "steps",
       "b": "distance_km",
       "rho": 0.99,
-      "n_eff": 172,
+      "n_eff": 173,
       "robust": false
     },
     {
       "a": "steps",
       "b": "distinct_places",
-      "rho": 0.12,
-      "n_eff": 175,
+      "rho": 0.13,
+      "n_eff": 176,
       "robust": false
     },
     {
       "a": "steps",
       "b": "flights_climbed",
-      "rho": 0.35,
-      "n_eff": 170,
+      "rho": 0.34,
+      "n_eff": 171,
       "robust": true
     },
     {
       "a": "steps",
       "b": "movement_entropy",
-      "rho": 0.2,
-      "n_eff": 174,
+      "rho": 0.21,
+      "n_eff": 175,
       "robust": false
     },
     {
@@ -1121,21 +1121,21 @@
       "a": "steps",
       "b": "precipitation_mm",
       "rho": -0.04,
-      "n_eff": 168,
+      "n_eff": 169,
       "robust": false
     },
     {
       "a": "steps",
       "b": "relative_humidity_avg_pct",
-      "rho": -0.1,
+      "rho": -0.09,
       "n_eff": 164,
       "robust": false
     },
     {
       "a": "steps",
       "b": "sleep_hours",
-      "rho": 0.01,
-      "n_eff": 141,
+      "rho": -0.0,
+      "n_eff": 142,
       "robust": false
     },
     {
@@ -1149,28 +1149,28 @@
       "a": "steps",
       "b": "sunshine_duration_s",
       "rho": 0.18,
-      "n_eff": 164,
+      "n_eff": 165,
       "robust": false
     },
     {
       "a": "steps",
       "b": "temp_avg_c",
-      "rho": -0.08,
+      "rho": -0.09,
       "n_eff": 155,
       "robust": false
     },
     {
       "a": "steps",
       "b": "uv_index_max",
-      "rho": -0.05,
-      "n_eff": 169,
+      "rho": -0.04,
+      "n_eff": 170,
       "robust": false
     },
     {
       "a": "sunshine_duration_s",
       "b": "relative_humidity_avg_pct",
       "rho": -0.48,
-      "n_eff": 140,
+      "n_eff": 141,
       "robust": true
     },
     {
@@ -1184,35 +1184,35 @@
       "a": "temp_avg_c",
       "b": "relative_humidity_avg_pct",
       "rho": -0.19,
-      "n_eff": 114,
+      "n_eff": 115,
       "robust": false
     },
     {
       "a": "temp_avg_c",
       "b": "sunshine_duration_s",
       "rho": -0.14,
-      "n_eff": 115,
+      "n_eff": 116,
       "robust": false
     },
     {
       "a": "temp_avg_c",
       "b": "uv_index_max",
       "rho": 0.26,
-      "n_eff": 147,
+      "n_eff": 149,
       "robust": false
     },
     {
       "a": "uv_index_max",
       "b": "relative_humidity_avg_pct",
-      "rho": -0.4,
-      "n_eff": 160,
+      "rho": -0.39,
+      "n_eff": 161,
       "robust": true
     },
     {
       "a": "uv_index_max",
       "b": "sunshine_duration_s",
-      "rho": 0.51,
-      "n_eff": 158,
+      "rho": 0.5,
+      "n_eff": 159,
       "robust": true
     }
   ],
