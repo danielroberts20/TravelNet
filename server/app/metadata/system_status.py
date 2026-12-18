@@ -109,4 +109,14 @@ def build_status(now: Optional[datetime] = None, sources: tuple[Source, ...] = S
     worst = max((r["state"] for r in rows), key=lambda st: _RANK[st], default=OK)
     overall = worst if _RANK[worst] else OK
     return {"state": overall, "mode": policy.mode, "sources": rows,
-            "as_of": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            "as_of": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "daily_heartbeat": {"last_sent_at": _heartbeat_sent_at()}}
+
+
+def _heartbeat_sent_at() -> Optional[str]:
+    """When the daily heartbeat last went out (None before the first one). The Watchdog alerts if it goes missing."""
+    try:
+        import json
+        from scheduled_tasks.daily_heartbeat import SENT_FILE
+        return json.loads(SENT_FILE.read_text()).get("sent_at")
+    except Exception:
+        return None
