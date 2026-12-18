@@ -418,3 +418,22 @@ def test_known_table_shapes_do_not_log_warnings(caplog):
     assert caplog.records == []
     assert "sub_places" in cascade and cfg["notes_only_created"] == "created_at"
     assert "upload_log" not in cfg and "sub_place_types" not in cfg
+
+
+def test_owner_data_and_bookkeeping_tables_do_not_warn(caplog):
+    """Tables with no time axis that are deliberately never pruned must not log a warning."""
+    import sqlite3, logging
+    from database import pruning
+    c = sqlite3.connect(":memory:")
+    c.executescript("""
+        CREATE TABLE category_feedback (id INTEGER PRIMARY KEY, note TEXT);
+        CREATE TABLE transaction_annotations (id INTEGER PRIMARY KEY, note TEXT);
+        CREATE TABLE journal_day_locks (day TEXT PRIMARY KEY);
+        CREATE TABLE schema_version (version INTEGER);
+        CREATE TABLE brand_new_no_ts (id INTEGER PRIMARY KEY);
+    """)
+    with caplog.at_level(logging.WARNING, logger="database.pruning"):
+        cfg, *_ = pruning._build_schema(c)
+    warned = [r.getMessage() for r in caplog.records]
+    assert len(warned) == 1 and "brand_new_no_ts" in warned[0]
+    assert not {"category_feedback", "transaction_annotations", "journal_day_locks", "schema_version"} & set(cfg)
