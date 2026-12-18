@@ -57,15 +57,24 @@ def fail_run(conn: sqlite3.Connection, run_id: int, error: str) -> None:
 
 
 def save_run(conn: sqlite3.Connection, run_id: int, rows: list[dict],
-             features: list[tuple[str, str, Optional[float], Optional[float], Optional[str]]],
-             *, days_used: int, features_used: int, notes: dict) -> None:
-    """Write the rows and features and mark the run successful, all in one transaction."""
+             features: list[tuple],
+             *, days_used: int, features_used: int, notes: dict, baselines: Optional[list[tuple]] = None) -> None:
+    """Write the rows, features and baselines and mark the run successful, all in one transaction.
+
+    Each feature is (date, feature, value, baseline, country_code[, period_id]). `baselines` are ml_baselines rows
+    (ml/baselines.py); they replace the previous set, so a failed run leaves the old ones in place.
+    """
     conn.executemany(
         f"INSERT INTO ml_feature_correlations ({', '.join(CORR_COLUMNS)}) VALUES ({', '.join('?' * len(CORR_COLUMNS))})",
         [tuple(_clean(run_id if c == "run_id" else r.get(c)) for c in CORR_COLUMNS) for r in rows])
-    conn.executemany("INSERT INTO ml_daily_features (run_id, date, feature, value, baseline, country_code) "
-                     "VALUES (?, ?, ?, ?, ?, ?)",
-                     [(run_id, d, f, _clean(v), _clean(b), cc) for d, f, v, b, cc in features])
+    conn.executemany("INSERT INTO ml_daily_features (run_id, date, feature, value, baseline, country_code, period_id) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     [(run_id, t[0], t[1], _clean(t[2]), _clean(t[3]), t[4], t[5] if len(t) > 5 else None) for t in features])
+    if baselines is not None:
+        conn.execute("DELETE FROM ml_baselines")
+        conn.executemany("INSERT INTO ml_baselines (scope, scope_key, feature, window_days, median, spread, n, first_date, "
+                         "last_date, computed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         [tuple(_clean(v) for v in b) for b in baselines])
     conn.execute("UPDATE ml_runs SET status = 'success', finished_at = ?, days_used = ?, features_used = ?, notes = ? "
                  "WHERE id = ?", (_now(), days_used, features_used, json.dumps(notes, sort_keys=True), run_id))
     conn.commit()

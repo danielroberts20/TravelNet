@@ -49,6 +49,7 @@ EXCLUDE_TABLES: set[str] = {
     "ml_runs",                  # derived: the feature-correlations flow rebuilds these nightly and keeps its own
     "ml_daily_features",        # retention (ml/correlations/store.py)
     "ml_feature_correlations",
+    "ml_baselines",             # derived: rebuilt with every correlations run
     "sqlite_sequence",
     "sqlite_stat1",
     "sqlite_stat2",

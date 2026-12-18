@@ -6,6 +6,7 @@ Tables written by the feature-correlations flow (scheduled_tasks/compute_feature
     ml_runs                  one row per run of an ML job (reusable by later models)
     ml_daily_features        the cleaned feature values, day-to-day baselines and country of the latest run
     ml_feature_correlations  one row per (run, view, lag, feature pair)
+    ml_baselines             per-country and per-period-kind baselines, rebuilt with every run (ml/baselines.py)
 
 Derived data: the flow rebuilds it every night and manages its own retention, so database/pruning.py excludes it.
 Trevor may read all three (decision of 2026-12-04, pinned in Trevor's table-policy tests).
@@ -52,7 +53,26 @@ class MlCorrelationTables(BaseTable[MlCorrelationRecord]):
                     value    REAL,
                     baseline REAL,
                     country_code TEXT,
+                    period_id INTEGER,
                     PRIMARY KEY (run_id, date, feature)
+                )
+            """)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(ml_daily_features)")}
+            if "period_id" not in cols:         # tables made before schema version 3
+                conn.execute("ALTER TABLE ml_daily_features ADD COLUMN period_id INTEGER")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS ml_baselines (
+                    scope       TEXT NOT NULL CHECK (scope IN ('kind', 'country')),
+                    scope_key   TEXT NOT NULL,
+                    feature     TEXT NOT NULL,
+                    window_days INTEGER NOT NULL,
+                    median      REAL,
+                    spread      REAL,
+                    n           INTEGER NOT NULL,
+                    first_date  TEXT,
+                    last_date   TEXT,
+                    computed_at TEXT NOT NULL,
+                    PRIMARY KEY (scope, scope_key, feature)
                 )
             """)
             conn.execute("""

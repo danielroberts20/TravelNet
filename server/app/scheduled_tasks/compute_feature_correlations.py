@@ -5,7 +5,8 @@ compute-daily-summary (08:00) and check-health-gaps (09:00), and clear of the he
 
 Reads daily_summary and the unresolved health gaps, builds the cleaned feature table (ml/correlations/features.py),
 computes every pair in three views at lags 0 and 1 (ml/correlations/stats.py) and writes one run to ml_runs,
-ml_daily_features and ml_feature_correlations (ml/correlations/store.py). No notification on success; a failure
+ml_daily_features and ml_feature_correlations (ml/correlations/store.py). Each day carries its period id, and the
+per-country and per-period-kind baselines (ml/baselines.py) are rebuilt into ml_baselines in the same transaction. No notification on success; a failure
 or crash alerts through the usual hooks and the run is marked failed.
 """
 
@@ -27,6 +28,8 @@ from config.general import (
     ML_CORR_MIN_PAIRS,
 )
 from database.connection import get_conn
+from database.periods.accessor import list_periods
+from ml.baselines import compute_baselines
 from ml.correlations.catalogue import EXCLUDED, FAMILIES
 from ml.correlations.features import build_feature_table, load_inputs
 from ml.correlations.stats import compute_correlations
@@ -51,14 +54,22 @@ def run_feature_correlations(conn, params: dict) -> dict:
         result = compute_correlations(table, min_pairs=params["min_pairs"], fdr_q=params["fdr_q"],
                                       baseline_days=params["baseline_days"],
                                       baseline_min_days=params["baseline_min_days"])
+        kinds = {p.id: p.kind for p in list_periods(conn)}
+        pid = table.period_id if table.period_id is not None else table.country.map(lambda _: None)
         features = []
         for f in table.features:
             vals, base = table.values[f.key], result.baseline[f.key]
             for ts in table.values.index:
-                v, b, cc = vals.loc[ts], base.loc[ts], table.country.loc[ts]
+                v, b, cc, p = vals.loc[ts], base.loc[ts], table.country.loc[ts], pid.loc[ts]
                 if v == v:                                     # skip NaN days
                     features.append((ts.strftime("%Y-%m-%d"), f.key, float(v), None if b != b else float(b),
-                                     cc if isinstance(cc, str) else None))
+                                     cc if isinstance(cc, str) else None,
+                                     int(p) if p is not None and p == p else None))
+        kind = pid.map(lambda p: kinds.get(int(p)) if p is not None and p == p else None)
+        baselines = compute_baselines(table.values, table.country, kind)
+        period_days = {}
+        for p in pid.dropna():
+            period_days[int(p)] = period_days.get(int(p), 0) + 1
         tested = [r for r in result.rows if r["q_value"] is not None]
         summary = {
             "run_id": run_id,
@@ -69,15 +80,17 @@ def run_feature_correlations(conn, params: dict) -> dict:
             "significant_day_to_day": sum(1 for r in tested if r["view"] == "day_to_day"
                                           and r["q_value"] < params["fdr_q"]),
             "robust": sum(r["robust"] for r in result.rows),
+            "baselines": len(baselines),
         }
         notes = {"features": [{"key": f.key, "label": f.label, "unit": f.unit, "family": f.family,
                                "calendar_proxy": f.calendar_proxy,
                                "valid_days": int(table.values[f.key].notna().sum())} for f in table.features],
                  "families": FAMILIES,
                  "excluded_this_run": table.excluded, "excluded_by_design": EXCLUDED,
-                 "transit_days_excluded": table.transit_days_excluded}
+                 "transit_days_excluded": table.transit_days_excluded,
+                 "periods": [{"id": i, "kind": kinds.get(i), "days": n} for i, n in sorted(period_days.items())]}
         save_run(conn, run_id, result.rows, features, days_used=len(days), features_used=len(table.features),
-                 notes=notes)
+                 notes=notes, baselines=baselines)
     except Exception as e:
         fail_run(conn, run_id, f"{type(e).__name__}: {e}")
         raise

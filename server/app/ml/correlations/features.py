@@ -31,6 +31,7 @@ class FeatureTable:
     excluded: dict[str, str] = field(default_factory=dict)   # feature key → reason it was left out of this run
     days_in_range: int = 0
     transit_days_excluded: int = 0
+    period_id: Optional[pd.Series] = None     # period id per date (NaN where unknown)
 
 
 def load_inputs(conn: sqlite3.Connection) -> tuple[list[dict], list[dict]]:
@@ -123,6 +124,7 @@ def build_feature_table(days: list[dict], gaps: list[dict], *, exclude_transit: 
 
     frame = pd.DataFrame(columns, index=dates, dtype=float).reindex(index)
     country = pd.Series([d.get("country_code") for d in days], index=dates, dtype=object).reindex(index)
+    period_id = pd.Series([d.get("period_id") for d in days], index=dates, dtype=object).reindex(index)
 
     kept = []
     for f in catalogue:
@@ -136,7 +138,8 @@ def build_feature_table(days: list[dict], gaps: list[dict], *, exclude_transit: 
         else:
             kept.append(f)
     frame = frame[[f.key for f in kept]]
-    return FeatureTable(frame, country, kept, excluded, days_in_range=len(index), transit_days_excluded=transit)
+    return FeatureTable(frame, country, kept, excluded, days_in_range=len(index), transit_days_excluded=transit,
+                        period_id=period_id)
 
 
 def stay_segments(country: pd.Series) -> pd.Series:

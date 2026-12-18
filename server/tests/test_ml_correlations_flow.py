@@ -54,7 +54,7 @@ def _fill(conn, n=120):
 
 def test_tables_are_created(db):
     names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {"ml_runs", "ml_daily_features", "ml_feature_correlations"} <= names
+    assert {"ml_runs", "ml_daily_features", "ml_feature_correlations", "ml_baselines"} <= names
 
 
 def test_a_run_writes_correlations_and_features(db):
