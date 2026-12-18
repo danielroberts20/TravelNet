@@ -42,3 +42,25 @@ def test_registered_and_scheduled():
     assert "from scheduled_tasks.daily_heartbeat import daily_heartbeat_flow" in src
     assert '"daily-heartbeat":' in src and "daily_heartbeat_flow," in src
     assert SCHEDULE_CONFIGS["daily-heartbeat"][0] == "0 8 * * *"
+
+
+def test_record_sent_writes_the_time_and_never_raises(tmp_path):
+    import json
+    f = tmp_path / "hb.json"
+    hb.record_sent(f)
+    assert json.loads(f.read_text())["sent_at"].endswith("Z")
+    hb.record_sent(tmp_path / "missing_dir" / "hb.json")      # unwritable: logged, not raised
+
+
+def test_status_exposes_the_last_sent_time(monkeypatch):
+    import metadata.system_status as ss
+    monkeypatch.setattr(ss, "_heartbeat_sent_at", lambda: "2026-12-18T08:00:03Z")
+    from contextlib import contextmanager
+
+    @contextmanager
+    def fake_conn(read_only=True):
+        yield None
+
+    monkeypatch.setattr(ss, "get_conn", fake_conn)
+    monkeypatch.setattr(ss, "capture_policy_for", lambda *a, **k: type("P", (), {"mode": "full"})())
+    assert ss.build_status(sources=())["daily_heartbeat"] == {"last_sent_at": "2026-12-18T08:00:03Z"}

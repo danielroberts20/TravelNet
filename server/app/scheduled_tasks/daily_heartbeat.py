@@ -5,16 +5,20 @@ Reads the same "System OK?" status as the Dashboard badge (metadata/system_statu
 sources): a quiet push, "All sources OK, last bank sync 02:10". Amber: the same quiet push naming what is late.
 Red: a time-sensitive push naming what is dead. A day with no line at all is itself the signal.
 """
+import json
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 from prefect import flow, get_run_logger
 
+from config.general import DATA_DIR
 from metadata.system_status import AMBER, OK, RED, build_status
 from notifications import log_on_success, notify_on_completion, send_notification
 from scheduled_tasks.job_logging import logger_or_fallback
 
 logger = logging.getLogger(__name__)
+
+SENT_FILE = DATA_DIR / "daily_heartbeat.json"   # when the last heartbeat went out; the Watchdog reads it to notice a missing one
 
 
 def _hhmm(ts: str | None) -> str | None:
@@ -43,6 +47,14 @@ def heartbeat_message(status: dict) -> tuple[str, str, bool]:
     return "System OK", "All sources OK" + (f", last bank sync {sync}" if sync else "") + ".", False
 
 
+def record_sent(path=None) -> None:
+    """Remember when the heartbeat went out. Never raises: a missing record only means the Watchdog stays quiet."""
+    try:
+        (path or SENT_FILE).write_text(json.dumps({"sent_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}))
+    except OSError as e:
+        logger.warning("heartbeat: could not record the send time: %s", e)
+
+
 @flow(name="daily-heartbeat", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success], retries=2, retry_delay_seconds=60)
 def daily_heartbeat_flow():
@@ -50,6 +62,7 @@ def daily_heartbeat_flow():
     status = build_status()
     title, body, urgent = heartbeat_message(status)
     send_notification(title=title, body=body, time_sensitive=urgent)
+    record_sent()
     log.info("heartbeat: %s (%s)", status["state"], body)
     return {"state": status["state"]}
 
