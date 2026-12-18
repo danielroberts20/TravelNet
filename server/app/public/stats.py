@@ -125,16 +125,59 @@ def get_current_leg(data: dict) -> Optional[dict]:
     return None
 
 
-def get_days_travelling(data: dict) -> int:
+def period_summary(today: Optional[date] = None) -> Optional[dict]:
     """
-    Days since the first actual arrival date.
-    Returns 0 if not yet departed.
+    The travel period as the public site may see it: where we are in it, never its name, kind, country or timezone.
+
+      {"state": "next" | "current" | "finished", "start_date", "end_date" (None while open),
+       "days_in": days since the start (current), "days_until": days to the start (next)}
+
+    Comes from the periods table (database/periods/accessor.py); None when no period can be read.
     """
+    from database.periods.accessor import get_current_period
+    today = today or date.today()
+    try:
+        p = get_current_period(kind="travel", today=today.isoformat())
+    except Exception as e:   # the public endpoint must keep answering
+        logger.warning("period_summary: could not read periods (%s)", e)
+        return None
+    if p is None:
+        return None
+    start, end = p.start, (date.fromisoformat(p.end_date) if p.end_date else None)
+    if today < start:
+        state = "next"
+    elif end is not None and today > end:
+        state = "finished"
+    else:
+        state = "current"
+    return {
+        "state": state,
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat() if end else None,
+        "days_in": (today - start).days if state == "current" else None,
+        "days_until": (start - today).days if state == "next" else None,
+    }
+
+
+def get_days_travelling(data: dict, today: Optional[date] = None) -> int:
+    """
+    Days travelled in the current travel period (from the periods table): since its start while it is current, its
+    whole length once finished, 0 before it starts. Without any period, days since the first actual leg arrival
+    (the old rule; the first leg arrives on the period's start day, so the two agree today).
+    """
+    today = today or date.today()
+    period = period_summary(today)
+    if period:
+        if period["state"] == "current":
+            return period["days_in"]
+        if period["state"] == "finished":
+            return (date.fromisoformat(period["end_date"]) - date.fromisoformat(period["start_date"])).days
+        return 0
     legs = data.get("legs") or []
     for leg in legs:
         first_arrival = _parse_date(leg.get("actual", {}).get("arrival"))
         if first_arrival:
-            return (date.today() - first_arrival).days
+            return (today - first_arrival).days
     return 0
 
 
@@ -270,6 +313,7 @@ def build_public_stats() -> dict:
     payload = {
         "status": status,
         "days_travelling": get_days_travelling(data),
+        "period": period_summary(),
         "countries_visited": countries["full"],
         "stopover_countries": countries["stopover"],
         "total_countries": countries["total"],
