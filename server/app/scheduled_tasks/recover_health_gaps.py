@@ -54,14 +54,17 @@ from notifications import (
 
 @flow(name="Recover Health Gaps", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def recover_health_gaps_flow(
-    force: bool = False,
+    force: bool = True,
     max_requests: Optional[int] = None,
     max_tier: int = 3,
     dry_run: bool = False,
 ) -> dict:
     """Pull confirmed health gaps from the phone, in a budgeted session.
 
-    force         ignore the notification cooldown and digest-day rules
+    force         ignore the notification cooldown and digest-day rules. Defaults to True because
+                  a run from the dashboard / Prefect UI passes no parameters and is always a manual
+                  request; the daily check passes force=False explicitly. A forced run with nothing
+                  to recover sends a short "no confirmed gaps" message instead of staying silent.
     max_requests  HAE requests this session may use (None = HEALTH_GAP_RECOVERY_MAX_REQUESTS, 0 = no limit);
                   whole gaps only, so a session never leaves one half pulled
     max_tier      only recover gaps up to this tier (1 loud, 2 walking, 3 sparse-only)
@@ -123,6 +126,7 @@ def recover_health_gaps_flow(
         "points": outcome.points,
         "remaining": len(outcome.remaining),
         "dry_run": dry_run,
+        "detail": outcome.detail,   # why a run did nothing (cooldown, nothing to do, ...)
     }
     log.info("Health gap recovery: %s", result)
     record_flow_result(result)

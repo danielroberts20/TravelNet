@@ -149,7 +149,7 @@ def recover_gaps_from_phone() -> dict:
     if not recovery_configured():
         return {"status": "disabled"}
     try:
-        return recover_health_gaps_flow()
+        return recover_health_gaps_flow(force=False)
     except Exception as e:
         log.warning("Health gap recovery failed: %s", e)
         return {"status": "error"}
