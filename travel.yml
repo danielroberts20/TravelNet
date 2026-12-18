@@ -24,7 +24,10 @@ meta:
   current_leg_override: null  # null | leg id e.g. "australia"
   base_country: "UK"
   base_city: "London"
+  # trip_start and trip_end are a published MIRROR of the travel period in TravelNet (the periods table owns them).
+  # The portfolio countdown reads them. The daily public-stats push warns when they drift from the period.
   trip_start: "2026-06-11"    # date of first departure — used for countdown
+  trip_end: null              # date the trip ends; null while it is open
   display:
     pill: "Travelling · Melbourne"
     label: "Melbourne, Australia"

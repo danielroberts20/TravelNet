@@ -74,3 +74,40 @@ def test_payloads_carry_the_period(db):
          patch.object(stats, "get_db_stats", return_value={"gps_points": 1, "health_records": 1, "transactions": 1, "last_synced": None}):
         payload = stats.build_public_stats()
     assert payload["period"]["state"] == "current" and "days_travelling" in payload and "status" in payload
+
+
+# ---- the travel.yml mirror (step 6b) ------------------------------------------------------------------------------
+
+def test_mirror_in_step_is_quiet(db):
+    data = {"meta": {"trip_start": "2026-06-11", "trip_end": None}}
+    assert stats.trip_mirror_drift(data, date(2026, 9, 1)) is None
+
+
+def test_missing_mirror_keys_are_not_drift(db):
+    assert stats.trip_mirror_drift({"meta": {}}, date(2026, 9, 1)) is None
+    assert stats.trip_mirror_drift({}, date(2026, 9, 1)) is None
+
+
+def test_start_drift_is_reported(db):
+    msg = stats.trip_mirror_drift({"meta": {"trip_start": "2026-06-12"}}, date(2026, 9, 1))
+    assert "meta.trip_start is 2026-06-12" in msg and "2026-06-11" in msg
+
+
+def test_end_drift_is_reported_both_ways(db):
+    assert "meta.trip_end is empty but the period says" not in (stats.trip_mirror_drift({"meta": {"trip_end": None}}, date(2026, 9, 1)) or "")
+    with get_conn() as c:
+        c.execute("UPDATE periods SET end_date = '2029-05-31'")
+    assert "meta.trip_end is empty but the period says 2029-05-31" in stats.trip_mirror_drift({"meta": {"trip_end": None}}, date(2026, 9, 1))
+    assert stats.trip_mirror_drift({"meta": {"trip_end": "2029-05-31"}}, date(2026, 9, 1)) is None
+
+
+def test_no_period_no_verdict(tmp_path):
+    with patch("config.general.COUNTRY_DEPARTURE_DATES", {}), patch("database.connection.DB_FILE", tmp_path / "x.db"):
+        assert stats.trip_mirror_drift({"meta": {"trip_start": "2026-06-11"}}, date(2026, 9, 1)) is None
+
+
+def test_the_shipped_travel_yml_is_in_step_with_the_seed():
+    import yaml
+    from pathlib import Path
+    meta = yaml.safe_load((Path(__file__).resolve().parents[3] / "travel.yml").read_text())["meta"]
+    assert meta["trip_start"] == "2026-06-11" and "trip_end" in meta and meta["trip_end"] is None

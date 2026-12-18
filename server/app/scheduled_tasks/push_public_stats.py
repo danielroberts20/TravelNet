@@ -20,8 +20,8 @@ from prefect import task, flow
 from prefect.logging import get_run_logger
 
 from config.settings import settings
-from public.stats import build_public_stats
-from notifications import record_flow_result, notify_on_completion, log_on_success
+from public.stats import _load_travel_yml, build_public_stats, trip_mirror_drift
+from notifications import record_flow_result, notify_on_completion, log_on_success, warning_notification
 
 GITHUB_API = "https://api.github.com"
 TARGET_PATH = "docs/public_stats.json"
@@ -45,6 +45,21 @@ def build_stats_payload() -> dict:
     payload = build_public_stats()
     logger.info("Public stats payload built.")
     return payload
+
+
+@task
+def check_trip_mirror() -> str | None:
+    """Warn (digest, not a push) when travel.yml's trip_start or trip_end drifts from the travel period."""
+    logger = get_run_logger()
+    try:
+        drift = trip_mirror_drift(_load_travel_yml())
+    except Exception as e:   # a guard must never stop the push
+        logger.warning("Could not check the travel.yml mirror: %s", e)
+        return None
+    if drift:
+        logger.warning(drift)
+        warning_notification(drift)
+    return drift
 
 
 @task(retries=2, retry_delay_seconds=10)
@@ -83,8 +98,9 @@ def push_stats_to_github(payload: dict) -> str:
 def push_public_stats_flow():
     logger = get_run_logger()
     payload = build_stats_payload()
+    drift = check_trip_mirror()
     result = push_stats_to_github(payload)
     logger.info("public_stats.json pushed to GitHub successfully.")
-    flow_result = {"result": result}
+    flow_result = {"result": result, "mirror_drift": drift}
     record_flow_result(flow_result)
     return flow_result

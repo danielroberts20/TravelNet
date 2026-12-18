@@ -159,6 +159,28 @@ def period_summary(today: Optional[date] = None) -> Optional[dict]:
     }
 
 
+def trip_mirror_drift(data: dict, today: Optional[date] = None) -> Optional[str]:
+    """
+    A message when travel.yml's published mirror (meta.trip_start, meta.trip_end) differs from the travel period in the
+    periods table, else None. A missing key is not drift (the mirror is optional). Read-only: nothing is edited.
+    """
+    period = period_summary(today)
+    meta = (data or {}).get("meta") or {}
+    if period is None:
+        return None
+    problems = []
+    for key, want in (("trip_start", period["start_date"]), ("trip_end", period["end_date"])):
+        if key not in meta:
+            continue
+        have = _parse_date(meta.get(key))
+        have = have.isoformat() if have else None
+        if have != want:
+            problems.append(f"meta.{key} is {have or 'empty'} but the period says {want or 'open'}")
+    if not problems:
+        return None
+    return "travel.yml mirror out of step with the periods table: " + "; ".join(problems)
+
+
 def get_days_travelling(data: dict, today: Optional[date] = None) -> int:
     """
     Days travelled in the current travel period (from the periods table): since its start while it is current, its
