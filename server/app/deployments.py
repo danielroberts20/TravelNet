@@ -13,6 +13,8 @@ from scheduled_tasks.check_openai_budget import check_openai_budget_flow
 from scheduled_tasks.daily_heartbeat import daily_heartbeat_flow
 from scheduled_tasks.refresh_trevor_replica import refresh_trevor_replica_flow
 from scheduled_tasks.daily_brief import daily_brief_flow
+from scheduled_tasks.anomaly_explainer import anomaly_explainer_flow
+from scheduled_tasks.triage_failures import triage_failures_flow
 from scheduled_tasks.backfill_gbp import backfill_gbp_flow
 from scheduled_tasks.send_warn_error_log import send_warn_error_log_flow
 from scheduled_tasks.reset_api_usage import reset_api_usage_flow
@@ -104,6 +106,8 @@ FLOW_REGISTRY = {
     "daily-heartbeat":             daily_heartbeat_flow,
     "refresh-trevor-replica":      refresh_trevor_replica_flow,
     "daily-brief":                 daily_brief_flow,
+    "anomaly-explainer":           anomaly_explainer_flow,
+    "triage-failures":             triage_failures_flow,
     "push-public-stats":           push_public_stats_flow,
     "identify-location-noise":     flag_location_noise_flow,
     "retroactive-location-scan":   retroactive_location_scan_flow,
