@@ -75,6 +75,9 @@ SCHEDULE_CONFIGS = {
 
     "check-openai-budget":              ("10 10 * * *",            "Daily: warn when the estimated OpenAI credit drops below OPENAI_CREDIT_LOW"),
 
+    # Reliability
+    "daily-heartbeat":                  ("0 8 * * *",               "Daily: one calm push saying whether every source is reporting (red is time-sensitive)"),
+
     # Watchdog
     "check-watchdog":                  (None,              "Manual: check for a recent Watchdog heartbeat and ping the dead-man's switch. Runs every 5 minutes from the worker's ticker, not Prefect"),
 
