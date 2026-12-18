@@ -9,7 +9,7 @@ services:
     environment:
       CRONTAB_FILE: "/var/spool/cron/crontabs/dan"
       PREFECT_API_URL: "http://prefect-server:4200/api"   # same Docker network; no Tailscale dependency
-      PREFECT_UI_URL: "http://travelnet.tail186ff8.ts.net:4200"   # browser-facing, used only for run links in logs
+      PREFECT_UI_URL: "https://travelnet.tail186ff8.ts.net:8443"   # browser-facing, used only for run links in logs
     volumes:
       - /mnt/ssd/docker/services/travelnet/data:/data
       - type: bind
@@ -96,7 +96,7 @@ services:
       ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
       CSP_MODE: "${CSP_MODE:-report-only}"   # Dashboard Content-Security-Policy: report-only | enforce | off
       PREFECT_API_URL: "http://prefect-server:4200/api"   # was the app.py default (Tailscale hostname)
-      PREFECT_UI_URL:  "http://travelnet.tail186ff8.ts.net:4200"   # browser-facing link; change when Tailscale is retired
+      PREFECT_UI_URL:  "https://travelnet.tail186ff8.ts.net:8443"   # browser-facing link; change when Tailscale is retired
       PREFECT_API_AUTH_STRING: "${PREFECT_API_AUTH_STRING:-}"   # Prefect server HTTP Basic credentials ("user:password")
       DOCKER_HOST: "tcp://docker-proxy:2375"   # allow-listed proxy, not the raw socket (see docker-proxy/haproxy.cfg)
     volumes:
@@ -167,7 +167,7 @@ services:
     env_file: .env
     environment:
       - PREFECT_API_URL=http://prefect-server:4200/api
-      - PREFECT_UI_URL=http://travelnet.tail186ff8.ts.net:4200
+      - PREFECT_UI_URL=https://travelnet.tail186ff8.ts.net:8443
       - PREFECT_RUNNER_SERVER_ENABLE=true   # Prefect's built-in runner health endpoint on 127.0.0.1:8080 (503 if it has not polled for 20 s)
     volumes:
       - /mnt/ssd/docker/services/travelnet/data:/data
