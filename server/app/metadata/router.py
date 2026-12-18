@@ -83,6 +83,13 @@ def get_watchdog():
     }
 
 
+@router.get("/system-status", dependencies=[Depends(require_watchdog_read)])
+def get_system_status():
+    """The "System OK?" read: every source's last-seen against its own cadence (ok / amber / red)."""
+    from metadata.system_status import build_status
+    return build_status()
+
+
 @router.get("/readiness", dependencies=[Depends(require_watchdog_read)])
 def get_readiness_endpoint():
     """Host/DB readiness for the Watchdog. Always 200 when the API is up: the Watchdog
