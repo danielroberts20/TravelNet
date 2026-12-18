@@ -39,8 +39,7 @@ def test_a_missing_day_is_stated_not_invented(tmp_path):
 
 
 def test_flow_does_nothing_when_the_brief_is_off():
-    off = {"features": {"brief": False}}
-    with mock.patch.object(db, "insights_state", return_value=off), mock.patch.object(db, "post_brief") as post:
+    with mock.patch.object(db, "feature_on", return_value=False), mock.patch.object(db, "post_brief") as post:
         assert db.run_daily_brief()["status"] == "skipped"
     post.assert_not_called()
 
@@ -57,7 +56,7 @@ def test_flow_sends_yesterdays_facts_when_on(tmp_path):
         def __enter__(self): return conn
         def __exit__(self, *a): return False
 
-    with mock.patch.object(db, "insights_state", return_value={"features": {"brief": True}}), \
+    with mock.patch.object(db, "feature_on", return_value=True), \
          mock.patch.object(db, "get_conn", return_value=Ctx()), mock.patch.object(db, "build_status", return_value=STATUS), \
          mock.patch.object(db, "post_brief", fake_post):
         out = db.run_daily_brief(now=datetime(2026, 12, 16, 7, 15, tzinfo=timezone.utc))

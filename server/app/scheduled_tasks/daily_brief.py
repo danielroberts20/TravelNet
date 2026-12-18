@@ -15,9 +15,9 @@ from prefect import flow, get_run_logger
 from config.settings import settings
 from database.connection import get_conn
 from metadata.system_status import build_status
-from metadata.trevor_insights import insights_state
 from notifications import log_on_success, notify_on_completion
 from scheduled_tasks.job_logging import logger_or_fallback
+from scheduled_tasks.trevor_client import feature_on
 
 logger = logging.getLogger(__name__)
 
@@ -60,8 +60,7 @@ def post_brief(day: str, facts: dict, post=httpx.post) -> dict:
 
 
 def run_daily_brief(now: datetime | None = None, post=httpx.post) -> dict:
-    state = insights_state()
-    if not state["features"]["brief"]:
+    if not feature_on("brief"):
         return {"status": "skipped", "reason": "the master switch or the brief toggle is off"}
     day = ((now or datetime.now(timezone.utc)) - timedelta(days=1)).strftime("%Y-%m-%d")
     with get_conn(read_only=True) as conn:
