@@ -88,3 +88,9 @@ def test_registered_and_scheduled():
                 "from scheduled_tasks.triage_failures import triage_failures_flow"):
         assert imp in src
     assert SCHEDULE_CONFIGS["anomaly-explainer"][0] == "30 7 * * *" and SCHEDULE_CONFIGS["triage-failures"][0] == "*/30 * * * *"
+
+
+def test_recent_runs_filter_matches_prefects_schema():
+    """Regression: a live 422 showed flow_id is not allowed under flow_runs; the flow filter is top-level."""
+    b = tr.recent_runs_body("f1")
+    assert b["flows"] == {"id": {"any_": ["f1"]}} and "flow_id" not in b["flow_runs"]

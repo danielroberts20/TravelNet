@@ -37,6 +37,12 @@ def failed_runs(now: datetime) -> list[dict]:
         "state": {"type": {"any_": ["FAILED", "CRASHED"]}}, "start_time": {"after_": since}}})
 
 
+def recent_runs_body(flow_id: str) -> dict:
+    """Prefect rejects a flow_id inside flow_runs (extra_forbidden); the flow filter is a top-level key."""
+    return {"limit": 8, "sort": "START_TIME_DESC", "flows": {"id": {"any_": [flow_id]}},
+            "flow_runs": {"state": {"type": {"not_any_": ["SCHEDULED"]}}}}
+
+
 def build_facts(run: dict, flow_name: str, recent: list[dict]) -> dict:
     state = run.get("state") or {}
     return {"flow": flow_name, "state": state.get("name") or state.get("type"), "started": run.get("start_time"),
@@ -57,8 +63,7 @@ def run_triage(now: datetime | None = None, post=post_explain) -> dict:
         if flow_name == SELF:
             continue
         seen += 1
-        recent = _post("/flow_runs/filter", {"limit": 8, "sort": "START_TIME_DESC", "flow_runs": {
-            "flow_id": {"any_": [run["flow_id"]]}, "state": {"type": {"not_any_": ["SCHEDULED"]}}}})
+        recent = _post("/flow_runs/filter", recent_runs_body(run["flow_id"]))
         out = post("triage", f"run:{run['id']}", build_facts(run, flow_name, recent))
         done += out.get("status") == "ok"          # cached runs are free and don't count against the cap on new calls
     return {"status": "ok", "failed_seen": seen, "new_notes": done}
