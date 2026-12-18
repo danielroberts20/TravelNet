@@ -333,12 +333,12 @@ def test_check_flow_with_no_rows_is_quiet():
 
 
 def test_flow_registered_scheduled_and_table_registered():
-    from config.schedules import SCHEDULE_CONFIGS
+    from config.schedules import SCHEDULE_CONFIGS, TICKER_SCHEDULES
     app = REPO / "server" / "app"
     deployments = (app / "deployments.py").read_text()
     assert "from scheduled_tasks.check_compute_power import check_compute_power_flow" in deployments
     assert '"check-compute-power":         check_compute_power_flow,' in deployments
-    cron = SCHEDULE_CONFIGS["check-compute-power"][0]
+    cron = TICKER_SCHEDULES["check-compute-power"][0]   # runs from the ticker, not Prefect
     assert cron == "7,22,37,52 * * * *" and all(int(m) % 15 for m in cron.split()[0].split(","))
     setup = (app / "database" / "setup.py").read_text()
     assert "from database.compute.power import table as compute_power_table" in setup

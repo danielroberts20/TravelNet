@@ -142,4 +142,6 @@ if __name__ == "__main__":
         )
         for name, (cron, desc) in SCHEDULE_CONFIGS.items()
     ]
+    from ticker import start_ticker
+    start_ticker()   # the 5 to 15 minute jobs run here, not in Prefect (see ticker.py)
     serve(*deployments)
