@@ -20,6 +20,7 @@ from database.connection import get_conn
 SCHEMA_HISTORY = {
     1: "Baseline ledger; adds periods and daily_summary.period_id",
     2: "periods gain journal_cadence and journal_retro_days (per-period journal rules)",
+    3: "ml_daily_features gains period_id; new ml_baselines (per-country and per-kind baselines)",
 }
 CURRENT_SCHEMA_VERSION = max(SCHEMA_HISTORY)
 SCHEMA_VERSION_NOTE = SCHEMA_HISTORY[CURRENT_SCHEMA_VERSION]
