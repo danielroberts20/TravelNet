@@ -52,7 +52,8 @@ def _stale_hours(policy) -> tuple[float, float]:
 
 
 def _shortcuts(policy) -> tuple[float, float]:
-    amber = max(policy.shortcuts_interval_minutes * 6 / 60, 6.0)
+    # The backfill goes quiet overnight and when the phone is still, so allow half a day before amber.
+    amber = max(policy.shortcuts_interval_minutes * 12 / 60, 12.0)
     return (amber, amber * 4)
 
 
