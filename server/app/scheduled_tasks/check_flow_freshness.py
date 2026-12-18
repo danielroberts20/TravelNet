@@ -85,6 +85,24 @@ def find_stale(deployments: list[dict], last_success: dict[str, datetime | None]
     return sorted(stale, key=lambda s: s["name"])
 
 
+def find_stale_ticker(state: dict, schedules: dict, now: datetime) -> list[dict]:
+    """Same rule for the jobs the worker's ticker runs (ticker.py), from its state file instead of Prefect runs.
+
+    No state file at all (first start after a deploy) proves nothing, so it is skipped. A job missing from a state
+    file that exists has never succeeded since the ticker began.
+    """
+    if not state:
+        return []
+    stale = []
+    for name, (cron, _desc) in schedules.items():
+        period = expected_period(cron, None, now)
+        limit = max(STALE_FACTOR * period, MIN_STALE)
+        last = _parse((state.get(name) or {}).get("last_success"))
+        if last is None or now - last > limit:
+            stale.append({"name": name, "age": None if last is None else now - last, "period": period})
+    return sorted(stale, key=lambda s: s["name"])
+
+
 def _human(delta: timedelta) -> str:
     hours = delta.total_seconds() / 3600
     return f"{hours:.0f}h" if hours < 48 else f"{hours / 24:.0f}d"
@@ -154,6 +172,9 @@ def check_flow_freshness_flow():
     scheduled = [d for d in deployments if deployment_period(d, now) is not None]
     last_success = {d["id"]: fetch_last_success(d["id"]) for d in scheduled}
     stale = find_stale(deployments, last_success, now, fetch_history_start())
+    from config.schedules import TICKER_SCHEDULES
+    from ticker import read_state
+    stale = sorted(stale + find_stale_ticker(read_state(), TICKER_SCHEDULES, now), key=lambda s: s["name"])
     if stale:
         log.warning("%d stale flow(s): %s", len(stale), ", ".join(s["name"] for s in stale))
         error_notification(format_alert(stale))

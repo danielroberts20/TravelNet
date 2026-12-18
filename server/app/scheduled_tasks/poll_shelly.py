@@ -4,7 +4,7 @@ poll_shelly.py
 Polls the Shelly smart plug for current power draw and upserts a daily
 aggregate into power_daily.
 
-Runs every 5 minutes via Prefect. The upsert pattern means the daily row
+Runs every 5 minutes from the worker's ticker (ticker.py), not Prefect; the flow is kept for manual runs. The upsert pattern means the daily row
 is updated on every run — if the Pi restarts mid-day, no data is lost.
 
 This flow fires ~288 times a day, so it is deliberately lean: plain functions
@@ -22,6 +22,7 @@ from prefect import flow, get_run_logger
 from config.settings import settings
 from database.power.table import table as power_table
 from notifications import notify_on_completion
+from scheduled_tasks.job_logging import logger_or_fallback
 
 SHELLY_TIMEOUT = 5
 
@@ -44,9 +45,9 @@ def fetch_shelly_reading() -> dict:
     }
 
 
-@flow(name="Get Power Statistics", on_failure=[notify_on_completion], on_crashed=[notify_on_completion])
-def poll_shelly_flow():
-    log = get_run_logger()
+def run_poll_shelly() -> None:
+    """The job. Runs from the ticker every 5 minutes (not Prefect); the flow below runs it on demand."""
+    log = logger_or_fallback(get_run_logger, __name__)
 
     try:
         reading = fetch_shelly_reading()
@@ -61,3 +62,8 @@ def poll_shelly_flow():
         f"Power: min={record.min_w}W max={record.max_w}W avg={record.avg_w}W "
         f"total={record.total_wh}Wh readings={record.readings}"
     )
+
+
+@flow(name="Get Power Statistics", on_failure=[notify_on_completion], on_crashed=[notify_on_completion])
+def poll_shelly_flow():
+    run_poll_shelly()

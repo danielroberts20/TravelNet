@@ -1,6 +1,6 @@
 """
 Compute PC power check.
-Scheduled: every 15 minutes at :07, :22, :37 and :52 (clear of the health monitor's quarter-hour ticks).
+Runs from the worker's ticker (ticker.py), not Prefect: every 15 minutes at :07, :22, :37 and :52 (clear of the health monitor's quarter-hour ticks).
 
 The power guard on the PC reports every 10 minutes (POST /compute/heartbeat), and pushes that depend on a heartbeat
 arriving are sent from that route. This flow covers what needs no heartbeat: the guard going silent while the PC is
@@ -23,6 +23,7 @@ from config.settings import settings
 from compute import power
 from database.connection import get_conn
 from notifications import log_on_success, notify_on_completion, record_flow_result, send_notification
+from scheduled_tasks.job_logging import logger_or_fallback
 
 
 def pc_reachable(timeout: float = 3.0) -> bool:
@@ -47,14 +48,20 @@ def run_check(conn, now: datetime, reachable: bool, silent_minutes: float) -> di
     return {"row": row["id"], "pushed": len(pushes), "reachable": reachable}
 
 
-@flow(name="check-compute-power", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
-      on_completion=[log_on_success])
-def check_compute_power_flow() -> dict:
-    log = get_run_logger()
+def run_check_compute_power() -> dict:
+    """The job. Runs from the ticker every 15 minutes (not Prefect); the flow below runs it on demand."""
+    log = logger_or_fallback(get_run_logger, __name__)
     reachable = pc_reachable()
     with get_conn() as conn:
         result = run_check(conn, datetime.now(timezone.utc), reachable, float(COMPUTE_GUARD_SILENT_MINUTES))
     log.info("Compute power check: %s", result)
+    return result
+
+
+@flow(name="check-compute-power", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+      on_completion=[log_on_success])
+def check_compute_power_flow() -> dict:
+    result = run_check_compute_power()
     record_flow_result(result)
     return result
 

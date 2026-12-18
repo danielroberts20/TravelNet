@@ -9,6 +9,7 @@ from config.runtime import get_app_uptime
 from database.connection import get_conn
 from config.general import DATA_DIR
 from notifications import error_notification, notify_on_completion, ping_healthcheck
+from scheduled_tasks.job_logging import logger_or_fallback
 
 # One alert when the Watchdog goes stale, a reminder every REMINDER_HOURS while it stays down,
 # and a recovery note when it returns. (The Watchdog itself alerts once and goes quiet.)
@@ -26,7 +27,7 @@ def get_server_uptime() -> float:
     try:
         return get_app_uptime()
     except Exception as e:
-        get_run_logger().warning(f"Could not read app start time: {e}")
+        logger_or_fallback(get_run_logger, __name__).warning(f"Could not read app start time: {e}")
         return 0.0
 
 
@@ -91,11 +92,11 @@ def decide_alert(healthy: bool, state: dict, now: datetime) -> tuple[str | None,
     return None, state
 
 
-@flow(name="Check Watchdog", on_failure=[notify_on_completion], on_crashed=[notify_on_completion])
-def check_watchdog_flow():
-    log = get_run_logger()
+def run_check_watchdog() -> None:
+    """The job. Runs from the ticker every 5 minutes (not Prefect); the flow below runs it on demand."""
+    log = logger_or_fallback(get_run_logger, __name__)
 
-    # Off-site dead-man's switch: this flow runs every 5 min, so pings stop if TravelNet, its worker or the network dies.
+    # Off-site dead-man's switch: this job runs every 5 min from the worker's ticker, so pings stop if TravelNet, its worker or the network dies.
     ping_healthcheck()
 
     uptime = get_server_uptime()
@@ -120,3 +121,8 @@ def check_watchdog_flow():
 
     if action:
         save_alert_state(new_state)
+
+
+@flow(name="Check Watchdog", on_failure=[notify_on_completion], on_crashed=[notify_on_completion])
+def check_watchdog_flow():
+    run_check_watchdog()

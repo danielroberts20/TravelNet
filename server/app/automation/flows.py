@@ -148,6 +148,14 @@ class FlowReader:
                     if cron is None and not (isinstance(cron_node, ast.Constant) and cron_node.value is None):
                         cron = self._fstring(cron_node)
                     configs[name] = {"cron": cron, "description": _literal(desc_node) or _unparse(desc_node)}
+            elif target == "TICKER_SCHEDULES":
+                # Jobs run by the worker's ticker (UTC), not Prefect: their deployment is manual-only, but the
+                # real schedule is the ticker's.
+                for k, v in zip(node.value.keys, node.value.values):
+                    name = _literal(k)
+                    if isinstance(name, str) and isinstance(v, ast.Tuple) and v.elts and name in configs:
+                        configs[name]["cron"] = _literal(v.elts[0])
+                        configs[name]["ticker"] = True
             elif target == "FIXED_TIMEZONES":
                 for k, v in zip(node.value.keys, node.value.values):
                     name, tz = _literal(k), _literal(v)

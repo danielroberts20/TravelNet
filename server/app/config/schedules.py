@@ -76,10 +76,10 @@ SCHEDULE_CONFIGS = {
     "check-openai-budget":              ("10 10 * * *",            "Daily: warn when the estimated OpenAI credit drops below OPENAI_CREDIT_LOW"),
 
     # Watchdog
-    "check-watchdog":                   ("*/5 * * * *",             "Check for recent Watchdog heartbeat and send alert if stale"),
+    "check-watchdog":                  (None,              "Manual: check for a recent Watchdog heartbeat and ping the dead-man's switch. Runs every 5 minutes from the worker's ticker, not Prefect"),
 
     # Power
-    "poll-shelly":                      ("*/5 * * * *",             "Poll Shelly device for power readings"),
+    "poll-shelly":                     (None,              "Manual: poll the Shelly plug for power readings. Runs every 5 minutes from the worker's ticker, not Prefect"),
 
     # Daily summary
     "compute-daily-summary":            ("0 8 * * *",               "Compute health, location and Pi domains for the daily summary"),
@@ -97,11 +97,20 @@ SCHEDULE_CONFIGS = {
     "build-public-explorer":            ("50 9 * * *",              "Daily: build and check the public Explorer file (weekly aggregates); push it when PUBLIC_EXPLORER_PUSH is on"),
 
     # Compute PC power guard (minutes clear of the health monitor's quarter-hour ticks)
-    "check-compute-power":              ("7,22,37,52 * * * *",      "Every 15 min: push when the PC's power guard is silent, or the PC nears or passes its deadline"),
+    "check-compute-power":             (None,              "Manual: push when the PC's power guard is silent, or the PC nears or passes its deadline. Runs every 15 minutes from the worker's ticker, not Prefect"),
 
     # Sleep reminder
     "sleep-reminder-schedule":          ("0 12 * * *",              "Calculate and schedule sleep reminder for tonight"),
     "sleep-reminder-notify":            (None,                      "Manual: Send sleep reminder. Scheduled by the schedule flow")
+}
+
+
+# Jobs run by the in-worker ticker (ticker.py) instead of Prefect: they fire every 5 to 15 minutes and did about 90% of
+# all Prefect runs for under 7 seconds of work each. Cron in UTC; each also has a manual-only deployment above.
+TICKER_SCHEDULES = {
+    "check-watchdog":      ("*/5 * * * *",        "Check for recent Watchdog heartbeat; ping the dead-man's switch"),
+    "poll-shelly":         ("*/5 * * * *",        "Poll Shelly device for power readings"),
+    "check-compute-power": ("7,22,37,52 * * * *", "Push when the PC's power guard is silent or the PC nears its deadline"),
 }
 
 
