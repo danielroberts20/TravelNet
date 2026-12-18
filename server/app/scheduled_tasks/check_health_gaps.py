@@ -3,7 +3,7 @@ Daily health data gap detection and upload recency check.
 Scheduled: Every day at 09:00 (see config/schedules.py).
 
   - Checks whether any health data has landed in the DB in the last
-    HEALTH_UPLOAD_STALE_HOURS hours. Fires a Pushcut ERROR notification
+    the capture mode's stale hours (HEALTH_UPLOAD_STALE_HOURS in full mode). Fires a Pushcut ERROR notification
     on first detection and again every 24h if still stale.
   - Scans for gaps using per-metric absolute thresholds (health_gaps/config.py),
     groups correlated metrics into one outage event, and persists every event in
@@ -30,9 +30,9 @@ from config.editable import load_overrides
 load_overrides()
 
 from config.general import (
-    HEALTH_UPLOAD_STALE_HOURS,
     HEALTH_STALE_ALERT_FILE,
 )
+from database.periods.capture import capture_policy_for
 from database.connection import get_conn
 from health_gaps.scan import recovery_configured, scan_and_notify
 from notifications import error_notification, notify_on_completion, log_on_success, record_flow_result
@@ -106,7 +106,7 @@ def check_health_upload_recency() -> dict:
     else:
         latest = max(_to_dt(ts) for ts in candidates)
         stale_hours = round((now - latest).total_seconds() / 3600, 1)
-        stale = stale_hours > HEALTH_UPLOAD_STALE_HOURS
+        stale = stale_hours > capture_policy_for().health_stale_hours   # the current period's capture mode
         log.info("Most recent health data: %s (%.1fh ago)", latest.isoformat(), stale_hours)
 
     if stale:

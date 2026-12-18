@@ -19,7 +19,8 @@ from prefect.logging import get_run_logger
 
 from notifications import record_flow_result, notify_on_completion, log_on_success
 from scheduled_tasks.daily_summary.base import Domain, closed_after
-from config.general import WAKING_HOURS, EXPECTED_POINTS_PER_HOUR
+from config.general import WAKING_HOURS
+from database.periods.capture import capture_policy_for
 
 # ---------------------------------------------------------------------------
 # Compute function
@@ -135,7 +136,8 @@ def _movement(conn, ctx: dict) -> dict:
         WHERE timestamp >= ? AND timestamp < ?
     """, (waking_start, ctx["utc_end"])).fetchone()
 
-    expected = WAKING_HOURS * EXPECTED_POINTS_PER_HOUR
+    # The day's period sets the expected rate (capture mode); full mode is the EXPECTED_POINTS_PER_HOUR setting.
+    expected = WAKING_HOURS * capture_policy_for(ctx.get("date"), conn).overland_points_per_hour
     coverage = round(min(100.0, ovl_waking["n"] / expected * 100), 2) \
         if expected else None
     
