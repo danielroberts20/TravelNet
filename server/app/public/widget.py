@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from config.general import DATABASE_BACKUP_DIR, DB_FILE
 from database.connection import get_conn
-from public.stats import _load_travel_yml, get_current_leg, get_days_travelling
+from public.stats import _load_travel_yml, get_current_leg, get_days_travelling, period_summary
 from util import time_ago
 
 logger = logging.getLogger(__name__)
@@ -110,5 +110,6 @@ def build_widget_data() -> dict:
         "last_watchdog": time_ago(last_watchdog_ts),
         "last_backup": time_ago(_last_backup_ts()),
         "days_travelling": get_days_travelling(data),
+        "period": period_summary(),
         "db_size_mb": _db_size_mb(),
     }
