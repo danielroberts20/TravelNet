@@ -114,6 +114,38 @@ def test_nothing_to_do_sends_nothing(conn):
     assert r.go().status == rc.NOTHING_TO_DO and r.prompted == [] and r.finished == []
 
 
+def test_manual_run_with_nothing_to_recover_says_so(conn):
+    add_event(conn, T("2026-11-20 00:00"), T("2026-11-21 00:00"), status="resolved")
+    r = Run(conn)
+    out = r.go(force=True)
+    assert out.status == rc.NOTHING_TO_DO and out.detail
+    assert r.prompted == [] and r.client.calls == []
+    assert len(r.finished) == 1 and "No Health Gaps" in r.finished[0][0]
+
+
+def test_manual_dry_run_with_nothing_to_recover_stays_silent(conn):
+    r = Run(conn)
+    assert r.go(force=True, dry_run=True).status == rc.NOTHING_TO_DO and r.finished == []
+
+
+def test_forced_run_ignores_cooldown_after_a_timed_out_prompt(conn):
+    """The 10 and 15 Dec bug: a daily prompt timed out, a manual run hours later hit the cooldown silently."""
+    add_event(conn, T("2026-11-20 00:00"), T("2026-11-21 00:00"))
+    assert Run(conn, wait_up=False).go().status == rc.TIMEOUT
+    assert Run(conn).go().status == rc.COOLDOWN              # the scheduled run still respects it
+    r = Run(conn, rescan_effect=set_status("unrecoverable"))
+    assert r.go(force=True).status == rc.DONE and r.prompted
+
+
+def test_flow_defaults_are_manual_and_daily_check_is_not():
+    import inspect
+    import pathlib
+    import scheduled_tasks.check_health_gaps as c
+    from scheduled_tasks.recover_health_gaps import recover_health_gaps_flow as f
+    assert inspect.signature(f.fn).parameters["force"].default is True
+    assert "recover_health_gaps_flow(force=False)" in pathlib.Path(c.__file__).read_text()
+
+
 def test_recent_prompt_is_respected_but_force_overrides(conn):
     add_event(conn, T("2026-11-20 00:00"), T("2026-11-21 00:00"), last_prompted_at="2026-11-24T06:00:00Z")
     r = Run(conn)

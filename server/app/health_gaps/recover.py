@@ -90,6 +90,10 @@ def prompt_text(events: list[Event]) -> tuple[str, str]:
 
 
 def finish_text(o: RecoveryOutcome) -> tuple[str, str]:
+    if o.status == NOTHING_TO_DO:
+        return ("🩺 No Health Gaps to Recover",
+                "✅ There are no confirmed health gaps waiting to be recovered, so nothing was started. "
+                "You do not need to start the HAE server.")
     if o.status == AUTH_ERROR:
         return ("🩺 Health Recovery Failed",
                 "❌ The HAE server rejected the token. Update HAE_TOKEN, then stop the HAE server.")
@@ -158,7 +162,12 @@ def run_recovery(state_conn: sqlite3.Connection, deps: RecoveryDeps, params: Rec
     now = deps.now()
     pending = [e for e in ev_mod.needing_recovery(state_conn) if recovery_tier(e) <= params.max_tier]
     if not pending:
-        return RecoveryOutcome(NOTHING_TO_DO)
+        out = RecoveryOutcome(NOTHING_TO_DO, detail="no confirmed gaps need recovery")
+        if params.force and not params.dry_run:
+            # A manual run is a question ("is anything waiting?"): answer it. The scheduled
+            # run (force=False) stays silent so the daily check never adds noise.
+            deps.finish(*finish_text(out))
+        return out
 
     # Only gaps worth interrupting the user for may start a prompt; every other pending gap
     # rides along whenever the server is up anyway.
