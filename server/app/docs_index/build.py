@@ -50,6 +50,16 @@ def commit_of(src: pathlib.Path) -> Optional[str]:
     return None
 
 
+def branch_of(src: pathlib.Path) -> Optional[str]:
+    """The checked-out branch name, or None when HEAD is detached or unreadable."""
+    try:
+        head = (src / ".git" / "HEAD").read_text().strip()
+    except OSError:
+        return None
+    prefix = "ref: refs/heads/"
+    return head[len(prefix):] if head.startswith(prefix) else None
+
+
 def stage_public(src: pathlib.Path, work: pathlib.Path, run=subprocess.run) -> pathlib.Path:
     """Copy the checkout (no .git, no build output), run prepare.py public, then guard_public.py. Returns the staged
     docs folder. Raises DocsIndexError on a failed build or any scan hit."""
@@ -72,7 +82,13 @@ def stage_public(src: pathlib.Path, work: pathlib.Path, run=subprocess.run) -> p
                 capture_output=True, text=True, timeout=300)
     if guard.returncode != 0:
         hits = [l for l in (guard.stdout or "").splitlines() if l.startswith("LEAK")]
-        raise DocsIndexError(f"public scan found {len(hits)} hit(s); nothing was sent to Trevor")
+        # Name the pages (not the matched text, which is the leak) and the branch: on 2026-12-15 the nightly
+        # flows failed for two nights because this checkout sat on a stale feature branch, and the message
+        # gave no way to tell. The runtime checkout must be on main.
+        pages = sorted({l.split()[1].rstrip(":") for l in hits if len(l.split()) > 1})[:5]
+        branch = branch_of(src)
+        where = f"; checkout is on branch {branch!r} (the runtime checkout must be on main)" if branch not in (None, "main") else ""
+        raise DocsIndexError(f"public scan found {len(hits)} hit(s) in {', '.join(pages) or 'unknown pages'}{where}; nothing was sent to Trevor")
     return staged
 
 
