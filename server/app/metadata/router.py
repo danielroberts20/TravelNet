@@ -9,7 +9,7 @@ from fastapi import APIRouter, Query, HTTPException, Body, Depends  # type: igno
 from fastapi.responses import Response  # type: ignore
 import socket as _socket
 
-from auth import require_compute_or_upload_token, require_phone_token, require_upload_token, require_watchdog_read
+from auth import require_compute_or_upload_token, require_phone_token, require_trevor_token, require_upload_token, require_watchdog_read
 from database.exchange.fx import get_api_usage
 from health_gaps import events as health_gap_events
 from database.location.gap_annotations.table import table as gap_annotations_table, GapAnnotationRecord
@@ -88,6 +88,13 @@ def get_system_status():
     """The "System OK?" read: every source's last-seen against its own cadence (ok / amber / red)."""
     from metadata.system_status import build_status
     return build_status()
+
+
+@router.get("/trevor-insights", dependencies=[Depends(require_trevor_token)])
+def get_trevor_insights():
+    """The master switch, per-feature toggles and monthly limits for Trevor-powered insights (Trevor reads this)."""
+    from metadata.trevor_insights import insights_state
+    return insights_state()
 
 
 @router.get("/readiness", dependencies=[Depends(require_watchdog_read)])
