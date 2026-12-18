@@ -23,3 +23,15 @@ def test_clean_state_is_empty():
     deps = [{"id": "d1", "name": "Keep", "flow_id": "f1"}]
     out = prefect_drift.find_drift(deps, [{"id": "f1", "name": "Keep"}], {"Keep"})
     assert not any(out.values())
+
+
+def test_subflows_declared_in_code_are_not_orphans():
+    deps = [{"id": "d1", "name": "Keep", "flow_id": "f1"}]
+    flows = [{"id": "f1", "name": "Keep"}, {"id": "f2", "name": "Used As Subflow"}, {"id": "f3", "name": "Gone"}]
+    out = prefect_drift.find_drift(deps, flows, {"Keep"}, {"Keep", "Used As Subflow"})
+    assert out["orphan_flows"] == [("Gone", "f3")]
+
+
+def test_declared_flow_names_reads_decorators(tmp_path):
+    (tmp_path / "a.py").write_text('from prefect import flow\n@flow(\n    name="Multi Line",\n)\ndef f(): pass\n@flow(name="One")\ndef g(): pass\n')
+    assert prefect_drift.declared_flow_names(tmp_path) == {"Multi Line", "One"}
