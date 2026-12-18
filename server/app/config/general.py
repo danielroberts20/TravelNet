@@ -596,6 +596,18 @@ PHOTO_DESC_BURST_SECONDS = editable("PHOTO_DESC_BURST_SECONDS", "Photos taken wi
 PHOTO_DESC_IMAGE_PX = editable("PHOTO_DESC_IMAGE_PX", "Longest side, in pixels, of the copy sent to the PC (the stored photo is resized on the Pi first).", group="Photo descriptions")(1024)
 PHOTO_DESC_MIN_GPU_SHARE = editable("PHOTO_DESC_MIN_GPU_SHARE", "Smallest share of the model that must be on the GPU (0 to 1). Below it the run restarts Ollama once, then stops with an alert.", group="Photo descriptions")(0.5)
 PHOTO_DESC_WAKE_WAIT_MINUTES = editable("PHOTO_DESC_WAKE_WAIT_MINUTES", "Minutes to wait for the PC to answer over SSH after the run wakes it.", group="Photo descriptions")(10)
+# Trevor-powered insights (briefs, explanations, triage, proposals). The master switch is checked by every background
+# model call; off means none are made and cards show the last cached insight marked "paused". Interactive chat and the
+# journal interview are not affected. Off until you turn it on. Trevor also pauses itself at the hard monthly cap.
+TREVOR_INSIGHTS_ENABLED = editable("TREVOR_INSIGHTS_ENABLED", "Master switch for Trevor-powered insights. Off: no background model calls; cards show the last cached insight as paused. Chat and the journal interview stay on.", group="Trevor insights")(False)
+TREVOR_INSIGHT_BRIEF = editable("TREVOR_INSIGHT_BRIEF", "Daily brief on the Overview page (needs the master switch).", group="Trevor insights")(True)
+TREVOR_INSIGHT_ANOMALY = editable("TREVOR_INSIGHT_ANOMALY", "Anomaly explainer (needs the master switch).", group="Trevor insights")(True)
+TREVOR_INSIGHT_EXPLAIN = editable("TREVOR_INSIGHT_EXPLAIN", "Explain-this on cards and charts (needs the master switch).", group="Trevor insights")(True)
+TREVOR_INSIGHT_TRIAGE = editable("TREVOR_INSIGHT_TRIAGE", "Failure triage written into alerts (needs the master switch).", group="Trevor insights")(True)
+TREVOR_INSIGHT_FINANCE = editable("TREVOR_INSIGHT_FINANCE", "Finance proposals: names, categories, reconcile explanations (needs the master switch).", group="Trevor insights")(True)
+TREVOR_INSIGHTS_SOFT_LIMIT_USD = editable("TREVOR_INSIGHTS_SOFT_LIMIT_USD", "Monthly spend on background insights (USD) at which a warning goes out at 80%. The last 30 days of all OpenAI use cost about $5, so this starts small.", group="Trevor insights")(3.0)
+TREVOR_INSIGHTS_HARD_LIMIT_USD = editable("TREVOR_INSIGHTS_HARD_LIMIT_USD", "Monthly spend on background insights (USD) at which they pause until the next month or until you raise this.", group="Trevor insights")(5.0)
+
 PHOTO_DESC_PUSH_TO_TREVOR = editable("PHOTO_DESC_PUSH_TO_TREVOR", "Send new descriptions to Trevor's search index after each run (and reconcile nightly).", group="Photo descriptions")(True)
 
 # ---------------------------------------------------------------------------
