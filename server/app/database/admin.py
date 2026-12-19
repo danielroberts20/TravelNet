@@ -130,6 +130,10 @@ def download(background_tasks: BackgroundTasks):
     )
 
 
+# Disposable tables: reset without a pre-reset backup, and without a WARNING line (see reset_table).
+NO_BACKUP_RESET_TABLES = {"log_digest"}
+
+
 @router.post("/reset", dependencies=[Depends(require_admin_token)])
 def reset_table(table: str, confirm: str = ""):
     """Delete all rows from one resettable table, after taking a backup.
@@ -142,11 +146,13 @@ def reset_table(table: str, confirm: str = ""):
         raise HTTPException(status_code=400, detail=f"Table '{table}' is not resettable")
     if confirm != table:
         raise HTTPException(status_code=400, detail="confirm must repeat the table name")
-    try:
-        backup_path = backup_db(prefix="pre_reset")
-    except Exception:
-        logger.exception("Reset of %s refused: the pre-reset backup failed", table)
-        raise HTTPException(status_code=500, detail="Backup failed; nothing was deleted")
+    backup_path = None
+    if table not in NO_BACKUP_RESET_TABLES:
+        try:
+            backup_path = backup_db(prefix="pre_reset")
+        except Exception:
+            logger.exception("Reset of %s refused: the pre-reset backup failed", table)
+            raise HTTPException(status_code=500, detail="Backup failed; nothing was deleted")
     try:
         with get_conn() as conn:
             conn.execute(f"DELETE FROM [{table}]")
@@ -154,7 +160,11 @@ def reset_table(table: str, confirm: str = ""):
     except Exception:
         logger.exception("Reset of %s failed", table)
         raise HTTPException(status_code=500, detail="Could not clear the table")
-    logger.warning("Table %s was cleared (backup: %s)", table, backup_path)
+    if table in NO_BACKUP_RESET_TABLES:
+        # INFO, not WARNING: the digest handler stores WARNING+ in log_digest, which would put this line straight back
+        logger.info("Table %s was cleared (no backup taken)", table)
+    else:
+        logger.warning("Table %s was cleared (backup: %s)", table, backup_path)
     return {"message": f"Table '{table}' cleared successfully", "backup": str(backup_path)}
 
 

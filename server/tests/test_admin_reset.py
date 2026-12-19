@@ -99,3 +99,17 @@ def test_no_admin_token_configured_disables_the_route(env):
 def test_truncate_route_is_gone(env):
     c, _, _ = env
     assert c.post("/database/truncate-resettable", headers=ADMIN).status_code == 404
+
+
+def test_log_digest_reset_takes_no_backup_and_logs_below_warning(env, caplog):
+    import logging
+    c, conn, backups = env
+    conn.execute("CREATE TABLE log_digest (id INTEGER)")
+    conn.execute("INSERT INTO log_digest VALUES (1)")
+    conn.commit()
+    with patch.object(admin, "RESETTABLE_TABLES", ["log_digest"]), caplog.at_level(logging.DEBUG, logger=admin.logger.name):
+        r = c.post("/database/reset", params={"table": "log_digest", "confirm": "log_digest"}, headers=ADMIN)
+    assert r.status_code == 200 and backups == []
+    assert conn.execute("SELECT COUNT(*) FROM log_digest").fetchone()[0] == 0
+    # a WARNING+ line would be stored back into log_digest by the digest handler
+    assert not [x for x in caplog.records if x.levelno >= logging.WARNING]
