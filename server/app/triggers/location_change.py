@@ -34,7 +34,7 @@ def label_place(place_id: int, label: str) -> bool:
 def get_stationary_streak(limit: int = None):
     """Return the current stationary streak of GPS points, or None.
 
-    Queries the most recent `limit` points from location_unified ordered by
+    Queries the most recent `limit` points from location_unified_clean ordered by
     timestamp DESC, anchors on the most recent point, and walks backward
     accumulating points that fall within LOCATION_STATIONARITY_RADIUS_M of
     that anchor.  Stops at the first point outside the radius.
@@ -53,7 +53,7 @@ def get_stationary_streak(limit: int = None):
     with get_conn(read_only=True) as conn:
         points = conn.execute("""
             SELECT timestamp, latitude, longitude
-            FROM location_unified
+            FROM location_unified_clean
             ORDER BY timestamp DESC
             LIMIT ?
         """, (limit,)).fetchall()
@@ -101,7 +101,7 @@ def streak_is_airborne(streak_start: str, streak_end: str) -> bool:
         row = conn.execute("""
             SELECT COUNT(*) AS n,
                    COALESCE(SUM(altitude > ?), 0) AS high
-            FROM location_unified
+            FROM location_unified_clean
             WHERE timestamp BETWEEN ? AND ? AND altitude IS NOT NULL
         """, (LOCATION_AIRBORNE_ALTITUDE_M, streak_start, streak_end)).fetchone()
     return row['n'] > 0 and row['high'] * 2 >= row['n']
@@ -133,7 +133,10 @@ def get_all_open_visits():
 
 
 def get_first_point_after(timestamp: str):
-    """Return the first location_unified row with timestamp strictly after the given value."""
+    """Return the first location_unified row with timestamp strictly after the given value.
+
+    Reads the raw view on purpose: a point flagged as noise still shows the phone was tracking, which is all
+    this check needs. Every other query here reads location_unified_clean."""
     with get_conn(read_only=True) as conn:
         return conn.execute("""
             SELECT timestamp FROM location_unified
@@ -167,7 +170,7 @@ def get_last_in_radius_timestamp(kp_lat: float, kp_lon: float, arrived_at: str, 
     radius = effective_radius_m(radius_m)
     with get_conn(read_only=True) as conn:
         rows = conn.execute("""
-            SELECT timestamp, latitude, longitude FROM location_unified
+            SELECT timestamp, latitude, longitude FROM location_unified_clean
             WHERE timestamp >= ?
             ORDER BY timestamp ASC
         """, (arrived_at,)).fetchall()
@@ -377,7 +380,7 @@ def auto_radius_m(lat: float, lon: float, start: str, end: str) -> int | None:
     None when there are too few points to judge."""
     with get_conn(read_only=True) as conn:
         rows = conn.execute("""
-            SELECT latitude, longitude FROM location_unified
+            SELECT latitude, longitude FROM location_unified_clean
             WHERE timestamp BETWEEN ? AND ?
         """, (start, end)).fetchall()
     if len(rows) < LOCATION_MINIMUM_POINTS:
@@ -471,7 +474,7 @@ def add_known_place_now(label: str | None = None, notes: str | None = None) -> i
     with get_conn(read_only=True) as conn:
         latest = conn.execute("""
             SELECT timestamp, latitude, longitude
-            FROM location_unified
+            FROM location_unified_clean
             ORDER BY timestamp DESC
             LIMIT 1
         """).fetchone()
