@@ -137,11 +137,12 @@ def get_latest_location(now: Optional[datetime] = None) -> Optional[dict]:
         with get_conn(read_only=True) as conn:
             # Query the base tables (indexed) rather than the location_unified view,
             # whose internal ORDER BY forces a full ~500k-row scan on every call.
+            # Overland fixes flagged as noise (any tier) are left out; Shortcuts has no noise flags.
             row = conn.execute("""
                 SELECT timestamp, latitude, longitude FROM (
                     SELECT * FROM (
-                        SELECT timestamp, latitude, longitude
-                        FROM location_overland WHERE timestamp <= ? ORDER BY timestamp DESC LIMIT 1)
+                        SELECT o.timestamp, o.latitude, o.longitude
+                        FROM location_overland o WHERE o.timestamp <= ? AND NOT EXISTS (SELECT 1 FROM location_noise n WHERE n.overland_id = o.id) ORDER BY o.timestamp DESC LIMIT 1)
                     UNION ALL
                     SELECT * FROM (
                         SELECT timestamp, latitude, longitude
@@ -177,8 +178,8 @@ def get_location_history(since: datetime, now: Optional[datetime] = None) -> lis
         with get_conn(read_only=True) as conn:
             rows = conn.execute("""
                 SELECT timestamp, latitude, longitude FROM (
-                    SELECT timestamp, latitude, longitude
-                    FROM location_overland WHERE timestamp >= ? AND timestamp <= ?
+                    SELECT o.timestamp, o.latitude, o.longitude
+                    FROM location_overland o WHERE o.timestamp >= ? AND o.timestamp <= ? AND NOT EXISTS (SELECT 1 FROM location_noise n WHERE n.overland_id = o.id)
                     UNION ALL
                     SELECT timestamp, latitude, longitude
                     FROM location_shortcuts WHERE timestamp >= ? AND timestamp <= ?
