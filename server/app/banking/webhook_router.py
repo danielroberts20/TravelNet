@@ -14,7 +14,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request  # type: ignore
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request  # type: ignore
 
 from banking import webhook
 from config.settings import settings
@@ -62,8 +62,9 @@ def _notify(title: str, body: str) -> None:
         logger.exception("endute webhook: notification failed")
 
 
-@router.post("")
-async def endute_webhook(request: Request, background: BackgroundTasks) -> dict:
+async def verify_endute_signature(request: Request) -> None:
+    """The route's guard (named verify_* so the route-guard test sees it): 404 when off, 413 when too big, 401 when the
+    signature is bad or stale."""
     secret = settings.endute_webhook_secret
     if not secret:
         raise HTTPException(status_code=404)
@@ -72,6 +73,11 @@ async def endute_webhook(request: Request, background: BackgroundTasks) -> dict:
         raise HTTPException(status_code=413)
     if not webhook.verify(raw, request.headers, secret):
         raise HTTPException(status_code=401, detail="bad signature")
+
+
+@router.post("", dependencies=[Depends(verify_endute_signature)])
+async def endute_webhook(request: Request, background: BackgroundTasks) -> dict:
+    raw = await request.body()
     try:
         event = json.loads(raw)
     except ValueError:
