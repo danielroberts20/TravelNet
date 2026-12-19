@@ -24,15 +24,15 @@ from database.connection import get_conn
 from database.device_events import tokens
 
 
-def cmd_issue(label: str, allow: list[str]) -> int:
+def cmd_issue(label: str, allow: list[str], scope: str = tokens.DEVICE_EVENTS_SCOPE) -> int:
     with get_conn() as conn:
         tokens.init_schema(conn)
         try:
-            token_id, token = tokens.issue_token(conn, label, allow)
+            token_id, token = tokens.issue_token(conn, label, allow, scope)
         except ValueError as e:
             print(f"Not issued: {e}", file=sys.stderr)
             return 2
-    print(f"Issued token {token_id} for {label!r}, allowed devices: {', '.join(sorted(set(allow)))}. "
+    print(f"Issued token {token_id} for {label!r}, scope {scope}, allowed devices: {', '.join(sorted(set(allow))) or 'n/a'}. "
           "Copy it now; it will not be shown again.", file=sys.stderr)
     print(token)
     return 0
@@ -78,7 +78,9 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("issue", help="create a token for a device and print it once")
     p.add_argument("label", help='a name for the device, e.g. "Dan\'s iPhone"')
-    p.add_argument("--allow", action="append", required=True, metavar="DEVICE_ID",
+    p.add_argument("--scope", default=tokens.DEVICE_EVENTS_SCOPE, choices=tokens.SCOPES,
+                   help="device-events:write (the app, default) or spend-notes:write (the Shortcut; --allow not needed)")
+    p.add_argument("--allow", action="append", default=[], metavar="DEVICE_ID",
                    help="a device id this token may upload for (repeat for the phone and the watch)")
     p = sub.add_parser("allow", help="let a live token upload for one more device id")
     p.add_argument("token_id")
@@ -88,7 +90,9 @@ def main(argv=None) -> int:
     p.add_argument("token_id")
     args = ap.parse_args(argv)
     if args.cmd == "issue":
-        return cmd_issue(args.label, args.allow)
+        if args.scope == tokens.DEVICE_EVENTS_SCOPE and not args.allow:
+            ap.error("--allow is required for a device-events token")
+        return cmd_issue(args.label, args.allow, args.scope)
     if args.cmd == "allow":
         return cmd_allow(args.token_id, args.device_id)
     if args.cmd == "list":

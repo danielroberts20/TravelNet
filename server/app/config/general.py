@@ -151,6 +151,7 @@ API_ALLOWED_PATHS: list[str] = [
     "/upload/journal/quick", "/upload/journal/export",
     "/upload/photos", "/upload/photos/file", "/upload/photos/cursor",
     "/upload/watchdog/heartbeat", "/metadata/status", "/metadata/deployment_tz",
+    "/v1/spend-notes",    # the iOS Shortcut: what was bought (per-token scope spend-notes:write; spend_notes/router.py)
     "/v1/device-events",   # the iOS/watch app (per-device tokens; device_events/router.py)
 ]
 
@@ -638,3 +639,11 @@ DOCS_SOURCE_DIR = editable("DOCS_SOURCE_DIR", "Where the docs checkout is mounte
 DOCS_SITE_URL = editable("DOCS_SITE_URL", "Public documentation site that search results link to.", group="Documentation index")("https://docs.travelnet.dev")
 AUTOMATION_DOCS_PR = editable("AUTOMATION_DOCS_PR", "What the nightly sync-automation-docs flow does: off, shadow (build, check and log what would change) or live (open or update a docs pull request).", group="Documentation index")("shadow")
 DOCS_SECTION_MAX_WORDS = editable("DOCS_SECTION_MAX_WORDS", "Longest section, in words, before it is split into overlapping parts.", group="Documentation index")(1200)
+
+
+# ---------------------------------------------------------------------------
+# Spend notes: the iOS Shortcut's "what did you buy" answers (spend_notes/, POST /v1/spend-notes)
+# ---------------------------------------------------------------------------
+
+SPEND_NOTES_MAX_BYTES = editable("SPEND_NOTES_MAX_BYTES", "Largest request body, in bytes, POST /v1/spend-notes accepts (413 above it).", group="Spend notes")(32 * 1024)
+SPEND_NOTES_RATE_LIMIT = editable("SPEND_NOTES_RATE_LIMIT", "Per-client rate limit on POST /v1/spend-notes, in slowapi form (for example 30/minute).", group="Spend notes")("30/minute")

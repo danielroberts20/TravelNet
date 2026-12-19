@@ -1,0 +1,125 @@
+"""POST /v1/spend-notes: token scope, parsing (CommBank, unknown banks, non-spends), catch-all storage, idempotency."""
+import sqlite3
+from unittest.mock import patch
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+
+from database.device_events import tokens
+from database.spend_notes import table as notes
+from device_events import router as dev_router
+from spend_notes import router as sn_router
+from spend_notes.parse import parse_notification
+
+COLES = "$19.10 spent at Coles (Acland Court). So far this month you've spent $131.21 on Groceries."
+
+
+def test_parse_commbank():
+    p = parse_notification("commbank", "CommBank", COLES)
+    assert (p.status, p.amount, p.currency, p.merchant) == ("parsed", 19.10, "AUD", "Coles (Acland Court)")
+
+
+def test_parse_commbank_thousands():
+    p = parse_notification("CommBank", "", "$1,234.50 spent at Qantas. So far this month...")
+    assert p.amount == 1234.50 and p.merchant == "Qantas"
+
+
+def test_parse_unknown_bank_is_unparsed():
+    assert parse_notification("wise", "Wise", "You spent 4.20 GBP at Pret").status == "unparsed"
+
+
+def test_parse_non_spend():
+    assert parse_notification("wise", "Wise", "You received 50 GBP from Sam").status == "not_a_spend"
+
+
+@pytest.fixture
+def db():
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    tokens.init_schema(conn)
+    notes.init_schema(conn)
+    with patch("device_events.router.get_conn", lambda: conn), patch("spend_notes.router.get_conn", lambda: conn):
+        yield conn
+
+
+@pytest.fixture
+def client(db):
+    app = FastAPI()
+    app.state.limiter = sn_router.limiter
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.include_router(sn_router.router, prefix="/v1/spend-notes")
+    app.include_router(dev_router.router, prefix="/v1/device-events")
+    return TestClient(app)
+
+
+@pytest.fixture
+def spend_token(db):
+    _, plain = tokens.issue_token(db, "shortcut", [], scope=tokens.SPEND_NOTES_SCOPE)
+    db.commit()
+    return plain
+
+
+def hdr(t):
+    return {"Authorization": f"Bearer {t}"}
+
+
+def body(**over):
+    b = {"bank": "commbank", "description": "weekly shop", "noted_at": "2026-12-19T20:55:00+11:00",
+         "notification_title": "CommBank", "notification_text": COLES}
+    b.update(over)
+    return b
+
+
+def test_stores_parsed_note(client, db, spend_token):
+    r = client.post("/v1/spend-notes", json=body(), headers=hdr(spend_token))
+    assert r.status_code == 200 and r.json()["stored"] and r.json()["parse_status"] == "parsed"
+    row = db.execute("SELECT * FROM spend_notes").fetchone()
+    assert row["amount"] == 19.10 and row["currency"] == "AUD" and row["noted_at"] == "2026-12-19T09:55:00Z"
+    assert row["status"] == "pending" and row["description"] == "weekly shop"
+
+
+def test_unknown_format_is_stored_unparsed(client, db, spend_token):
+    r = client.post("/v1/spend-notes", json=body(bank="wise", notification_text="Something we cannot read"),
+                    headers=hdr(spend_token))
+    assert r.status_code == 200 and r.json()["parse_status"] == "unparsed"
+    row = db.execute("SELECT * FROM spend_notes").fetchone()
+    assert row["amount"] is None and row["notification_text"] == "Something we cannot read"
+
+
+def test_missing_or_bad_noted_at_falls_back(client, db, spend_token):
+    client.post("/v1/spend-notes", json=body(noted_at="yesterday-ish"), headers=hdr(spend_token))
+    row = db.execute("SELECT noted_at, received_at FROM spend_notes").fetchone()
+    assert row["noted_at"] == row["received_at"]
+
+
+def test_notification_body_alias(client, db, spend_token):
+    b = body()
+    b["notification_body"] = b.pop("notification_text")
+    client.post("/v1/spend-notes", json=b, headers=hdr(spend_token))
+    assert db.execute("SELECT parse_status FROM spend_notes").fetchone()[0] == "parsed"
+
+
+def test_resend_is_not_duplicated(client, db, spend_token):
+    client.post("/v1/spend-notes", json=body(), headers=hdr(spend_token))
+    r = client.post("/v1/spend-notes", json=body(), headers=hdr(spend_token))
+    assert r.status_code == 200 and r.json()["stored"] is False
+    assert db.execute("SELECT COUNT(*) FROM spend_notes").fetchone()[0] == 1
+
+
+def test_validation(client, spend_token):
+    assert client.post("/v1/spend-notes", json=body(description=""), headers=hdr(spend_token)).status_code == 422
+    assert client.post("/v1/spend-notes", json=body(bank="Bad Bank!"), headers=hdr(spend_token)).status_code == 422
+    assert client.post("/v1/spend-notes", content=b"nope", headers=hdr(spend_token)).status_code == 400
+
+
+def test_auth_and_scope(client, db, spend_token):
+    assert client.post("/v1/spend-notes", json=body()).status_code == 401
+    assert client.post("/v1/spend-notes", json=body(), headers=hdr("tnd_deadbeef_x" * 3)).status_code == 401
+    _, dev = tokens.issue_token(db, "phone", ["phone-1"])
+    db.commit()
+    assert client.post("/v1/spend-notes", json=body(), headers=hdr(dev)).status_code == 401
+    # and the spend token does not open device events
+    assert client.post("/v1/device-events", json={"schemaVersion": 1, "items": []}, headers=hdr(spend_token)).status_code == 401

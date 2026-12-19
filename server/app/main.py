@@ -41,6 +41,7 @@ from metadata.router import router as metadata_router
 from public.router import router as public_router
 from internal.router import router as internal_router
 from device_events.router import router as device_events_router
+from spend_notes.router import router as spend_notes_router
 
 logger = logging.getLogger(__name__)
 
@@ -115,3 +116,4 @@ app.include_router(metadata_router, prefix="/metadata")
 app.include_router(public_router, prefix="/public")
 app.include_router(internal_router, prefix="/internal")
 app.include_router(device_events_router, prefix="/v1/device-events")
+app.include_router(spend_notes_router, prefix="/v1/spend-notes")
