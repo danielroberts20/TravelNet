@@ -14,6 +14,8 @@ from notifications import send_notification # required for tests
 from database.exchange.fx import convert_to_gbp
 from database.connection import get_conn, to_iso_str
 from banking.cutover import LiveCutover
+from config import general
+from database.transaction import manual
 
 # Transaction detail types that indicate internal pot-to-pot moves
 INTERNAL_DETAIL_TYPES = {"CONVERSION", "MONEY_ADDED"}
@@ -157,10 +159,15 @@ def insert(zf: ZipFile, csv_filename: str, source: str = "unknown"):
                 cutover = LiveCutover(conn)   # rows a live bank API account already owns are skipped (banking/cutover.py)
 
                 for row in rows:
-                    if cutover and cutover.covers(row["source"], row["currency"], datetime.fromisoformat(row["timestamp"]).date()):
+                    covered = bool(cutover) and cutover.covers(row["source"], row["currency"], datetime.fromisoformat(row["timestamp"]).date())
+                    if covered and not general.BANK_DIVERT_MANUAL:
                         skipped += 1
                         continue
                     row["timestamp"] = to_iso_str(row["timestamp"])
+                    if covered:      # the API owns this row: keep the statement's copy for the reconciliation only
+                        manual.add(cursor, row)
+                        skipped += 1
+                        continue
                     lat, lon = get_closest_lat_lon_by_timestamp(cursor, row["timestamp"])
 
                     place_id = get_place_id(lat, lon, conn=conn)

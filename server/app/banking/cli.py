@@ -119,12 +119,48 @@ def cmd_sync(_conn, _args) -> int:
     return 0
 
 
+def cmd_reconcile(conn, args) -> int:
+    """Compare one account's API rows with the manual statement rows over a date range. Report only, unless --raise."""
+    from banking.reconcile import load_sides, raise_flags, reconcile
+
+    acct = conn.execute("SELECT * FROM bank_accounts WHERE id = ?", (args.id,)).fetchone()
+    if acct is None:
+        print(f"No bank account with id {args.id}")
+        return 1
+    acct = dict(acct)
+    if args.source_label:
+        acct["source_label"] = args.source_label     # report only: nothing is written to the account
+    if not acct.get("source_label"):
+        print("Set --source-label on the account first (it names the uploaded statement source)")
+        return 1
+    api, manual = load_sides(conn, acct, args.start, args.end)
+    result = reconcile(api, manual)
+    counts = result.counts()
+    total = len(api) or 1
+    print(f"account {args.id} {args.start}..{args.end}: {len(api)} API rows, {len(manual)} manual rows, "
+          f"{counts['matched']} matched ({100 * counts['matched'] / total:.1f}% of API rows)")
+    for t in ("missing_in_manual", "missing_in_api", "amount_mismatch", "date_mismatch", "weak_match"):
+        print(f"  {t}: {counts[t]}")
+    for f in result.flags[: args.show]:
+        print("  - " + f.title)
+    if args.raise_flags:
+        print(f"{raise_flags(result)} new item(s) added to the review queue")
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m banking.cli", description="Bank API accounts")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="show every account's settings and sync state")
     sub.add_parser("discover", help="fetch the account list from every configured provider")
     sub.add_parser("sync", help="run one sync now (the scheduled flow does the same)")
+    r = sub.add_parser("reconcile", help="compare an account's API rows with its manual uploads (report only)")
+    r.add_argument("id", type=int)
+    r.add_argument("--from", dest="start", required=True, help="YYYY-MM-DD")
+    r.add_argument("--to", dest="end", required=True, help="YYYY-MM-DD")
+    r.add_argument("--source-label", dest="source_label", help="the uploaded statement source to compare with, if the account has none yet")
+    r.add_argument("--show", type=int, default=20, help="how many flags to list (default 20)")
+    r.add_argument("--raise", dest="raise_flags", action="store_true", help="also add the flags to the review queue")
     p = sub.add_parser("set", help="change an account's settings")
     p.add_argument("id", type=int)
     p.add_argument("--mode", choices=MODES)
@@ -137,7 +173,7 @@ def main(argv=None) -> int:
 
     conn = get_conn()
     try:
-        return {"list": cmd_list, "discover": cmd_discover, "set": cmd_set, "sync": cmd_sync}[args.command](conn, args)
+        return {"list": cmd_list, "discover": cmd_discover, "set": cmd_set, "sync": cmd_sync, "reconcile": cmd_reconcile}[args.command](conn, args)
     finally:
         conn.close()
 

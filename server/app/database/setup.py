@@ -40,6 +40,7 @@ from database.transaction.aliases import table as transaction_aliases_table
 from database.review.queue import table as review_queue_table
 from database.banking.accounts import table as bank_accounts_table
 from database.banking.staging import table as transactions_staging_table
+from database.transaction.manual import table as transactions_manual_table
 from database.triggers.table import table as trigger_table
 from database.location.overland.table import table as overland_table
 from database.location.gap_annotations.table import table as gap_annotations_table
@@ -87,6 +88,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     review_queue_table,           # shared by the Finance, Location and Health hubs
     bank_accounts_table,          # before transactions_staging (FK)
     transactions_staging_table,
+    transactions_manual_table,    # manual rows a live bank account now owns, kept for reconciliation
     trigger_table,
     overland_table,
     gap_annotations_table,
