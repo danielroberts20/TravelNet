@@ -93,3 +93,27 @@ def test_load_sides_reads_shadow_staging_and_manual_rows(db):
     api, man = load_sides(db, account(db, aid), "2026-11-01", "2026-11-30")
     assert [r["id"] for r in api] == ["a"] and [r["id"] for r in man] == ["m"]
     assert reconcile(api, man).matched == 1
+
+
+# --- reconcile_accounts (what the daily flow runs) -----------------------------------------------------------------
+
+def test_reconcile_accounts_flags_up_to_the_newest_manual_row_and_ignores_unlabelled(db):
+    from bank_fixtures import add_account
+    from banking.reconcile import reconcile_accounts
+    from database.review import queue as q
+
+    db.execute(q._DDL)
+    base = "id, source, bank, timestamp, amount, currency, raw"
+    aid = add_account(db, mode="shadow", bank="Revolut", source_label="revolut", start_date="2026-06-01")
+    add_account(db, mode="shadow", external_id="other", currency="USD")          # no source_label: left alone
+    db.execute(f"INSERT INTO transactions_staging ({base}, bank_account_id) VALUES ('a1','e','Revolut','2026-06-20T10:00:00Z',-4.5,'GBP','{{}}',?)", (aid,))
+    db.execute(f"INSERT INTO transactions_staging ({base}, bank_account_id) VALUES ('a2','e','Revolut','2026-10-30T10:00:00Z',-9,'GBP','{{}}',?)", (aid,))   # after the window
+    db.execute(f"INSERT INTO transactions ({base}) VALUES ('m1','revolut','Revolut','2026-06-20T10:00:00Z',-4.5,'GBP','{{}}')")
+    db.execute(f"INSERT INTO transactions ({base}) VALUES ('m2','revolut','Revolut','2026-07-10T10:00:00Z',-2.0,'GBP','{{}}')")   # no API twin
+    db.commit()
+    reports = reconcile_accounts(db, 90)
+    assert len(reports) == 1 and reports[0]["account_id"] == aid
+    assert reports[0]["matched"] == 1 and reports[0]["api_rows"] == 1
+    assert reports[0]["flagged"] == 1                                   # m2 is missing in the API; a2 is outside the window
+    assert db.execute("SELECT kind FROM review_queue").fetchone()[0] == "txn_mismatch"
+    assert reconcile_accounts(db, 90)[0]["new_flags"] == 0              # the same flag is not raised twice
