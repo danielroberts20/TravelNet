@@ -21,6 +21,8 @@ from database.exchange.fx import convert_to_gbp
 from database.connection import get_conn, to_iso_str
 from database.transaction.ingest.util import get_closest_lat_lon_by_timestamp, maybe_mark_internal, safe_float
 from banking.cutover import LiveCutover
+from config import general
+from database.transaction import manual
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +128,8 @@ def insert(csv_text: str, source: str = "revolut"):
                     continue
 
                 currency = row.get("Currency", "").strip().upper()
-                if cutover and cutover.covers(source, currency, tx_date):
+                covered = bool(cutover) and cutover.covers(source, currency, tx_date)
+                if covered and not general.BANK_DIVERT_MANUAL:
                     skipped += 1
                     continue
                 description = row.get("Description", "").strip()
@@ -178,6 +181,10 @@ def insert(csv_text: str, source: str = "revolut"):
                     "amount_normalised": amount_normalised,
                 }
                 cleaned_txn_dict = maybe_mark_internal(txn_dict)
+                if covered:      # the API owns this row: keep the statement's copy for the reconciliation only
+                    manual.add(cursor, cleaned_txn_dict)
+                    skipped += 1
+                    continue
                 cursor.execute(
                     """
                     INSERT OR IGNORE INTO transactions (
