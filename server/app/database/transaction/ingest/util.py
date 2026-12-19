@@ -19,7 +19,7 @@ def safe_float(value: str) -> Optional[float]:
 def get_closest_lat_lon_by_timestamp(cursor, timestamp: str) -> tuple[Optional[float], Optional[float]]:
     lat_lon = cursor.execute("""
         SELECT latitude, longitude
-        FROM location_unified
+        FROM location_unified_clean
         WHERE timestamp <= ?
         AND timestamp >= strftime('%Y-%m-%dT%H:%M:%SZ', ?, '-15 minutes')
         ORDER BY timestamp DESC
@@ -42,7 +42,7 @@ def get_nearest_lat_lon_within_hours(cursor, timestamp: str, hours: float = 12) 
 
     Compares the raw timestamp column against precomputed bounds (one indexed
     lookup each side) — wrapping the column in julianday() defeats the index and
-    scans the whole location_unified view per call.
+    scans the whole location_unified_clean view per call.
     """
     target = datetime.fromisoformat(timestamp.replace("Z", "+00:00")).replace(tzinfo=None)
     fmt = "%Y-%m-%dT%H:%M:%SZ"
@@ -50,12 +50,12 @@ def get_nearest_lat_lon_within_hours(cursor, timestamp: str, hours: float = 12) 
     window = timedelta(hours=hours)
 
     before = cursor.execute("""
-        SELECT timestamp, latitude, longitude FROM location_unified
+        SELECT timestamp, latitude, longitude FROM location_unified_clean
         WHERE timestamp <= ? AND timestamp >= ?
         ORDER BY timestamp DESC LIMIT 1
     """, (target_s, (target - window).strftime(fmt))).fetchone()
     after = cursor.execute("""
-        SELECT timestamp, latitude, longitude FROM location_unified
+        SELECT timestamp, latitude, longitude FROM location_unified_clean
         WHERE timestamp > ? AND timestamp <= ?
         ORDER BY timestamp ASC LIMIT 1
     """, (target_s, (target + window).strftime(fmt))).fetchone()

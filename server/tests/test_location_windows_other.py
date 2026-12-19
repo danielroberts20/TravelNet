@@ -11,6 +11,7 @@ def cur():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.execute("CREATE TABLE location_unified (timestamp TEXT, latitude REAL, longitude REAL)")
+    conn.execute("CREATE VIEW location_unified_clean AS SELECT * FROM location_unified")
     yield conn.cursor()
     conn.close()
 

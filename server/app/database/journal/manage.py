@@ -213,7 +213,7 @@ def day_detail(conn, day: str) -> dict:
         summary["timezone"] = ctx["timezone"]
 
     track = [[r["longitude"], r["latitude"]] for r in _downsample(conn.execute(
-        "SELECT longitude, latitude FROM location_unified WHERE timestamp >= ? AND timestamp < ? "
+        "SELECT longitude, latitude FROM location_unified_clean WHERE timestamp >= ? AND timestamp < ? "
         "AND latitude IS NOT NULL ORDER BY timestamp", (lo, hi)).fetchall(), TRACK_MAX_POINTS)]
 
     visits = [dict(r) for r in conn.execute("""

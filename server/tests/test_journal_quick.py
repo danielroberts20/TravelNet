@@ -18,6 +18,7 @@ SCHEMA = """
 CREATE TABLE places (id INTEGER PRIMARY KEY, country_code TEXT, country TEXT, region TEXT,
     locality TEXT, city TEXT, timezone TEXT);
 CREATE TABLE location_unified (timestamp TEXT, latitude REAL, longitude REAL, place_id INTEGER);
+CREATE VIEW location_unified_clean AS SELECT * FROM location_unified;
 CREATE TABLE transition_timezone (transitioned_at TEXT, to_tz TEXT);
 CREATE TABLE weather_hourly (timestamp TEXT, latitude REAL, longitude REAL,
     temperature_c REAL, weathercode INTEGER);
