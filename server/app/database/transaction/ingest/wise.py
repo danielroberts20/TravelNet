@@ -74,6 +74,22 @@ def _parse_timestamp(date_time_str: str) -> str:
     dt = datetime.strptime(date_time_str.strip(), "%d-%m-%Y %H:%M:%S.%f")
     return dt.isoformat()
 
+def _unique_ids(rows: list[dict]) -> list[dict]:
+    """A Wise card payment can be booked in two parts that share one TransferWise ID (for example -28.00 on the 14th and
+    -6.00 on the 15th). The table is keyed on the id, so the second part was silently dropped. The row with the latest
+    timestamp keeps the plain id (what earlier uploads already stored) and each other part gets `<id>#<its timestamp>`."""
+    by_id: dict[str, list[dict]] = {}
+    for r in rows:
+        by_id.setdefault(r["id"], []).append(r)
+    for rid, group in by_id.items():
+        if len(group) < 2:
+            continue
+        group.sort(key=lambda r: r["timestamp"], reverse=True)
+        for r in group[1:]:
+            r["id"] = f"{rid}#{r['timestamp'].replace('-', '').replace(':', '').replace('T', '').split('.')[0]}"
+    return rows
+
+
 def parse_wise_csv(csv_text: str, source: str) -> list[dict]:
     """Parse a Wise CSV export into a list of normalised transaction dicts.
 
@@ -127,7 +143,7 @@ def parse_wise_csv(csv_text: str, source: str) -> list[dict]:
         }
         cleaned_row_dict = maybe_mark_internal(row_dict)
         rows.append(cleaned_row_dict)
-    return rows
+    return _unique_ids(rows)
 
 def insert(zf: ZipFile, csv_filename: str, source: str = "unknown"):
     """Parse a single Wise CSV inside a ZipFile and upsert its transactions.
