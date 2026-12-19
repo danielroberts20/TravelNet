@@ -27,8 +27,27 @@ def test_parse_commbank_thousands():
     assert p.amount == 1234.50 and p.merchant == "Qantas"
 
 
-def test_parse_unknown_bank_is_unparsed():
-    assert parse_notification("wise", "Wise", "You spent 4.20 GBP at Pret").status == "unparsed"
+def test_parse_wise_card_payment():
+    p = parse_notification("wise", "Card payment", "9.80 AUD spent at Woolworths Supermarkets.")
+    assert (p.status, p.amount, p.currency, p.merchant) == ("parsed", 9.80, "AUD", "Woolworths Supermarkets")
+
+
+def test_parse_revolut_paid():
+    p = parse_notification("revolut", "Woolworths", "\U0001F6D2 Paid A$4.50 at Woolworths\n\u26A0\uFE0F AUD Balance: A$2.97")
+    assert (p.status, p.amount, p.currency, p.merchant) == ("parsed", 4.50, "AUD", "Woolworths")
+
+
+def test_parse_revolut_plain_dollar_uses_balance_currency():
+    assert parse_notification("revolut", "Pret", "Paid $3.20 at Pret\nNZD Balance: $10.00").currency == "NZD"
+
+
+def test_parse_wise_transfer_notice_is_not_a_spend():
+    p = parse_notification("wise", "That was fast", "Your transfer of 3 GBP is now in your account.")
+    assert p.status == "not_a_spend"
+
+
+def test_parse_unknown_format_is_unparsed():
+    assert parse_notification("wise", "Wise", "You used 4.20 GBP and 1.00 EUR at Pret").status == "unparsed"
 
 
 def test_parse_non_spend():
