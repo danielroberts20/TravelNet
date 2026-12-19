@@ -102,6 +102,10 @@ def db():
             longitude REAL NOT NULL,
             altitude  REAL
         );
+        CREATE TABLE location_noise (overland_id INTEGER);
+        -- The trigger reads location_unified_clean; here it is the raw points minus any id flagged as noise.
+        CREATE VIEW location_unified_clean AS
+            SELECT * FROM location_unified WHERE id NOT IN (SELECT overland_id FROM location_noise);
         CREATE TABLE known_places (
             id               INTEGER PRIMARY KEY AUTOINCREMENT,
             label            TEXT,
@@ -335,6 +339,23 @@ class TestGetStationaryStreak:
         assert result is not None
         _, _, _, _, count = result
         assert count == 3
+
+    def test_point_flagged_as_noise_does_not_break_streak(self, db):
+        lat, lon = LONDON
+        mid_lat, mid_lon = LONDON_MID   # ~270 m away: would break the streak if it were real
+        _pt(db, lat,     lon,     _fixed(-5))
+        _pt(db, lat,     lon,     _fixed(-4))
+        _pt(db, mid_lat, mid_lon, _fixed(-3))   # a spike, flagged below
+        _pt(db, lat,     lon,     _fixed(0))
+        _pt(db, lat,     lon,     _fixed(1))
+        _pt(db, lat,     lon,     _fixed(2))
+        spike = db.execute("SELECT id FROM location_unified WHERE latitude = ?", (mid_lat,)).fetchone()[0]
+        db.execute("INSERT INTO location_noise (overland_id) VALUES (?)", (spike,))
+        db.commit()
+        result = self._run(db)
+        assert result is not None
+        _, _, _, _, count = result
+        assert count == 5
 
 
 # ===========================================================================
