@@ -3,8 +3,9 @@ spend_notes/router.py
 ~~~~~~~~~~~~~~~~~~~~~
 POST /v1/spend-notes: the iOS Shortcut sends what Dan bought, when a bank spend notification arrives.
 
-  - Auth: a write-only token with scope 'spend-notes:write' (database/device_events/tokens.py, issued with
-    `scripts.device_token issue --scope spend-notes:write`). A device-events token does not open this route.
+  - Auth: the shared iOS Shortcuts token (PHONE_TOKEN, or the owner token, as on the other Shortcut routes), or a device
+    token with scope 'spend-notes:write' (`scripts.device_token issue --scope spend-notes:write`, for the native app).
+    A device-events token does not open this route.
   - Body (JSON): {"bank": "commbank", "description": "...", "noted_at": "<ISO 8601>", "notification_title": "...",
     "notification_text": "..."}. `notification_body` is accepted as an alias of `notification_text`. Only `bank` and
     `description` are required: a missing or unreadable `noted_at` falls back to the server's receive time.
@@ -23,13 +24,14 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request  # type: ignore
+from fastapi import APIRouter, Depends, Header, HTTPException, Request  # type: ignore
 from fastapi.concurrency import run_in_threadpool  # type: ignore
 from slowapi import Limiter  # type: ignore
 
 import config.general as cfg
 from database.connection import get_conn
-from database.device_events.tokens import SPEND_NOTES_SCOPE, DeviceToken
+from auth import require_phone_token
+from database.device_events.tokens import SPEND_NOTES_SCOPE
 from database.spend_notes.table import SpendNote, insert_note
 from device_events.router import require_device_token
 from middleware import get_rate_limit_key
@@ -43,10 +45,19 @@ _BANK_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 MAX_DESCRIPTION, MAX_TEXT = 1000, 4000
 
 
-def require_spend_token(token: DeviceToken = Depends(require_device_token)) -> DeviceToken:
+def require_spend_caller(request: Request, authorization: str = Header(None)) -> str:
+    """Who is posting: "phone" for the shared Shortcuts token (PHONE_TOKEN, or the owner token, like the other Shortcut
+    routes), else the token id of a device token with scope spend-notes:write (the future native app). Otherwise 401."""
+    try:
+        require_phone_token(request, authorization)
+        return "phone"
+    except HTTPException as e:
+        if e.status_code != 401:
+            raise
+    token = require_device_token(authorization)
     if token.scope != SPEND_NOTES_SCOPE:
         raise HTTPException(status_code=401, detail="Unauthorized")
-    return token
+    return token.token_id
 
 
 def _utc(value) -> str | None:
@@ -73,7 +84,7 @@ def _text(obj: dict, *keys: str, limit: int) -> str | None:
 
 @router.post("")
 @limiter.limit(lambda: cfg.SPEND_NOTES_RATE_LIMIT)
-async def post_spend_note(request: Request, token: DeviceToken = Depends(require_spend_token)):
+async def post_spend_note(request: Request, caller: str = Depends(require_spend_caller)):
     body = await request.body()
     if len(body) > int(cfg.SPEND_NOTES_MAX_BYTES):
         raise HTTPException(status_code=413, detail="body too large")
@@ -97,7 +108,7 @@ async def post_spend_note(request: Request, token: DeviceToken = Depends(require
     noted_at = _utc(obj.get("noted_at")) or received
     parsed = parse_notification(bank, title or "", text or "")
     note_id = hashlib.sha256("\x1f".join([bank, noted_at, title or "", text or "", description]).encode()).hexdigest()
-    note = SpendNote(note_id, token.token_id, bank, noted_at, received, description, title, text, parsed.status,
+    note = SpendNote(note_id, caller, bank, noted_at, received, description, title, text, parsed.status,
                      parsed.amount, parsed.currency, parsed.merchant)
 
     def write() -> bool:
@@ -107,7 +118,7 @@ async def post_spend_note(request: Request, token: DeviceToken = Depends(require
     try:
         stored = await run_in_threadpool(write)
     except sqlite3.Error:
-        logger.exception("spend-notes: database write failed (token %s)", token.token_id)
+        logger.exception("spend-notes: database write failed (caller %s)", caller)
         raise HTTPException(status_code=503, detail="Temporarily unavailable", headers={"Retry-After": "30"})
-    logger.info("spend-notes: token=%s bank=%s parse=%s stored=%s", token.token_id, bank, parsed.status, stored)
+    logger.info("spend-notes: caller=%s bank=%s parse=%s stored=%s", caller, bank, parsed.status, stored)
     return {"id": note_id, "stored": stored, "parse_status": parsed.status}

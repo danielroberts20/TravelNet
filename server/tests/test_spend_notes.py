@@ -123,3 +123,12 @@ def test_auth_and_scope(client, db, spend_token):
     assert client.post("/v1/spend-notes", json=body(), headers=hdr(dev)).status_code == 401
     # and the spend token does not open device events
     assert client.post("/v1/device-events", json={"schemaVersion": 1, "items": []}, headers=hdr(spend_token)).status_code == 401
+
+
+def test_shared_phone_token_is_accepted(client, db):
+    from config.settings import settings
+    with patch.object(settings, "phone_token", "phone-secret-123"), patch.object(settings, "upload_token", "owner-secret-456"):
+        assert client.post("/v1/spend-notes", json=body(), headers=hdr("phone-secret-123")).status_code == 200
+        assert client.post("/v1/spend-notes", json=body(description="b"), headers=hdr("owner-secret-456")).status_code == 200
+        assert client.post("/v1/spend-notes", json=body(description="c"), headers=hdr("wrong")).status_code == 401
+    assert {r[0] for r in db.execute("SELECT DISTINCT token_id FROM spend_notes")} == {"phone"}
