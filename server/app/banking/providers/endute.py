@@ -162,8 +162,22 @@ class EnduteProvider(BankProvider):
             merchant_category_code=item.get("merchant_category_code"),
             bank_transaction_code=item.get("bank_transaction_code"),
             pending=bool(item.get("pending")),
+            provider_code=item.get("proprietary_bank_transaction_code"),
+            value_date=value,
+            entry_reference=item.get("entry_reference"),
+            upstream_id=item.get("upstream_transaction_id"),
+            provider_category=enrichment.get("category"),
+            provider_confidence=_to_float(enrichment.get("confidence")),
+            brand_domain=enrichment.get("brand_domain"),
             raw=item,
         )
+
+
+def _to_float(value) -> float | None:
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _retry_after(headers: dict) -> float | None:

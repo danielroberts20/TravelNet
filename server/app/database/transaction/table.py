@@ -58,6 +58,14 @@ class TransactionRecord:
     confidence: float | None = None
     provider: str | None = None     # bank API that supplied the row (e.g. 'endute'); NULL = file upload
     external_id: str | None = None  # the provider's own transaction id
+    bank_code: str | None = None
+    booking_date: str | None = None
+    value_date: str | None = None
+    entry_reference: str | None = None
+    upstream_id: str | None = None
+    provider_category: str | None = None
+    provider_confidence: float | None = None
+    brand_domain: str | None = None
 
 
 _DDL = """
@@ -98,6 +106,15 @@ _DDL = """
 _ADDED_COLUMNS = [
     ("provider", "TEXT"),
     ("external_id", "TEXT"),
+    # What a bank API reports beyond the core columns (NULL for file uploads). The full JSON stays in `raw`.
+    ("bank_code", "TEXT"),             # the bank's own transaction type (Endute proprietary_bank_transaction_code)
+    ("booking_date", "TEXT"),          # YYYY-MM-DD the bank booked it
+    ("value_date", "TEXT"),            # YYYY-MM-DD the money moved, when the bank says (often the real purchase day)
+    ("entry_reference", "TEXT"),       # links a fee or part-payment to its parent (Wise: FEE rows point at the card payment)
+    ("upstream_id", "TEXT"),           # the bank's own id (Wise: <balance>.<statement id>.<ts>, the statement id matches uploads)
+    ("provider_category", "TEXT"),     # the provider's own category guess; never copied into `category`
+    ("provider_confidence", "REAL"),
+    ("brand_domain", "TEXT"),
 ]
 
 _INDEXES = [
@@ -133,7 +150,9 @@ _INSERT_SQL = """
         fees, transaction_type, transaction_detail, state,
         is_internal, is_interest, running_balance,
         place_id, col_id, category, sub_category, confidence,
-        raw, provider, external_id
+        raw, provider, external_id,
+        bank_code, booking_date, value_date, entry_reference, upstream_id,
+        provider_category, provider_confidence, brand_domain
     ) VALUES (
         :id, :source, :bank, :timestamp, :amount, :currency,
         :amount_gbp, :amount_normalised,
@@ -141,7 +160,9 @@ _INSERT_SQL = """
         :fees, :transaction_type, :transaction_detail, :state,
         :is_internal, :is_interest, :running_balance,
         :place_id, :col_id, :category, :sub_category, :confidence,
-        :raw, :provider, :external_id
+        :raw, :provider, :external_id,
+        :bank_code, :booking_date, :value_date, :entry_reference, :upstream_id,
+        :provider_category, :provider_confidence, :brand_domain
     )
 """
 

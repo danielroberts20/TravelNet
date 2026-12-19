@@ -34,6 +34,8 @@ ROW_COLUMNS = (
     "description", "payment_reference", "payer", "payee", "merchant", "fees", "transaction_type",
     "transaction_detail", "state", "is_internal", "is_interest", "running_balance", "place_id", "col_id",
     "category", "sub_category", "confidence", "raw", "provider", "external_id",
+    "bank_code", "booking_date", "value_date", "entry_reference", "upstream_id", "provider_category", "provider_confidence",
+    "brand_domain",
 )
 STAGING_INSERT_SQL = (
     f"INSERT OR REPLACE INTO transactions_staging ({', '.join(ROW_COLUMNS)}, bank_account_id) "

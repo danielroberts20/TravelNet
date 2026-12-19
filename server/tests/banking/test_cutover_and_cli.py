@@ -64,7 +64,7 @@ def test_an_older_transactions_table_gains_the_new_columns():
     add_missing_columns(conn, "transactions", _ADDED_COLUMNS)
     add_missing_columns(conn, "transactions", _ADDED_COLUMNS)   # idempotent
     cols = [r[1] for r in conn.execute("PRAGMA table_info(transactions)")]
-    assert cols[-2:] == ["provider", "external_id"]
+    assert {"provider", "external_id", "bank_code", "upstream_id", "brand_domain"} <= set(cols)
 
 
 # --- CLI ----------------------------------------------------------------------------------------------------------

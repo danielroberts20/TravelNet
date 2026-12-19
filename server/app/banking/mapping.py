@@ -42,9 +42,25 @@ _FAMILY_DETAIL = {
 GENERIC_INTEREST_KEYWORDS = ("interest",)
 
 
-def transaction_detail(tx: ProviderTransaction) -> str | None:
+def _provider_detail(tx: ProviderTransaction, account: dict) -> str | None:
+    """The bank's own type, put into the same vocabulary as that bank's file upload (so API and upload rows agree)."""
+    code = (tx.provider_code or "").strip()
+    if not code:
+        return None
+    kind = _bank_kind(account)
+    if kind == "revolut":
+        return revolut_ingest._map_detail_type(code)
+    if kind == "wise":
+        return wise_ingest.DETAIL_TYPE_MAP.get(code, code)
+    return code
+
+
+def transaction_detail(tx: ProviderTransaction, account: dict | None = None) -> str | None:
     if tx.detail:
         return tx.detail
+    own = _provider_detail(tx, account or {})
+    if own:
+        return own
     code = (tx.bank_transaction_code or "").upper().split("-")
     if len(code) >= 2 and code[1] in _FAMILY_DETAIL:
         return _FAMILY_DETAIL[code[1]]
@@ -122,7 +138,7 @@ def to_row(tx: ProviderTransaction, account: dict, provider_name: str, id_prefix
         "merchant": tx.merchant,
         "fees": 0.0,
         "transaction_type": "DEBIT" if outgoing else "CREDIT",
-        "transaction_detail": transaction_detail(tx),
+        "transaction_detail": transaction_detail(tx, account),
         "state": "COMPLETED",
         "is_internal": is_internal,
         "is_interest": is_interest,
@@ -135,5 +151,13 @@ def to_row(tx: ProviderTransaction, account: dict, provider_name: str, id_prefix
         "raw": json.dumps(tx.raw, ensure_ascii=False, sort_keys=True),
         "provider": provider_name,
         "external_id": tx.external_id,
+        "bank_code": tx.provider_code,
+        "booking_date": tx.booking_date.isoformat() if tx.booking_date else None,
+        "value_date": tx.value_date.isoformat() if tx.value_date else None,
+        "entry_reference": tx.entry_reference,
+        "upstream_id": tx.upstream_id,
+        "provider_category": tx.provider_category,
+        "provider_confidence": tx.provider_confidence,
+        "brand_domain": tx.brand_domain,
     }
     return maybe_mark_internal(row)

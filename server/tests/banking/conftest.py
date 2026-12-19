@@ -26,6 +26,7 @@ def db():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.execute(transactions_module._DDL)
+    transactions_module.add_missing_columns(conn, "transactions", transactions_module._ADDED_COLUMNS)
     conn.execute(accounts_module._DDL)
     conn.execute(staging_module._DDL)
     yield conn
