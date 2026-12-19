@@ -24,8 +24,10 @@ NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 DELAY = timedelta(hours=general.PUBLIC_LOCATION_DELAY_HOURS)
 
 DDL = """
-    CREATE TABLE location_overland (timestamp TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL);
+    CREATE TABLE location_overland (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL,
+                                    latitude REAL NOT NULL, longitude REAL NOT NULL);
     CREATE TABLE location_shortcuts (timestamp TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL);
+    CREATE TABLE location_noise (overland_id INTEGER NOT NULL, tier INTEGER NOT NULL, reason TEXT NOT NULL);
 """
 
 
@@ -49,7 +51,12 @@ def ts(dt):
 
 
 def add(conn, when, lat=RAW_LAT, lon=RAW_LON, table="location_overland"):
-    conn.execute(f"INSERT INTO {table} VALUES (?, ?, ?)", (ts(when), lat, lon))
+    cur = conn.execute(f"INSERT INTO {table} (timestamp, latitude, longitude) VALUES (?, ?, ?)", (ts(when), lat, lon))
+    return cur.lastrowid
+
+
+def flag(conn, overland_id, tier=3):
+    conn.execute("INSERT INTO location_noise VALUES (?, ?, 'x')", (overland_id, tier))
 
 
 # ---------------------------------------------------------------------------
@@ -134,6 +141,15 @@ class TestLatest:
         assert result["last_synced"] == ts(NOW - DELAY - timedelta(minutes=1))
         assert (result["latitude"], result["longitude"]) == _fuzz(RAW_LAT, RAW_LON)
 
+    @pytest.mark.parametrize("tier", [1, 2, 3])
+    def test_a_flagged_overland_fix_is_never_the_latest_position(self, db, tier):
+        add(db, NOW - DELAY - timedelta(hours=2), lat=RAW_LAT, lon=RAW_LON)
+        bad = add(db, NOW - DELAY - timedelta(minutes=5), lat=RAW_LAT + 1, lon=RAW_LON + 1)
+        flag(db, bad, tier)
+        got = get_latest_location(NOW)
+        assert (got["latitude"], got["longitude"]) == _fuzz(RAW_LAT, RAW_LON)
+        assert got["last_synced"] == ts(NOW - DELAY - timedelta(hours=2))
+
     def test_both_tables_are_considered(self, db):
         add(db, NOW - DELAY - timedelta(hours=2), table="location_overland")
         add(db, NOW - DELAY - timedelta(hours=1), table="location_shortcuts")
@@ -156,6 +172,14 @@ class TestLatest:
 class TestHistory:
     def test_no_rows_returns_empty_list(self, db):
         assert get_location_history(NOW - timedelta(days=5), NOW) == []
+
+    def test_flagged_overland_fixes_are_left_out_of_the_history(self, db):
+        add(db, NOW - DELAY - timedelta(hours=3), lat=RAW_LAT, lon=RAW_LON)
+        bad = add(db, NOW - DELAY - timedelta(hours=2), lat=RAW_LAT + 2, lon=RAW_LON + 2)
+        flag(db, bad)
+        add(db, NOW - DELAY - timedelta(hours=1), lat=RAW_LAT, lon=RAW_LON)
+        pts = get_location_history(NOW - timedelta(days=1), NOW)
+        assert len(pts) == 1      # the spike never becomes a cell of its own; the two good fixes share one
 
     def test_recent_points_are_withheld(self, db):
         add(db, NOW - timedelta(minutes=30))
