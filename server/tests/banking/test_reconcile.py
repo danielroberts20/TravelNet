@@ -109,7 +109,8 @@ def test_reconcile_accounts_flags_up_to_the_newest_manual_row_and_ignores_unlabe
     db.execute(f"INSERT INTO transactions_staging ({base}, bank_account_id) VALUES ('a1','e','Revolut','2026-06-20T10:00:00Z',-4.5,'GBP','{{}}',?)", (aid,))
     db.execute(f"INSERT INTO transactions_staging ({base}, bank_account_id) VALUES ('a2','e','Revolut','2026-10-30T10:00:00Z',-9,'GBP','{{}}',?)", (aid,))   # after the window
     db.execute(f"INSERT INTO transactions ({base}) VALUES ('m1','revolut','Revolut','2026-06-20T10:00:00Z',-4.5,'GBP','{{}}')")
-    db.execute(f"INSERT INTO transactions ({base}) VALUES ('m2','revolut','Revolut','2026-07-10T10:00:00Z',-2.0,'GBP','{{}}')")   # no API twin
+    db.execute(f"INSERT INTO transactions ({base}) VALUES ('m2','revolut','Revolut','2026-07-01T10:00:00Z',-2.0,'GBP','{{}}')")   # no API twin
+    db.execute(f"INSERT INTO transactions ({base}) VALUES ('m3','revolut','Revolut','2026-07-20T10:00:00Z',-1.0,'GBP','{{}}')")   # sets the window edge
     db.commit()
     reports = reconcile_accounts(db, 90)
     assert len(reports) == 1 and reports[0]["account_id"] == aid
