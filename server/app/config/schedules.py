@@ -41,7 +41,7 @@ SCHEDULE_CONFIGS = {
     "send-transaction-reminder":        ("0 8 2 * *",               "Monthly push notification to upload transactions"),
     "categorise-transactions":          ("0 3 3,10,17,24 * *",               "Use LLM-based classification to add categories to transaction data"),
     "reconcile-bank-accounts":          ("40 5 * * *",              "Daily: compare each bank API account with its manual statement uploads and raise review-queue flags for disagreements"),
-    "sync-bank-accounts":               ("20 */3 * * *",            "Every 3 hours: fetch bank API transactions (shadow accounts to staging, live accounts to transactions)"),
+    "sync-bank-accounts":               ("20 * * * *",               "Hourly: fetch bank API transactions (shadow accounts to staging, live accounts to transactions)"),
 
     # Health
     "check-health-gaps":                ("0 9 * * *",               "Daily check for missing or partial health metric days"),
