@@ -32,6 +32,7 @@ def db():
             latitude  REAL NOT NULL,
             longitude REAL NOT NULL
         );
+        CREATE VIEW location_unified_clean AS SELECT * FROM location_unified;
     """)
     return conn
 

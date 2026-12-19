@@ -23,6 +23,7 @@ CREATE TABLE daily_summary (date TEXT UNIQUE, utc_start TEXT, utc_end TEXT, time
     weathercode INTEGER, sleep_hours REAL, was_in_transit INTEGER, distinct_places INTEGER,
     new_places_visited INTEGER, avg_valence REAL, mood_entries INTEGER, travel_phase TEXT, day_label TEXT);
 CREATE TABLE location_unified (timestamp TEXT, latitude REAL, longitude REAL, place_id INTEGER);
+CREATE VIEW location_unified_clean AS SELECT * FROM location_unified;
 CREATE TABLE known_places (id INTEGER PRIMARY KEY, label TEXT, latitude REAL, longitude REAL, place_id INTEGER);
 CREATE TABLE place_visits (id INTEGER PRIMARY KEY, known_place_id INTEGER, arrived_at TEXT, departed_at TEXT,
     duration_mins INTEGER, notes TEXT, superseded_by INTEGER);

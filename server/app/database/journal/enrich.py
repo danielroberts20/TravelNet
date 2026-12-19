@@ -35,7 +35,7 @@ def latest_timezone(conn) -> ZoneInfo:
 def nearest_location(conn, ts_utc: datetime) -> Optional[dict]:
     """Last location fix at or before ts_utc (within MAX_LOCATION_AGE), with its place."""
     row = conn.execute(
-        "SELECT timestamp, latitude, longitude, place_id FROM location_unified "
+        "SELECT timestamp, latitude, longitude, place_id FROM location_unified_clean "
         "WHERE timestamp <= ? AND timestamp >= ? ORDER BY timestamp DESC LIMIT 1",
         (_fmt(ts_utc), _fmt(ts_utc - MAX_LOCATION_AGE)),
     ).fetchone()

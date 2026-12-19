@@ -241,7 +241,7 @@ def fetch_weather_locations(
         SELECT DISTINCT
             ROUND(latitude,  :p) AS latitude,
             ROUND(longitude, :p) AS longitude
-        FROM location_unified
+        FROM location_unified_clean
         WHERE DATE(timestamp) BETWEEN :start AND :end
           AND latitude  IS NOT NULL
           AND longitude IS NOT NULL

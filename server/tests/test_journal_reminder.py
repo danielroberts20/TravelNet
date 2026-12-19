@@ -23,6 +23,7 @@ CREATE TABLE trigger_log (id INTEGER PRIMARY KEY, trigger TEXT, fired_at TEXT, p
 CREATE TABLE transition_timezone (transitioned_at TEXT, to_tz TEXT);
 CREATE TABLE health_quantity (timestamp TEXT, metric TEXT, value REAL, source TEXT);
 CREATE TABLE location_unified (timestamp TEXT, latitude REAL, longitude REAL, place_id INTEGER);
+CREATE VIEW location_unified_clean AS SELECT * FROM location_unified;
 CREATE TABLE health_sleep (start_ts TEXT, end_ts TEXT, stage TEXT);
 CREATE TABLE flights (departed_at TEXT, arrived_at TEXT);
 INSERT INTO transition_timezone VALUES ('2026-09-11T00:00:00Z', 'Australia/Melbourne');
