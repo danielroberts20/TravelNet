@@ -161,12 +161,52 @@ def load_sides(conn, account: dict, start: str, end: str) -> tuple[list[dict], l
     return api, manual
 
 
-def raise_flags(result: Result) -> int:
+def raise_flags(result: Result, conn=None) -> int:
     """Add each flag to the shared review queue. Returns how many were new (closed items are never re-raised)."""
     from database.review.queue import table as review_queue
 
     added = 0
     for f in result.flags:
-        if review_queue.add("finance", "txn_mismatch", f.ref_key, f.title, f.payload()):
+        if review_queue.add("finance", "txn_mismatch", f.ref_key, f.title, f.payload(), conn=conn) is not None:
             added += 1
     return added
+
+
+def reconcile_accounts(conn, window_days: int) -> list[dict]:
+    """Reconcile every shadow or live account that has a source_label; raise new flags. One report dict per account.
+
+    The window ends MAX_DATE_GAP_DAYS before the newest manual row of the account's source (a pair near the edge may
+    have its other half just outside), and starts at the account's start_date, or window_days earlier at the latest.
+    """
+    from datetime import timedelta
+
+    accounts = conn.execute(
+        "SELECT * FROM bank_accounts WHERE mode IN ('shadow', 'live') AND source_label IS NOT NULL AND sandbox = 0"
+    ).fetchall()
+    reports = []
+    for acct in map(dict, accounts):
+        src, cur = acct["source_label"], acct["currency"].upper()
+        newest = conn.execute(
+            "SELECT MAX(substr(timestamp, 1, 10)) FROM transactions WHERE provider IS NULL AND source = ? AND currency = ?",
+            (src, cur)).fetchone()[0]
+        try:
+            manual_newest = conn.execute(
+                "SELECT MAX(substr(timestamp, 1, 10)) FROM transactions_manual WHERE source = ? AND currency = ?",
+                (src, cur)).fetchone()[0]
+        except Exception:
+            manual_newest = None
+        newest = max(filter(None, (newest, manual_newest)), default=None)
+        if not newest:
+            continue
+        end = date.fromisoformat(newest) - timedelta(days=MAX_DATE_GAP_DAYS)
+        start = end - timedelta(days=window_days)
+        if acct.get("start_date"):
+            start = max(start, date.fromisoformat(acct["start_date"]) - timedelta(days=MAX_DATE_GAP_DAYS))
+        if start >= end:
+            continue
+        api, manual = load_sides(conn, acct, start.isoformat(), end.isoformat())
+        result = reconcile(api, manual)
+        reports.append({"account_id": acct["id"], "api_rows": len(api), "manual_rows": len(manual),
+                        "matched": result.matched, "flagged": len(result.flags), "new_flags": raise_flags(result, conn)})
+    conn.commit()
+    return reports

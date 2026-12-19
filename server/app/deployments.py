@@ -56,6 +56,7 @@ from scheduled_tasks.daily_summary.transactions import backfill_transactions_in_
 from scheduled_tasks.daily_summary.weather import backfill_weather_in_summary_flow
 from scheduled_tasks.categorise_transactions import categorise_transactions_flow
 from scheduled_tasks.sync_bank_accounts import sync_bank_accounts_flow
+from scheduled_tasks.reconcile_bank_accounts import reconcile_bank_accounts_flow
 from scheduled_tasks.sleep_reminder import sleep_reminder_notify_flow, sleep_reminder_schedule_flow
 
 
@@ -123,6 +124,7 @@ FLOW_REGISTRY = {
     "daily-summary-weather":       backfill_weather_in_summary_flow,
     "categorise-transactions":     categorise_transactions_flow,
     "sync-bank-accounts":          sync_bank_accounts_flow,
+    "reconcile-bank-accounts":     reconcile_bank_accounts_flow,
     "compute-feature-correlations": compute_feature_correlations_flow,
     "build-public-explorer":       build_public_explorer_flow,
     "check-compute-power":         check_compute_power_flow,

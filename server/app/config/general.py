@@ -358,6 +358,7 @@ BANK_SYNC_OVERLAP_DAYS = editable("BANK_SYNC_OVERLAP_DAYS", "Bank APIs: days bef
 BANK_SETTLE_LAG_DAYS = editable("BANK_SETTLE_LAG_DAYS", "Bank APIs: days after the provider last received data before a date counts as fully synced (late bookings)", group="Financial")(3)
 BANK_SHADOW_BACKFILL_DAYS = editable("BANK_SHADOW_BACKFILL_DAYS", "Bank APIs: how far back a shadow account's first sync reaches when it has no start date", group="Financial")(90)
 BANK_DIVERT_MANUAL = editable("BANK_DIVERT_MANUAL", "Bank APIs: keep manual Revolut and Wise rows that a live API account now owns in transactions_manual (for the reconciliation) instead of dropping them", group="Financial")(False)
+RECONCILE_WINDOW_DAYS = editable("RECONCILE_WINDOW_DAYS", "Bank APIs: how many days back the daily reconcile compares API rows with manual uploads (it stops at the newest manual row)", group="Financial")(120)
 TRANSACTION_CATEGORIES = editable("TRANSACTION_CATEGORIES", "Distinct categories to classify transactions using LLM-based classification", group="Financial")({
     "Housing": "Rent, mortgage payments, home repairs, property taxes, and home insurance.",
     "Utilities": "Recurring bills for electricity, gas, water, heating, internet, and mobile phone services.",
