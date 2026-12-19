@@ -107,6 +107,7 @@ SCHEDULE_CONFIGS = {
 
     # Compute PC power guard (minutes clear of the health monitor's quarter-hour ticks)
     "check-compute-power":             (None,              "Manual: push when the PC's power guard is silent, or the PC nears or passes its deadline. Runs every 15 minutes from the worker's ticker, not Prefect"),
+    "check-device-events":             (None,              "Manual: check the iOS app's phone heartbeat and the likely-dead-watch flag, and push what is wrong. Runs every 15 minutes from the worker's ticker, not Prefect"),
 
     # Sleep reminder
     "sleep-reminder-schedule":          ("0 12 * * *",              "Calculate and schedule sleep reminder for tonight"),
@@ -120,6 +121,7 @@ TICKER_SCHEDULES = {
     "check-watchdog":      ("*/5 * * * *",        "Check for recent Watchdog heartbeat; ping the dead-man's switch"),
     "poll-shelly":         ("*/5 * * * *",        "Poll Shelly device for power readings"),
     "check-compute-power": ("7,22,37,52 * * * *", "Push when the PC's power guard is silent or the PC nears its deadline"),
+    "check-device-events": ("11,26,41,56 * * * *", "Push when the phone's heartbeat is missing or the watch looks dead (iOS app uploads)"),
 }
 
 

@@ -66,6 +66,9 @@ from database.photos.table import table as photo_table
 from database.photos.files import table as photo_files_table
 from database.summary.table import table as daily_summary_table
 from database.cost_of_living.table import table as cost_of_living_table
+from database.device_events.table import table as device_events_table
+from database.device_events.tokens import table as device_tokens_table
+from database.device_events.derived import table as device_derived_table
 
 TABLE_REGISTRY: list[BaseTable] = [
     places_table,           # Must be first — FK target for all place_id columns
@@ -117,6 +120,9 @@ TABLE_REGISTRY: list[BaseTable] = [
     periods_table,          # before daily_summary: period_id is backfilled from it
     daily_summary_table,
     cost_of_living_table,
+    device_tokens_table,    # device_tokens (hashed, write-only upload tokens for the iOS app)
+    device_events_table,    # device_battery_samples, device_heartbeats (raw)
+    device_derived_table,   # derived_watch_status, device_alert_state (recomputable)
 ]
 
 
