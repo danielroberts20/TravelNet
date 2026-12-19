@@ -151,6 +151,7 @@ API_ALLOWED_PATHS: list[str] = [
     "/upload/journal/quick", "/upload/journal/export",
     "/upload/photos", "/upload/photos/file", "/upload/photos/cursor",
     "/upload/watchdog/heartbeat", "/metadata/status", "/metadata/deployment_tz",
+    "/v1/device-events",   # the iOS/watch app (per-device tokens; device_events/router.py)
 ]
 
 
@@ -611,6 +612,22 @@ TREVOR_INSIGHTS_SOFT_LIMIT_USD = editable("TREVOR_INSIGHTS_SOFT_LIMIT_USD", "Mon
 TREVOR_INSIGHTS_HARD_LIMIT_USD = editable("TREVOR_INSIGHTS_HARD_LIMIT_USD", "Monthly spend on background insights (USD) at which they pause until the next month or until you raise this.", group="Trevor insights")(5.0)
 
 PHOTO_DESC_PUSH_TO_TREVOR = editable("PHOTO_DESC_PUSH_TO_TREVOR", "Send new descriptions to Trevor's search index after each run (and reconcile nightly).", group="Photo descriptions")(True)
+
+# ---------------------------------------------------------------------------
+# Device events: the iOS/watch app's battery samples and heartbeats
+# (device_events/, POST /v1/device-events, scheduled_tasks/check_device_events.py)
+# ---------------------------------------------------------------------------
+
+DEVICE_EVENTS_MAX_ITEMS = editable("DEVICE_EVENTS_MAX_ITEMS", "Most items one POST /v1/device-events batch may hold. A larger batch is refused whole with 413 so the app can split it.", group="Device events")(200)
+DEVICE_EVENTS_MAX_BYTES = editable("DEVICE_EVENTS_MAX_BYTES", "Largest request body, in bytes, POST /v1/device-events accepts (413 above it).", group="Device events")(256 * 1024)
+DEVICE_EVENTS_RATE_LIMIT = editable("DEVICE_EVENTS_RATE_LIMIT", "Per-client rate limit on POST /v1/device-events, in slowapi form (for example 120/minute). Cloudflare should enforce a looser limit in front of it.", group="Device events")("120/minute")
+DEVICE_CLOCK_SKEW_SECONDS = editable("DEVICE_CLOCK_SKEW_SECONDS", "How far, in seconds, a device's clock may differ from the server's before its items are flagged clock_skew (measured from the batch's sentAt when the app sends it, else from timestamps in the future).", group="Device events")(300)
+DEVICE_HEARTBEAT_MISSING_HOURS = editable("DEVICE_HEARTBEAT_MISSING_HOURS", "Hours without a phone heartbeat before an alert says iOS may have stopped the app. The alert repeats every DEVICE_ALERT_REMINDER_HOURS and ends with a recovery note.", group="Device events")(12)
+DEVICE_ALERT_REMINDER_HOURS = editable("DEVICE_ALERT_REMINDER_HOURS", "Hours between repeats of a device alert that is still unresolved.", group="Device events")(24)
+DEAD_WATCH_STALE_HOURS = editable("DEAD_WATCH_STALE_HOURS", "Hours without a watch battery sample (while the phone keeps reporting) before the watch can be flagged as likely dead.", group="Device events")(6)
+DEAD_WATCH_LOW_LEVEL = editable("DEAD_WATCH_LOW_LEVEL", "The watch's last known battery level (0 to 1) must be below this for it to be flagged as likely dead.", group="Device events")(0.10)
+DEAD_WATCH_PHONE_ACTIVE_MINUTES = editable("DEAD_WATCH_PHONE_ACTIVE_MINUTES", "The phone counts as still reporting when the server heard a phone heartbeat or battery sample within this many minutes.", group="Device events")(120)
+DEAD_WATCH_HEALTH_GRACE_MINUTES = editable("DEAD_WATCH_HEALTH_GRACE_MINUTES", "Heart-rate data arriving this many minutes after the watch's last battery sample proves the watch is alive, and cancels the flag.", group="Device events")(30)
 
 # ---------------------------------------------------------------------------
 # Documentation index for Trevor (docs_index/, flow index-docs-for-trevor; plan: plans/SEARCH_DOCS.md in the docs)

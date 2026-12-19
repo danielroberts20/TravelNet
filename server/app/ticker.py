@@ -1,7 +1,7 @@
 """
 ticker.py
 ~~~~~~~~~
-Runs the three jobs that fire every 5 to 15 minutes (Check Watchdog, Get Power Statistics, check-compute-power)
+Runs the jobs that fire every 5 to 15 minutes (Check Watchdog, Get Power Statistics, check-compute-power, check-device-events)
 without Prefect. They did about 90% of all Prefect runs, events and log rows while doing under 7 seconds of work each
 (audit 2026-12-17), and they were a large part of the SQLite "database is locked" contention on the Prefect server.
 
@@ -40,6 +40,7 @@ POLL_SECONDS = 10
 def load_jobs() -> dict[str, Callable[[], object]]:
     """The job functions, imported lazily so tests and the drift script do not pay for them."""
     from scheduled_tasks.check_compute_power import run_check_compute_power
+    from scheduled_tasks.check_device_events import run_check_device_events
     from scheduled_tasks.check_watchdog import run_check_watchdog
     from scheduled_tasks.poll_shelly import run_poll_shelly
 
@@ -47,6 +48,7 @@ def load_jobs() -> dict[str, Callable[[], object]]:
         "check-watchdog": run_check_watchdog,
         "poll-shelly": run_poll_shelly,
         "check-compute-power": run_check_compute_power,
+        "check-device-events": run_check_device_events,
     }
     assert set(jobs) == set(TICKER_SCHEDULES), "ticker jobs and TICKER_SCHEDULES differ"
     return jobs

@@ -102,7 +102,7 @@ def test_old_ml_daily_features_gains_period_id(tmp_path):
 
 def test_schema_version_three_is_recorded():
     from database.schema_version.table import CURRENT_SCHEMA_VERSION, SCHEMA_HISTORY
-    assert CURRENT_SCHEMA_VERSION == 3 and "ml_baselines" in SCHEMA_HISTORY[3]
+    assert CURRENT_SCHEMA_VERSION >= 3 and "ml_baselines" in SCHEMA_HISTORY[3]
 
 
 def test_a_run_stores_period_ids_and_baselines():
