@@ -15,6 +15,7 @@ from scheduled_tasks.refresh_trevor_replica import refresh_trevor_replica_flow
 from scheduled_tasks.daily_brief import daily_brief_flow
 from scheduled_tasks.anomaly_explainer import anomaly_explainer_flow
 from scheduled_tasks.triage_failures import triage_failures_flow
+from scheduled_tasks.weekly_spend_story import weekly_spend_story_flow
 from scheduled_tasks.backfill_gbp import backfill_gbp_flow
 from scheduled_tasks.send_warn_error_log import send_warn_error_log_flow
 from scheduled_tasks.reset_api_usage import reset_api_usage_flow
@@ -108,6 +109,7 @@ FLOW_REGISTRY = {
     "daily-brief":                 daily_brief_flow,
     "anomaly-explainer":           anomaly_explainer_flow,
     "triage-failures":             triage_failures_flow,
+    "weekly-spend-story":          weekly_spend_story_flow,
     "push-public-stats":           push_public_stats_flow,
     "identify-location-noise":     flag_location_noise_flow,
     "retroactive-location-scan":   retroactive_location_scan_flow,
