@@ -207,3 +207,19 @@ def test_parse_source_stored_on_row():
         "Description": "Coffee", "Transaction Details Type": "CARD", "Total fees": "0",
     }], source="148241577_USD")
     assert rows[0]["source"] == "148241577_USD"
+
+def test_two_parts_of_one_card_payment_keep_separate_rows():
+    from database.transaction.ingest import wise
+    header = '"TransferWise ID",Date,"Date Time",Amount,Currency,Description,"Payment Reference","Running Balance","Exchange From","Exchange To","Exchange Rate","Payer Name","Payee Name","Payee Account Number",Merchant,"Card Last Four Digits","Card Holder Full Name",Attachment,Note,"Total fees","Exchange To Amount","Transaction Type","Transaction Details Type"\n'
+    csv_text = header + (
+        'CARD-1,15-08-2026,"15-08-2026 10:00:00.000",-6.00,USD,"Card transaction of 34.00 USD",,5,,,,,,,Shop,1660,Dan,,,0.00,,DEBIT,CARD\n'
+        'CARD-1,14-08-2026,"14-08-2026 09:00:00.000",-28.00,USD,"Card transaction of 34.00 USD",,11,,,,,,,Shop,1660,Dan,,,0.00,,DEBIT,CARD\n'
+        'CARD-2,10-08-2026,"10-08-2026 09:00:00.000",-3.00,USD,"Card transaction of 3.00 USD",,14,,,,,,,Shop,1660,Dan,,,0.00,,DEBIT,CARD\n')
+    from unittest.mock import patch
+    with patch.object(wise, "convert_to_gbp", return_value=-1.0):
+        rows = wise.parse_wise_csv(csv_text, "137103728_USD")
+    ids = sorted(r["id"] for r in rows)
+    assert len(rows) == 3 and len(set(ids)) == 3
+    assert "CARD-1" in ids and "CARD-2" in ids                      # the newest part keeps the plain id
+    by_id = {r["id"]: r["amount"] for r in rows}
+    assert by_id["CARD-1"] == -6.00 and by_id["CARD-1#20260814090000"] == -28.00
