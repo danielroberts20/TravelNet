@@ -10,6 +10,7 @@ A re-fetch replaces the row, so the table always holds the provider's latest vie
 
 from database.base import BaseTable
 from database.connection import get_conn
+from database.transaction.table import _ADDED_COLUMNS, add_missing_columns
 
 _DDL = """
     CREATE TABLE IF NOT EXISTS transactions_staging (
@@ -41,11 +42,21 @@ _DDL = """
         raw                 TEXT NOT NULL,
         provider            TEXT,
         external_id         TEXT,
+        bank_code           TEXT,
+        booking_date        TEXT,
+        value_date          TEXT,
+        entry_reference     TEXT,
+        upstream_id         TEXT,
+        provider_category   TEXT,
+        provider_confidence REAL,
+        brand_domain        TEXT,
         bank_account_id     INTEGER REFERENCES bank_accounts(id),
         fetched_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
         PRIMARY KEY (id, currency, source)
     )
 """
+
+_EXTRA_NAMES = {"bank_code", "booking_date", "value_date", "entry_reference", "upstream_id", "provider_category", "provider_confidence", "brand_domain"}
 
 _INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_txn_staging_account ON transactions_staging(bank_account_id, timestamp)",
@@ -57,6 +68,7 @@ class TransactionsStagingTable(BaseTable[dict]):
     def init(self) -> None:
         with get_conn() as conn:
             conn.execute(_DDL)
+            add_missing_columns(conn, "transactions_staging", [c for c in _ADDED_COLUMNS if c[0] in _EXTRA_NAMES])
             for idx in _INDEXES:
                 conn.execute(idx)
 

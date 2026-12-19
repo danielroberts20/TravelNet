@@ -17,6 +17,8 @@ Flag types (all go to the review queue as kind ``txn_mismatch``, with the type i
 A pair with the same amount, dates one day apart at most, is simply matched and not reported.
 """
 
+import json
+import re
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -29,6 +31,7 @@ DATE_TOL_DAYS = 1          # a match may be this many days apart without being a
 MAX_DATE_GAP_DAYS = 5      # beyond this two rows are not paired at all
 NAME_MIN = 0.5
 WEAK_NAME_MIN = 0.7
+ID_GBP_PCT = 0.05          # GBP totals of one statement id may differ by this fraction (each side converts at its own rate)
 
 FLAG_TYPES = ("missing_in_manual", "missing_in_api", "amount_mismatch", "date_mismatch", "weak_match")
 
@@ -59,6 +62,7 @@ class Flag:
 @dataclass
 class Result:
     matched: int = 0
+    matched_by_id: int = 0          # of `matched`, how many were paired on the bank's own statement id
     flags: list[Flag] = field(default_factory=list)
 
     def counts(self) -> dict:
@@ -66,7 +70,30 @@ class Result:
         for f in self.flags:
             out[f.type] += 1
         out["matched"] = self.matched
+        out["matched_by_id"] = self.matched_by_id
         return out
+
+
+_CHARGE = re.compile(r"of ([\d,]+\.\d{2}) ([A-Z]{3})")
+
+
+def _charged(row: dict) -> tuple[float, str] | None:
+    """The full card charge a Wise description states ("Card transaction of 10.00 USD ..."), if any."""
+    m = _CHARGE.search(row.get("description") or "")
+    return (float(m.group(1).replace(",", "")), m.group(2)) if m else None
+
+
+def statement_id(row: dict) -> str | None:
+    """The statement id inside a Wise API id (`<balance>.<STATEMENT-ID>.<ts>`), which is also the id of the same row in
+    the manual Wise statement. None for any other id shape."""
+    up = row.get("upstream_id")
+    if not up and row.get("raw"):
+        try:
+            up = json.loads(row["raw"]).get("upstream_transaction_id")
+        except (TypeError, ValueError, AttributeError):
+            up = None
+    parts = str(up or "").split(".")
+    return parts[1] if len(parts) == 3 and parts[0].isdigit() and parts[1] else None
 
 
 def _day(row: dict) -> date:
@@ -111,15 +138,69 @@ def _classify(api: dict, manual: dict) -> tuple[str | None, tuple]:
 
 def reconcile(api_rows: list[dict], manual_rows: list[dict]) -> Result:
     """Pair rows greedily, best pairs first, each row used once. Pure: no database access."""
+    used_a, used_m, result = set(), set(), Result()
+
+    # Pass 0: the bank's own id. A Wise card payment has one statement id across balances, so pair on it whatever the
+    # currency. A fee row names its parent payment in its id, and the statement folds the fee into the parent row.
+    by_id: dict[str, list[int]] = {}
+    for j, m in enumerate(manual_rows):
+        by_id.setdefault(m["id"], []).append(j)
+    for i, a in enumerate(api_rows):
+        key = statement_id(a)
+        if not key:
+            continue
+        if key.startswith("FEE-"):
+            if key[4:] in by_id:
+                used_a.add(i)
+                result.matched += 1
+                result.matched_by_id += 1
+            continue
+        options = [j for j in by_id.get(key, []) if j not in used_m]
+        if not options:
+            continue
+        # One payment can be split across balances (each with the same statement id), so compare the GBP totals first.
+        total = [manual_rows[j].get("amount_gbp") for j in options]
+        if a.get("amount_gbp") is not None and None not in total:
+            gap = abs(abs(a["amount_gbp"]) - abs(sum(total)))
+            if gap <= max(AMOUNT_ABS, ID_GBP_PCT * abs(a["amount_gbp"])):
+                used_a.add(i)
+                used_m.update(options)
+                result.matched += 1
+                result.matched_by_id += 1
+                continue
+        same = [j for j in options if manual_rows[j]["currency"] == a["currency"]]
+        # A card payment can be paid from two balances. The statement lists the leg paid from this balance and the API
+        # the rest, and the two legs add up to the charge the description states. Then they are consistent.
+        charge = _charged(a)
+        if same and charge and charge[1] == a["currency"]:
+            legs = abs(a["amount"]) + sum(abs(manual_rows[j]["amount"]) for j in same)
+            if abs(legs - charge[0]) <= max(AMOUNT_ABS, 0.01 * charge[0]):
+                used_a.add(i)
+                used_m.update(same)
+                result.matched += 1
+                result.matched_by_id += 1
+                continue
+        j = min(same or options, key=lambda j: _amount_gap(a, manual_rows[j]))
+        used_a.add(i)
+        used_m.add(j)
+        if same and not _amount_close(_amount_gap(a, manual_rows[j]), a["amount"]):
+            result.flags.append(Flag("amount_mismatch", a, manual_rows[j]))
+        else:
+            result.matched += 1
+            result.matched_by_id += 1
+
     candidates = []
     for i, a in enumerate(api_rows):
+        if i in used_a:
+            continue
         for j, m in enumerate(manual_rows):
+            if j in used_m:
+                continue
             kind, key = _classify(a, m)
             if kind:
                 rank = 0 if kind == "match" else 1
                 candidates.append((rank, key, i, j, kind))
     candidates.sort()
-    used_a, used_m, result = set(), set(), Result()
     for _rank, _key, i, j, kind in candidates:
         if i in used_a or j in used_m:
             continue

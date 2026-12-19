@@ -40,4 +40,11 @@ class ProviderTransaction:
     detail: str | None = None                # already in transaction_detail vocabulary (CARD_PAYMENT, TRANSFER, ...); wins over the ISO code
     is_internal: bool | None = None          # the provider knows it is a move between the owner's own accounts
     is_interest: bool | None = None
+    provider_code: str | None = None         # the bank's own transaction type (Endute proprietary_bank_transaction_code)
+    value_date: date | None = None
+    entry_reference: str | None = None       # links a fee or part-payment to its parent
+    upstream_id: str | None = None           # the bank's own id
+    provider_category: str | None = None     # the provider's category guess; stays out of `category`
+    provider_confidence: float | None = None
+    brand_domain: str | None = None
     raw: dict = field(default_factory=dict)  # the provider's JSON for this transaction, stored as transactions.raw

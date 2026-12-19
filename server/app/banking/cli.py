@@ -138,7 +138,7 @@ def cmd_reconcile(conn, args) -> int:
     counts = result.counts()
     total = len(api) or 1
     print(f"account {args.id} {args.start}..{args.end}: {len(api)} API rows, {len(manual)} manual rows, "
-          f"{counts['matched']} matched ({100 * counts['matched'] / total:.1f}% of API rows)")
+          f"{counts['matched']} matched ({100 * counts['matched'] / total:.1f}% of API rows, {counts['matched_by_id']} by statement id)")
     for t in ("missing_in_manual", "missing_in_api", "amount_mismatch", "date_mismatch", "weak_match"):
         print(f"  {t}: {counts[t]}")
     for f in result.flags[: args.show]:

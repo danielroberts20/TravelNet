@@ -118,3 +118,58 @@ def test_reconcile_accounts_flags_up_to_the_newest_manual_row_and_ignores_unlabe
     assert reports[0]["flagged"] == 1                                   # m2 is missing in the API; a2 is outside the window
     assert db.execute("SELECT kind FROM review_queue").fetchone()[0] == "txn_mismatch"
     assert reconcile_accounts(db, 90)[0]["new_flags"] == 0              # the same flag is not raised twice
+
+
+# --- the bank's own id (Wise) and the extra Endute fields ---------------------------------------------------------
+
+def wise_api(i, key, amount, cur="USD", day="2026-06-12", upstream=None):
+    return row(i, day, amount, cur=cur, source="endute_7") | {"upstream_id": upstream or f"137103728.{key}.1781308511010"}
+
+
+def test_statement_id_reads_the_middle_of_a_wise_id():
+    from banking.reconcile import statement_id
+    assert statement_id({"upstream_id": "137103728.CARD-3915889892.1781308511010"}) == "CARD-3915889892"
+    assert statement_id({"raw": '{"upstream_transaction_id": "137103728.FEE-CARD-1.17"}'}) == "FEE-CARD-1"
+    assert statement_id({"upstream_id": "6aea715b-3dae-ac33-a0b7-03ff87be4d5d"}) is None
+    assert statement_id({}) is None
+
+
+def test_wise_rows_pair_on_the_statement_id_across_currencies_without_a_flag():
+    api = [wise_api("a", "CARD-1", -259.94, cur="USD")]
+    man = [row("CARD-1", "2026-06-13", -2.65, cur="GBP", source="137103719_GBP", desc="Card transaction")]
+    r = reconcile(api, man)
+    assert r.matched == 1 and r.matched_by_id == 1 and r.flags == []
+
+
+def test_same_currency_id_match_with_a_different_amount_is_an_amount_mismatch():
+    api = [wise_api("a", "CARD-2", -28.0)]
+    man = [row("CARD-2", "2026-06-12", -6.0, cur="USD", source="137103728_USD")]
+    r = reconcile(api, man)
+    assert [f.type for f in r.flags] == ["amount_mismatch"] and r.matched == 0
+
+
+def test_a_wise_fee_row_is_matched_to_its_parent_payment():
+    api = [wise_api("f", "FEE-CARD-3", -0.5)]
+    man = [row("CARD-3", "2026-06-12", -10.0, cur="USD", source="137103728_USD")]
+    r = reconcile(api, man)
+    assert r.matched_by_id == 1 and [f.type for f in r.flags] == ["missing_in_api"]    # only the parent row is left over
+
+
+def test_endute_fields_reach_the_row_and_the_bank_code_sets_the_detail(db):
+    from datetime import date
+    from banking.mapping import to_row
+    from banking.models import ProviderTransaction
+
+    tx = ProviderTransaction(
+        external_id="e1", booking_date=date(2026, 6, 12), transaction_date=date(2026, 6, 12), amount=-8.5, currency="USD",
+        description="Card transaction of 10.00 USD", provider_code="CARD", value_date=date(2026, 6, 13),
+        entry_reference="137103728.CARD-1.1", upstream_id="137103728.CARD-1.1", provider_category="Food",
+        provider_confidence=0.7, brand_domain="x.com", raw={"id": "e1"})
+    with patch("banking.mapping.get_closest_lat_lon_by_timestamp", return_value=(None, None)), \
+         patch("banking.mapping.get_nearest_lat_lon_within_hours", return_value=(None, None)), \
+         patch("banking.mapping.get_place_id", return_value=None), patch("banking.mapping.get_col_entry", return_value=None), \
+         patch("banking.mapping.convert_to_gbp", return_value=-6.3):
+        out = to_row(tx, {"id": 7, "bank": "Wise", "institution": "Wise", "currency": "USD"}, "endute", "END", db)
+    assert out["transaction_detail"] == "CARD_PAYMENT"            # Wise's own CARD, in the upload's vocabulary
+    assert (out["bank_code"], out["booking_date"], out["value_date"]) == ("CARD", "2026-06-12", "2026-06-13")
+    assert (out["upstream_id"], out["provider_category"], out["brand_domain"]) == ("137103728.CARD-1.1", "Food", "x.com")
