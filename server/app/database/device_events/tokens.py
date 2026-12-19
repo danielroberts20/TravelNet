@@ -27,6 +27,9 @@ from database.base import BaseTable
 from database.connection import get_conn
 
 PREFIX = "tnd"
+DEVICE_EVENTS_SCOPE = "device-events:write"
+SPEND_NOTES_SCOPE = "spend-notes:write"
+SCOPES = (DEVICE_EVENTS_SCOPE, SPEND_NOTES_SCOPE)
 LAST_SEEN_MIN_INTERVAL_S = 60   # do not write last_seen_at on every request
 _TOKEN_RE = re.compile(r"^tnd_([0-9a-f]{8})_([A-Za-z0-9_-]{20,128})$")
 
@@ -88,19 +91,23 @@ def init_schema(conn: sqlite3.Connection) -> None:
     conn.execute(SCHEMA)
 
 
-def issue_token(conn: sqlite3.Connection, label: str, allowed_device_ids) -> tuple[str, str]:
+def issue_token(conn: sqlite3.Connection, label: str, allowed_device_ids, scope: str = DEVICE_EVENTS_SCOPE) -> tuple[str, str]:
     """Create a token that may upload only for `allowed_device_ids` (at least one: normally the phone and its watch).
     Returns (token_id, plain_token). The plain token cannot be recovered afterwards."""
     label = (label or "").strip()
     if not label or len(label) > 80:
         raise ValueError("label must be 1 to 80 characters")
+    if scope not in SCOPES:
+        raise ValueError(f"scope must be one of: {', '.join(SCOPES)}")
     ids = sorted({clean_device_id(i) for i in allowed_device_ids or []})
-    if not ids or len(ids) > MAX_ALLOWED_DEVICES:
+    if scope == SPEND_NOTES_SCOPE:
+        ids = ids[:MAX_ALLOWED_DEVICES]          # device ids mean nothing to this scope
+    elif not ids or len(ids) > MAX_ALLOWED_DEVICES:
         raise ValueError(f"a token needs 1 to {MAX_ALLOWED_DEVICES} allowed device ids")
     token_id = secrets.token_hex(4)
     token = f"{PREFIX}_{token_id}_{secrets.token_urlsafe(32)}"
-    conn.execute("INSERT INTO device_tokens (token_id, label, token_hash, allowed_device_ids) VALUES (?, ?, ?, ?)",
-                 (token_id, label, hash_token(token), json.dumps(ids)))
+    conn.execute("INSERT INTO device_tokens (token_id, label, token_hash, allowed_device_ids, scope) VALUES (?, ?, ?, ?, ?)",
+                 (token_id, label, hash_token(token), json.dumps(ids), scope))
     return token_id, token
 
 

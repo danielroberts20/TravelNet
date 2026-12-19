@@ -34,7 +34,7 @@ from slowapi import Limiter  # type: ignore
 import config.general as cfg
 from database.connection import get_conn
 from database.device_events import table as raw
-from database.device_events.tokens import DeviceToken, verify_token
+from database.device_events.tokens import DEVICE_EVENTS_SCOPE, DeviceToken, verify_token
 from device_events.schema import (BatchError, ParsedItem, Rejection, fmt_utc, parse_batch_header, parse_item)
 from middleware import get_rate_limit_key
 
@@ -57,6 +57,12 @@ def require_device_token(authorization: str = Header(None)) -> DeviceToken:
         logger.exception("device-events: token lookup failed")
         raise HTTPException(status_code=503, detail="Temporarily unavailable", headers={"Retry-After": "30"})
     if token is None:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return token
+
+
+def require_device_events_token(token: DeviceToken = Depends(require_device_token)) -> DeviceToken:
+    if token.scope != DEVICE_EVENTS_SCOPE:
         raise HTTPException(status_code=401, detail="Unauthorized")
     return token
 
@@ -110,7 +116,7 @@ def _error(e: BatchError) -> JSONResponse:
 
 @router.post("")
 @limiter.limit(lambda: cfg.DEVICE_EVENTS_RATE_LIMIT)
-async def post_device_events(request: Request, token: DeviceToken = Depends(require_device_token)):
+async def post_device_events(request: Request, token: DeviceToken = Depends(require_device_events_token)):
     try:
         body = await _read_limited(request, int(cfg.DEVICE_EVENTS_MAX_BYTES))
         try:
