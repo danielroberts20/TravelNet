@@ -153,6 +153,7 @@ API_ALLOWED_PATHS: list[str] = [
     "/upload/watchdog/heartbeat", "/metadata/status", "/metadata/deployment_tz",
     "/v1/spend-notes",    # the iOS Shortcut: what was bought (per-token scope spend-notes:write; spend_notes/router.py)
     "/v1/device-events",   # the iOS/watch app (per-device tokens; device_events/router.py)
+    "/v1/webhooks/endute",  # Endute webhooks (HMAC-signed; banking/webhook_router.py; 404 until ENDUTE_WEBHOOK_SECRET is set)
 ]
 
 

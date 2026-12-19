@@ -155,8 +155,10 @@ class Settings(BaseSettings):
     akahu_user_token: Optional[str] = Field(default=None, alias="AKAHU_USER_TOKEN")
     # Up (AU) personal access token, from the Up app (Data sharing)
     up_api_token: Optional[str] = Field(default=None, alias="UP_API_TOKEN")
+    # Endute webhook signing secret (whsec_...). Unset = the /v1/webhooks/endute route answers 404 (off).
+    endute_webhook_secret: Optional[str] = Field(default=None, alias="ENDUTE_WEBHOOK_SECRET")
 
-    @field_validator("endute_api_key", "akahu_app_token", "akahu_user_token", "up_api_token", mode="before")
+    @field_validator("endute_api_key", "akahu_app_token", "akahu_user_token", "up_api_token", "endute_webhook_secret", mode="before")
     @classmethod
     def _blank_key_is_unset(cls, v):
         return v.strip() or None if isinstance(v, str) else v
