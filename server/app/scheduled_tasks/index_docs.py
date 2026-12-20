@@ -22,7 +22,7 @@ from docs_index.build import build_and_push
 from notifications import log_on_success, notify_on_completion, record_flow_result
 
 
-@flow(name="index-docs-for-trevor", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Index Docs For Trevor", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success])
 def index_docs_flow() -> dict:
     log = get_run_logger()

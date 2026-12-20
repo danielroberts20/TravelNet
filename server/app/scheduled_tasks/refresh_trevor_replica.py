@@ -49,7 +49,7 @@ def refresh_replica(source: Path = None, target: Path = None) -> dict:
     return {"path": str(target), "size_mb": size_mb, "tables": tables}
 
 
-@flow(name="refresh-trevor-replica", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Refresh Trevor Replica", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success], retries=1, retry_delay_seconds=120)
 def refresh_trevor_replica_flow():
     result = refresh_replica()

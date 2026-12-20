@@ -163,7 +163,7 @@ def fetch_history_start() -> datetime | None:
     return _parse(runs[0].get("start_time")) if runs else None
 
 
-@flow(name="check-flow-freshness", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Check Flow Freshness", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success])
 def check_flow_freshness_flow():
     log = get_run_logger()

@@ -69,7 +69,7 @@ def run_daily_brief(now: datetime | None = None, post=httpx.post) -> dict:
     return {"status": out.get("status"), "reason": out.get("reason"), "date": day}
 
 
-@flow(name="daily-brief", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Daily Brief", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success], retries=1, retry_delay_seconds=300)
 def daily_brief_flow():
     result = run_daily_brief()

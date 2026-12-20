@@ -58,7 +58,7 @@ def run_check_compute_power() -> dict:
     return result
 
 
-@flow(name="check-compute-power", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Check Compute Power", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success])
 def check_compute_power_flow() -> dict:
     result = run_check_compute_power()

@@ -1,7 +1,7 @@
 """
 ticker.py
 ~~~~~~~~~
-Runs the jobs that fire every 5 to 15 minutes (Check Watchdog, Get Power Statistics, check-compute-power, check-device-events)
+Runs the jobs that fire every 5 to 15 minutes (Check Watchdog, Get Power Statistics, Check Compute Power, Check Device Events)
 without Prefect. They did about 90% of all Prefect runs, events and log rows while doing under 7 seconds of work each
 (audit 2026-12-17), and they were a large part of the SQLite "database is locked" contention on the Prefect server.
 

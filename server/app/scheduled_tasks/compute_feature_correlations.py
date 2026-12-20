@@ -99,7 +99,7 @@ def run_feature_correlations(conn, params: dict) -> dict:
     return summary
 
 
-@flow(name="compute-feature-correlations", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Compute Feature Correlations", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success])
 def compute_feature_correlations_flow() -> dict:
     """Nightly feature correlations for the Dashboard's ML page."""

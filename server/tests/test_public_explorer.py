@@ -282,7 +282,7 @@ def test_flow_is_registered_scheduled_hooked_and_off_by_default():
     assert SCHEDULE_CONFIGS["build-public-explorer"][0] == "50 9 * * *"
     assert '"build-public-explorer":       build_public_explorer_flow' in (APP / "deployments.py").read_text()
     src = (APP / "scheduled_tasks" / "build_public_explorer.py").read_text()
-    assert ('@flow(name="build-public-explorer", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],'
+    assert ('@flow(name="Build Public Explorer", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],'
             in src)
     general = (APP / "config" / "general.py").read_text()
     assert re.search(r'"PUBLIC_EXPLORER_PUSH",.*?\)\(False\)', general, re.S)
