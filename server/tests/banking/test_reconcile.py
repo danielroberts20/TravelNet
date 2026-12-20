@@ -195,3 +195,18 @@ def test_stale_open_items_close_when_their_row_is_in_the_window_and_no_longer_fl
     assert close_stale(db, Result(), api, []) == 1                      # A1 is in the window and no longer flagged
     states = dict(db.execute("SELECT substr(ref_key, 19, 3), status FROM review_queue").fetchall())
     assert states == {"A1|": "resolved", "OLD": "open"}                 # OLD is outside the window: left alone
+
+
+def test_wise_fee_and_interest_rows_have_no_statement_line_and_are_not_flagged():
+    api = [wise_api("f1", "FEE-1", -0.1, desc="Wise Charges for: TRANSFER-1") if False else
+           row("f1", "2026-08-01", -0.10, desc="Wise Charges for: TRANSFER-1", source="endute_7") | {"upstream_id": "1.FEE-9.1"},
+           row("i1", "2026-08-02", 0.04, desc="Interest payment", source="endute_7")]
+    r = reconcile(api, [])
+    assert r.flags == []
+
+
+def test_a_conversion_differing_by_its_fee_matches():
+    api = [row("c1", "2026-08-01", -333.98, desc="Converted 333.98 AUD to 190.00 GBP", cur="AUD", source="endute_8")]
+    man = [row("c2", "2026-08-01", -336.0, desc="Converted 336.00 AUD to 190.00 GBP", cur="AUD", source="137103780_AUD")]
+    r = reconcile(api, man)
+    assert r.matched == 1 and r.flags == []

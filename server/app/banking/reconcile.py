@@ -27,6 +27,7 @@ from database.transaction.similarity import merchant_text, name_score
 AMOUNT_EXACT = 0.005
 AMOUNT_PCT = 0.03          # an amount_mismatch or weak_match may differ by this fraction
 AMOUNT_ABS = 0.05
+CONVERSION_PCT = 0.01      # a currency conversion may differ by this fraction (the fee is folded in one side)
 DATE_TOL_DAYS = 1          # a match may be this many days apart without being a flag
 MAX_DATE_GAP_DAYS = 5      # beyond this two rows are not paired at all
 NAME_MIN = 0.5
@@ -111,6 +112,18 @@ def _amount_gap(api: dict, manual: dict) -> float:
     return min(abs(a - m), abs(a - (m + fee)))
 
 
+def _is_conversion(row: dict) -> bool:
+    return (row.get("description") or "").startswith(("Converted ", "Exchanged "))
+
+
+def _statement_omits(row: dict) -> bool:
+    """API-only rows the bank statement never lists: a Wise fee row (the statement folds it into its parent payment) and
+    interest or asset service-fee lines (the importer skips the same ones)."""
+    key = statement_id(row) or ""
+    desc = (row.get("description") or "").lower()
+    return key.startswith("FEE-") or desc.startswith("wise charges for") or "interest" in desc or "service fee" in desc
+
+
 def _amount_close(gap: float, amount: float) -> bool:
     return gap <= max(AMOUNT_ABS, AMOUNT_PCT * abs(amount))
 
@@ -127,6 +140,8 @@ def _classify(api: dict, manual: dict) -> tuple[str | None, tuple]:
     key = (days, gap, -name)
     if gap <= AMOUNT_EXACT:
         return ("match" if days <= DATE_TOL_DAYS else "date_mismatch"), key
+    if days <= DATE_TOL_DAYS and _is_conversion(api) and _is_conversion(manual) and gap <= CONVERSION_PCT * abs(api["amount"]):
+        return "match", key
     if not _amount_close(gap, api["amount"]):
         return None, ()
     if days <= DATE_TOL_DAYS and name >= NAME_MIN:
@@ -210,7 +225,8 @@ def reconcile(api_rows: list[dict], manual_rows: list[dict]) -> Result:
             result.matched += 1
         else:
             result.flags.append(Flag(kind, api_rows[i], manual_rows[j]))
-    result.flags += [Flag("missing_in_manual", api=a) for i, a in enumerate(api_rows) if i not in used_a]
+    result.flags += [Flag("missing_in_manual", api=a) for i, a in enumerate(api_rows)
+                     if i not in used_a and not _statement_omits(a)]
     result.flags += [Flag("missing_in_api", manual=m) for j, m in enumerate(manual_rows) if j not in used_m]
     return result
 
