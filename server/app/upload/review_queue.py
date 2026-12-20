@@ -11,13 +11,23 @@ Routes behind the hubs' Review tabs, mounted at /upload/review-queue.
     POST /scan/location                                run the Location finders now (unnamed places, GPS jumps)
     POST /scan/health                                  run the Health finders now (implausible heart rate, overlapping sleep)
 
+The review overhaul adds (docs: Review, how it works):
+
+    GET  ?order=severity&snoozed=hide|only|show        severity order puts money at stake first, "ask me later" last
+    GET  /{id}                                         the item with its explanation, suggestion, offered actions, history
+    POST /{id}/action  body {"action", "params", "note"}  accept_api, accept_statement, edit, dismiss, snooze, ask_later
+    POST /actions/{action_id}/undo                     reverse the newest live action on an item
+    POST /explain/backfill                             explain open items that have no explanation yet
+
 Items are raised by finders (flows and routes) through ``database.review.queue``, never through these routes.
 """
 
 import logging
 
 from auth import require_upload_token
-from database.review import health_scan, location_scan
+from database.connection import backup_db, get_conn
+from database.review import health_scan, location_scan, service
+from database.review.registry import Conflict
 from database.review.queue import DOMAINS, STATUS_DISMISSED, STATUS_RESOLVED, table as queue
 from fastapi import APIRouter, Depends, HTTPException, Query  # type: ignore
 from pydantic import BaseModel  # type: ignore
@@ -32,6 +42,25 @@ class CloseRequest(BaseModel):
     resolution: str | None = None
 
 
+class ActionRequest(BaseModel):
+    action: str
+    params: dict | None = None
+    note: str | None = None
+
+
+def _run(fn, *args, **kwargs):
+    """Call a service function on its own connection and map its errors to HTTP codes."""
+    with get_conn() as conn:
+        try:
+            return fn(conn, *args, **kwargs)
+        except service.NotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except Conflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+
 @router.get("", dependencies=[Depends(require_upload_token)])
 def list_items(
     domain: str | None = Query(None),
@@ -39,12 +68,20 @@ def list_items(
     status: str = Query("open"),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    order: str = Query("created"),
+    snoozed: str = Query("hide"),
 ):
     if domain is not None and domain not in DOMAINS:
         raise HTTPException(status_code=400, detail=f"domain must be one of {', '.join(DOMAINS)}")
     if status not in STATUSES:
         raise HTTPException(status_code=400, detail=f"status must be one of {', '.join(STATUSES)}")
-    return {"items": queue.list(domain, kind, None if status == "all" else status, limit, offset)}
+    if order not in ("created", "severity"):
+        raise HTTPException(status_code=400, detail="order must be created or severity")
+    if snoozed not in ("hide", "only", "show"):
+        raise HTTPException(status_code=400, detail="snoozed must be hide, only or show")
+    with get_conn() as conn:
+        service.wake_snoozed(conn)
+    return {"items": queue.list(domain, kind, None if status == "all" else status, limit, offset, order, snoozed)}
 
 
 @router.get("/counts", dependencies=[Depends(require_upload_token)])
@@ -53,9 +90,14 @@ def counts():
 
 
 def _close(item_id: int, status: str, body: CloseRequest):
-    item = queue.close(item_id, status, (body.resolution or "").strip()[:500] or None)
+    resolution = (body.resolution or "").strip()[:500] or None
+    with get_conn() as conn:
+        before = conn.execute("SELECT * FROM review_queue WHERE id = ?", (item_id,)).fetchone()
+    item = queue.close(item_id, status, resolution)
     if item is None:
         raise HTTPException(status_code=404, detail="No such review item")
+    with get_conn() as conn:
+        service.log_legacy(conn, item_id, "resolve" if status == STATUS_RESOLVED else "dismiss", dict(before), item, resolution)
     logger.info("Review item %s: %s %s", item_id, item["kind"], status)
     return item
 
@@ -72,10 +114,41 @@ def dismiss(item_id: int, body: CloseRequest | None = None):
 
 @router.post("/{item_id}/reopen", dependencies=[Depends(require_upload_token)])
 def reopen(item_id: int):
+    with get_conn() as conn:
+        before = conn.execute("SELECT * FROM review_queue WHERE id = ?", (item_id,)).fetchone()
     item = queue.reopen(item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="No such review item")
+    with get_conn() as conn:
+        service.log_legacy(conn, item_id, "reopen", dict(before), item, None)
     return item
+
+
+@router.get("/{item_id}", dependencies=[Depends(require_upload_token)])
+def item_detail(item_id: int):
+    """One item with its stored explanation (rebuilt when the underlying rows changed), actions and history."""
+    return _run(service.detail, item_id)
+
+
+@router.post("/{item_id}/action", dependencies=[Depends(require_upload_token)])
+def item_action(item_id: int, body: ActionRequest):
+    """Run one action. ``edit`` writes to a ledger row, so it takes a database snapshot first."""
+    out = _run(service.perform, item_id, body.action, body.params, body.note, "manual", lambda: backup_db(prefix="review_edit"))
+    logger.info("Review item %s: action %s (action id %s)", item_id, body.action, out["action_id"])
+    return out
+
+
+@router.post("/actions/{action_id}/undo", dependencies=[Depends(require_upload_token)])
+def action_undo(action_id: int):
+    out = _run(service.undo, action_id)
+    logger.info("Review action %s undone", action_id)
+    return out
+
+
+@router.post("/explain/backfill", dependencies=[Depends(require_upload_token)])
+def explain_backfill():
+    """Explain every open item that has no explanation yet. Writes only to the review queue."""
+    return _run(service.backfill)
 
 
 @router.post("/scan/{domain}", dependencies=[Depends(require_upload_token)])

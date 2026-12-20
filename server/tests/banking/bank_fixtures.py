@@ -63,3 +63,14 @@ def up_routes() -> dict:
         "/accounts": load("up", "accounts.json"),
         f"/accounts/{UP_SPENDING}/transactions": lambda params: (200, {}, pages[1] if params.get("page[after]") else pages[0]),
     }
+
+
+def queue_tables(db) -> None:
+    """The shared review queue (with the review-overhaul columns) and its audit log, on an in-memory database."""
+    from database.review import actions as actions_module, queue as queue_module
+
+    db.execute(queue_module._DDL)
+    for name, decl in queue_module._ADDED_COLUMNS:
+        db.execute(f"ALTER TABLE review_queue ADD COLUMN {name} {decl}")
+    db.execute(actions_module._DDL)
+    db.commit()

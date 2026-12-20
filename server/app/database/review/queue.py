@@ -54,6 +54,19 @@ _DDL = """
     )
 """
 
+# Columns added by the review overhaul (docs: review overhaul plan). init() adds any that an older database lacks.
+_ADDED_COLUMNS = [
+    ("severity", "REAL"),             # money at stake in GBP, or NULL; orders the inbox
+    ("suggested_action", "TEXT"),     # the action id the card pre-selects
+    ("confidence", "TEXT"),           # high | medium | low
+    ("reason_code", "TEXT"),          # why the suggestion was made (machine-readable)
+    ("group_key", "TEXT"),            # pattern signature, used for grouping in phase 3
+    ("snoozed_until", "TEXT"),        # ISO date, or "upload>YYYY-MM-DD" (wakes when newer statement rows arrive)
+    ("deferred_at", "TEXT"),          # "ask me later": sorts to the bottom without deciding
+    ("resolved_by", "TEXT"),          # manual | rule | auto
+    ("explanation", "TEXT"),          # JSON: the generated text and evidence, stored so it does not change under you
+]
+
 _INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_review_queue_open ON review_queue(domain, status, created_at)",
 ]
@@ -66,6 +79,8 @@ def _now() -> str:
 def _row(r) -> dict:
     d = dict(r)
     d["payload"] = json.loads(d["payload"]) if d.get("payload") else None
+    if d.get("explanation"):
+        d["explanation"] = json.loads(d["explanation"])
     return d
 
 
@@ -74,6 +89,10 @@ class ReviewQueueTable(BaseTable[ReviewItem]):
     def init(self) -> None:
         with get_conn() as conn:
             conn.execute(_DDL)
+            have = {r[1] for r in conn.execute("PRAGMA table_info(review_queue)").fetchall()}
+            for name, decl in _ADDED_COLUMNS:
+                if name not in have:
+                    conn.execute(f"ALTER TABLE review_queue ADD COLUMN {name} {decl}")
             for idx in _INDEXES:
                 conn.execute(idx)
 
@@ -100,40 +119,53 @@ class ReviewQueueTable(BaseTable[ReviewItem]):
             return cur.lastrowid if cur.rowcount else None
 
     def list(self, domain: str | None = None, kind: str | None = None, status: str | None = STATUS_OPEN,
-             limit: int = 100, offset: int = 0) -> list[dict]:
+             limit: int = 100, offset: int = 0, order: str = "created", snoozed: str = "hide") -> list[dict]:
+        """List items. ``order``: "created" (newest first, the original behaviour) or "severity" (money at stake, then
+        age; "ask me later" items last). ``snoozed``: "hide" (default), "only" or "show"."""
         where, args = [], []
         for col, val in (("domain", domain), ("kind", kind), ("status", status)):
             if val:
                 where.append(f"{col} = ?")
                 args.append(val)
+        if snoozed == "hide":
+            where.append("snoozed_until IS NULL")
+        elif snoozed == "only":
+            where.append("snoozed_until IS NOT NULL")
         clause = f"WHERE {' AND '.join(where)}" if where else ""
+        by = ("deferred_at IS NOT NULL, COALESCE(severity, 0) DESC, created_at ASC, id ASC" if order == "severity"
+              else "created_at DESC, id DESC")
         with get_conn(read_only=True) as conn:
             rows = conn.execute(
-                f"SELECT * FROM review_queue {clause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+                f"SELECT * FROM review_queue {clause} ORDER BY {by} LIMIT ? OFFSET ?",
                 (*args, limit, offset),
             ).fetchall()
         return [_row(r) for r in rows]
 
     def counts(self) -> dict:
         """Open items as {domain: {"total": n, "kinds": {kind: n}}}. Every domain is present, even at zero."""
-        out = {d: {"total": 0, "kinds": {}} for d in DOMAINS}
+        out = {d: {"total": 0, "kinds": {}, "snoozed": 0} for d in DOMAINS}
         with get_conn(read_only=True) as conn:
             rows = conn.execute(
-                "SELECT domain, kind, COUNT(*) AS n FROM review_queue WHERE status = 'open' GROUP BY domain, kind"
+                "SELECT domain, kind, snoozed_until IS NOT NULL AS snz, COUNT(*) AS n FROM review_queue "
+                "WHERE status = 'open' GROUP BY domain, kind, snz"
             ).fetchall()
         for r in rows:
+            if r["snz"]:
+                out[r["domain"]]["snoozed"] += r["n"]
+                continue
             out[r["domain"]]["total"] += r["n"]
             out[r["domain"]]["kinds"][r["kind"]] = r["n"]
         return out
 
-    def close(self, item_id: int, status: str, resolution: str | None = None) -> dict | None:
+    def close(self, item_id: int, status: str, resolution: str | None = None, resolved_by: str = "manual") -> dict | None:
         """Resolve or dismiss an item. Returns the updated item, or None if there is no such id."""
         if status not in CLOSED_STATUSES:
             raise ValueError(f"cannot close an item as {status!r}")
         with get_conn() as conn:
             cur = conn.execute(
-                "UPDATE review_queue SET status = ?, resolution = ?, resolved_at = ? WHERE id = ?",
-                (status, resolution, _now(), item_id),
+                "UPDATE review_queue SET status = ?, resolution = ?, resolved_at = ?, resolved_by = ?, "
+                "snoozed_until = NULL WHERE id = ?",
+                (status, resolution, _now(), resolved_by, item_id),
             )
             if not cur.rowcount:
                 return None
@@ -142,7 +174,8 @@ class ReviewQueueTable(BaseTable[ReviewItem]):
     def reopen(self, item_id: int) -> dict | None:
         with get_conn() as conn:
             cur = conn.execute(
-                "UPDATE review_queue SET status = 'open', resolution = NULL, resolved_at = NULL WHERE id = ?", (item_id,)
+                "UPDATE review_queue SET status = 'open', resolution = NULL, resolved_at = NULL, resolved_by = NULL WHERE id = ?",
+                (item_id,)
             )
             if not cur.rowcount:
                 return None

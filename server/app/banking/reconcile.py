@@ -264,9 +264,22 @@ def raise_flags(result: Result, conn=None) -> int:
 
     added = 0
     for f in result.flags:
-        if review_queue.add("finance", "txn_mismatch", f.ref_key, f.title, f.payload(), conn=conn) is not None:
+        item_id = review_queue.add("finance", "txn_mismatch", f.ref_key, f.title, f.payload(), conn=conn)
+        if item_id is not None:
             added += 1
+            if conn is not None:
+                _explain_new(conn, item_id)
     return added
+
+
+def _explain_new(conn, item_id: int) -> None:
+    """Give a freshly raised item its explanation and suggestion. A failure here never fails the reconcile run."""
+    from database.review import service
+    try:
+        service.annotate(conn, item_id)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("could not explain review item %s", item_id)
 
 
 def close_stale(conn, result: Result, api: list[dict], manual: list[dict]) -> int:
@@ -274,14 +287,18 @@ def close_stale(conn, result: Result, api: list[dict], manual: list[dict]) -> in
     fixed since). Items about rows outside the window are left alone. Returns how many were closed."""
     ids = {r["id"] for r in api} | {r["id"] for r in manual}
     current = {f.ref_key for f in result.flags}
+    from database.review.actions import table as audit
+
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     closed = 0
     for item_id, ref_key in conn.execute(
             "SELECT id, ref_key FROM review_queue WHERE kind = 'txn_mismatch' AND status = 'open'").fetchall():
         parts = ref_key.split("|")
         if len(parts) == 4 and parts[1] in ids and ref_key not in current:
-            conn.execute("UPDATE review_queue SET status = 'resolved', resolution = ?, resolved_at = ? WHERE id = ?",
-                         ("no longer flagged by the reconcile run", now, item_id))
+            conn.execute("UPDATE review_queue SET status = 'resolved', resolution = ?, resolved_at = ?, resolved_by = 'auto' "
+                         "WHERE id = ?", ("no longer flagged by the reconcile run", now, item_id))
+            audit.log(conn, item_id, "auto_resolve", "auto", before={"status": "open"},
+                      after={"status": "resolved", "resolution": "no longer flagged by the reconcile run"})
             closed += 1
     return closed
 
@@ -338,4 +355,6 @@ def reconcile_accounts(conn, window_days: int) -> list[dict]:
                         "matched": result.matched, "flagged": len(result.flags), "new_flags": raise_flags(result, conn),
                         "closed_stale": close_stale(conn, result, api, manual)})
     conn.commit()
+    from database.review import service
+    service.wake_snoozed(conn)
     return reports
