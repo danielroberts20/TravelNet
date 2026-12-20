@@ -146,9 +146,9 @@ def action_undo(action_id: int):
 
 
 @router.post("/explain/backfill", dependencies=[Depends(require_upload_token)])
-def explain_backfill():
-    """Explain every open item that has no explanation yet. Writes only to the review queue."""
-    return _run(service.backfill)
+def explain_backfill(refresh: bool = Query(False)):
+    """Explain every open item that has no explanation yet (``refresh=true``: rebuild them all). Writes only to the review queue."""
+    return _run(service.backfill, 500, refresh)
 
 
 @router.post("/scan/{domain}", dependencies=[Depends(require_upload_token)])

@@ -268,3 +268,23 @@ def test_legacy_routes_write_the_audit_log(q):
     service.log_legacy(q, item, "dismiss", before, {**before, "status": "dismissed"}, "meh")
     h = service.detail(q, item)["history"][0]
     assert h["action"] == "dismiss" and h["after"]["status"] == "dismissed" and h["params"] == {"resolution": "meh"}
+
+
+def test_zero_amount_rows_suggest_dismiss_with_high_confidence(q):
+    txn(q, "a1", "2026-11-20", 0.0, "Card check", provider="endute"); txn(q, "m1", "2026-11-01", -3.00, "Old row")
+    txn(q, "m2", "2026-11-02", 0.0, "Zero on statement")
+    flag(q, None, None)
+    ex = service.annotate(q, of_type(q, "missing_in_manual"))
+    assert ex["cause"]["code"] == "zero_amount" and ex["suggestion"]["action"] == "dismiss" and ex["suggestion"]["confidence"] == "high"
+    assert ex["severity"] == 0.0 and ex["suggestion"]["params"] == {"reason": "zero_amount"}
+    item = of_type(q, "missing_in_manual")
+    assert service.perform(q, item, "dismiss", ex["suggestion"]["params"])["item"]["resolution"] == "zero_amount"
+
+
+def test_refresh_rewrites_changed_explanations_only(q):
+    txn(q, "a1", "2026-11-20", -7.00, "Only API", provider="endute"); txn(q, "m1", "2026-11-01", -3.00, "Old row")
+    flag(q, None, None)
+    assert service.backfill(q)["explained"] == 0            # explained when raised
+    q.execute("UPDATE review_queue SET explanation = json_set(explanation, '$.hash', 'old')"); q.commit()
+    assert service.backfill(q, refresh=True)["explained"] == 2
+    assert all(json.loads(r[0])["hash"] != "old" for r in q.execute("SELECT explanation FROM review_queue"))

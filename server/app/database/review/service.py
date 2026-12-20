@@ -16,7 +16,7 @@ from database.review.actions import table as actions
 from database.review.queue import _row, table as queue
 from database.review.registry import Conflict
 
-DISMISS_REASONS = ("fee_folded", "bank_rounding", "known_quirk", "before_link_date", "other")
+DISMISS_REASONS = ("fee_folded", "bank_rounding", "known_quirk", "before_link_date", "zero_amount", "other")
 STATE_COLS = ("status", "resolution", "resolved_at", "resolved_by", "snoozed_until", "deferred_at")
 
 
@@ -74,10 +74,12 @@ def detail(conn, item_id: int) -> dict:
     return {"item": item, "history": actions.history(conn, item_id)}
 
 
-def backfill(conn, limit: int = 500) -> dict:
-    """Explain every open item that has no explanation yet. Writes only to review_queue."""
+def backfill(conn, limit: int = 500, refresh: bool = False) -> dict:
+    """Explain every open item that has no explanation yet (``refresh``: rebuild every open item's explanation, which
+    rewrites only those whose rows or wording changed). Writes only to review_queue."""
+    where = "" if refresh else "AND explanation IS NULL"
     ids = [r[0] for r in conn.execute(
-        "SELECT id FROM review_queue WHERE status = 'open' AND explanation IS NULL ORDER BY id LIMIT ?", (limit,))]
+        f"SELECT id FROM review_queue WHERE status = 'open' {where} AND kind = 'txn_mismatch' ORDER BY id LIMIT ?", (limit,))]
     done, failed = 0, []
     for i in ids:
         try:
