@@ -648,3 +648,5 @@ DOCS_SECTION_MAX_WORDS = editable("DOCS_SECTION_MAX_WORDS", "Longest section, in
 
 SPEND_NOTES_MAX_BYTES = editable("SPEND_NOTES_MAX_BYTES", "Largest request body, in bytes, POST /v1/spend-notes accepts (413 above it).", group="Spend notes")(32 * 1024)
 SPEND_NOTES_RATE_LIMIT = editable("SPEND_NOTES_RATE_LIMIT", "Per-client rate limit on POST /v1/spend-notes, in slowapi form (for example 30/minute).", group="Spend notes")("30/minute")
+SPEND_NOTE_MATCH_HOURS = editable("SPEND_NOTE_MATCH_HOURS", "How many hours either side of a spend note a bank transaction may fall and still be paired with it (a date-only statement row gets a day more).", group="Spend notes")(36)
+SPEND_NOTE_EXPIRE_DAYS = editable("SPEND_NOTE_EXPIRE_DAYS", "Days a spend note waits for its transaction before it is marked expired (the note is kept).", group="Spend notes")(7)

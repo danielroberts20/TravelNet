@@ -6,7 +6,7 @@ Spend notes: "what did you buy" answers sent from the iOS Shortcut when a bank s
 paired with a transaction later (matching is a separate step).
 
 The raw notification text is always kept, so the parser can be improved and old notes re-parsed. A note the parser
-cannot read is stored with parse_status 'unparsed' and amount NULL: nothing is lost. Status starts 'pending'.
+cannot read is stored with parse_status 'unparsed' and amount NULL: nothing is lost. Status starts 'pending'; spend_notes/match.py pairs it with a transaction.
 Writes are idempotent on a hash of the note's content, so a Shortcut retry does not create a second note.
 """
 from __future__ import annotations
@@ -35,7 +35,10 @@ CREATE TABLE IF NOT EXISTS spend_notes (
     status           TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'matched', 'ambiguous', 'expired')),
     matched_tx_id    TEXT,
     matched_tx_source   TEXT,
-    matched_tx_currency TEXT
+    matched_tx_currency TEXT,
+    match_method     TEXT,                           -- 'amount' or 'time_only'
+    matched_at       TEXT,
+    matched_table    TEXT                            -- 'transactions' or 'transactions_staging'
 )
 """
 
@@ -64,6 +67,10 @@ _COLS = ("id", "token_id", "bank", "noted_at", "received_at", "description", "no
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.execute(SCHEMA)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(spend_notes)")}
+    for col in ("match_method", "matched_at", "matched_table"):        # tables created before matching existed
+        if col not in have:
+            conn.execute(f"ALTER TABLE spend_notes ADD COLUMN {col} TEXT")
     conn.execute(_INDEX)
 
 

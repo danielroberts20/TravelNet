@@ -35,6 +35,7 @@ from database.device_events.tokens import SPEND_NOTES_SCOPE
 from database.spend_notes.table import SpendNote, insert_note
 from device_events.router import require_device_token
 from middleware import get_rate_limit_key
+from spend_notes.match import match_pending
 from spend_notes.parse import parse_notification
 
 logger = logging.getLogger(__name__)
@@ -113,7 +114,12 @@ async def post_spend_note(request: Request, caller: str = Depends(require_spend_
 
     def write() -> bool:
         with get_conn() as conn:
-            return insert_note(conn, note)
+            stored_now = insert_note(conn, note)
+            try:
+                match_pending(conn)       # the transaction may already be there; a failure must not lose the note
+            except Exception:
+                logger.exception("spend-notes: matching failed")
+            return stored_now
 
     try:
         stored = await run_in_threadpool(write)
