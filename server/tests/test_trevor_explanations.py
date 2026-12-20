@@ -87,7 +87,7 @@ def test_registered_and_scheduled():
     for imp in ("from scheduled_tasks.anomaly_explainer import anomaly_explainer_flow",
                 "from scheduled_tasks.triage_failures import triage_failures_flow"):
         assert imp in src
-    assert SCHEDULE_CONFIGS["anomaly-explainer"][0] == "30 7 * * *" and SCHEDULE_CONFIGS["triage-failures"][0] == "*/30 * * * *"
+    assert SCHEDULE_CONFIGS["anomaly-explainer"][0] == "25 8 * * *" and SCHEDULE_CONFIGS["triage-failures"][0] == "*/30 * * * *"
 
 
 def test_recent_runs_filter_matches_prefects_schema():
