@@ -258,6 +258,13 @@ def _analyse(conn, typ: str, api: dict | None, manual: dict | None, api_full: di
         cause = {"code": "name_similarity", "text": f"Merchant names are {100 * score:.0f}% similar."}
         sug = {"action": "ask_later", "confidence": "low", "code": "needs_a_look",
                "reason": "Probably one payment, but both amount and date are off; look at the two rows.", "params": {}}
+    elif typ == "missing_in_manual" and abs(api["amount"]) == 0:
+        headline = (f"The bank API has a zero-amount entry ({_name(api)}) on {_dlabel(_day(api))} that your statement "
+                    f"does not list.")
+        reason = "No statement row matched it."
+        cause = {"code": "zero_amount", "text": "It moves no money (a card check or a declined attempt), so a statement does not list it."}
+        sug = {"action": "dismiss", "confidence": "high", "code": "zero_amount",
+               "reason": "An entry with no amount has nothing to reconcile.", "params": {"reason": "zero_amount"}}
     elif typ == "missing_in_manual":
         headline = (f"The bank API has a {_money(api['amount'], api['currency'])} payment "
                     f"({_name(api)}) on {_dlabel(_day(api))} that your statement does not list.")
@@ -273,6 +280,13 @@ def _analyse(conn, typ: str, api: dict | None, manual: dict | None, api_full: di
         else:
             reason = "No statement row within five days matched it, although the statement covers this date."
             cause = {"code": "absent_from_statement", "text": "The statement covers this date but does not list it."}
+    elif abs(manual["amount"]) == 0:        # missing_in_api, zero amount
+        headline = (f"Your statement lists a zero-amount entry ({_name(manual)}) on {_dlabel(_day(manual))} that the bank API "
+                    f"does not have.")
+        reason = "No API row within five days matched it."
+        cause = {"code": "zero_amount", "text": "It moves no money, so there is nothing to reconcile."}
+        sug = {"action": "dismiss", "confidence": "high", "code": "zero_amount",
+               "reason": "An entry with no amount has nothing to reconcile.", "params": {"reason": "zero_amount"}}
     else:   # missing_in_api
         headline = (f"Your statement lists a {_money(manual['amount'], manual['currency'])} payment "
                     f"({_name(manual)}) on {_dlabel(_day(manual))} that the bank API does not have.")
