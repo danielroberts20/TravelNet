@@ -28,6 +28,7 @@ from fastapi.testclient import TestClient
 
 from auth import require_upload_token
 from conftest import app
+from database.review.actions import ReviewActionsTable
 from database.review.queue import ReviewQueueTable
 from database.transaction.aliases import TransactionAliasesTable
 from database.transaction.feedback import CategoryFeedbackTable
@@ -42,6 +43,8 @@ GET_CONN_PATHS = [
     "database.transaction.feedback.get_conn",
     "upload.transaction.aliases.get_conn",
     "upload.transaction.review.get_conn",
+    "upload.review_queue.get_conn",
+    "database.review.actions.get_conn",
 ]
 
 
@@ -63,6 +66,7 @@ def env(db):
         feedback.init()
         queue = ReviewQueueTable()
         queue.init()
+        ReviewActionsTable().init()
         aliases = TransactionAliasesTable()
         aliases.init()
         with patch("database.transaction.aliases.review_queue", queue):
@@ -131,7 +135,7 @@ def test_queue_counts_close_reopen_and_bad_input(env):
     env.queue.add("finance", "k1", "2", "t")
     env.queue.add("health", "k2", "1", "t")
     counts = env.queue.counts()
-    assert counts["finance"] == {"total": 2, "kinds": {"k1": 2}}
+    assert counts["finance"] == {"total": 2, "kinds": {"k1": 2}, "snoozed": 0}
     assert counts["location"]["total"] == 0 and counts["health"]["total"] == 1
     item = env.queue.list(domain="health")[0]
     assert env.queue.close(item["id"], "resolved")["status"] == "resolved"
@@ -309,3 +313,26 @@ def test_review_sample_carries_the_category_hint(client, env):
     [row] = [i for i in items if i["id"] == "p3"]
     assert row["hint"]["suggestion"]["category"] == "Entertainment"
     assert row["hint"]["unique"] is False and row["hint"]["similar"] == 1
+
+
+def test_review_overhaul_routes_detail_action_undo_and_errors(client, env):
+    item = env.queue.add("finance", "k1", "1", "t")
+    got = client.get(f"/upload/review-queue/{item}")
+    assert got.status_code == 200 and got.json()["item"]["explanation"] is None and got.json()["history"] == []
+    assert client.get("/upload/review-queue/9999").status_code == 404
+    assert client.post(f"/upload/review-queue/{item}/action", json={"action": "dismiss"}).status_code == 400      # no reason
+    assert client.post(f"/upload/review-queue/{item}/action", json={"action": "bogus"}).status_code == 400
+    done = client.post(f"/upload/review-queue/{item}/action", json={"action": "dismiss", "params": {"reason": "other", "note": "x"}})
+    assert done.status_code == 200 and done.json()["item"]["status"] == "dismissed"
+    assert client.post(f"/upload/review-queue/{item}/action", json={"action": "ask_later"}).status_code == 400   # closed
+    undo = client.post(f"/upload/review-queue/actions/{done.json()['action_id']}/undo")
+    assert undo.status_code == 200 and undo.json()["item"]["status"] == "open"
+    assert client.post(f"/upload/review-queue/actions/{done.json()['action_id']}/undo").status_code == 400       # not twice
+    assert client.post("/upload/review-queue/actions/9999/undo").status_code == 404
+    assert [h["action"] for h in client.get(f"/upload/review-queue/{item}").json()["history"]] == ["dismiss", "undo"]
+    assert client.get("/upload/review-queue", params={"order": "severity"}).status_code == 200
+    assert client.get("/upload/review-queue", params={"order": "nope"}).status_code == 400
+    # the original routes still work and now leave an audit row
+    assert client.post(f"/upload/review-queue/{item}/resolve", json={"resolution": "done"}).json()["status"] == "resolved"
+    assert client.post(f"/upload/review-queue/{item}/reopen").json()["status"] == "open"
+    assert [h["action"] for h in client.get(f"/upload/review-queue/{item}").json()["history"]][-2:] == ["resolve", "reopen"]

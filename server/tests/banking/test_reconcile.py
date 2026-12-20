@@ -98,11 +98,10 @@ def test_load_sides_reads_shadow_staging_and_manual_rows(db):
 # --- reconcile_accounts (what the daily flow runs) -----------------------------------------------------------------
 
 def test_reconcile_accounts_flags_up_to_the_newest_manual_row_and_ignores_unlabelled(db):
-    from bank_fixtures import add_account
+    from bank_fixtures import add_account, queue_tables
     from banking.reconcile import reconcile_accounts
-    from database.review import queue as q
 
-    db.execute(q._DDL)
+    queue_tables(db)
     base = "id, source, bank, timestamp, amount, currency, raw"
     aid = add_account(db, mode="shadow", bank="Revolut", source_label="revolut", start_date="2026-06-01")
     add_account(db, mode="shadow", external_id="other", currency="USD")          # no source_label: left alone
@@ -184,10 +183,10 @@ def test_two_parts_of_one_wise_payment_pair_with_the_two_api_parts():
 
 
 def test_stale_open_items_close_when_their_row_is_in_the_window_and_no_longer_flagged(db):
+    from bank_fixtures import queue_tables
     from banking.reconcile import Result, close_stale
-    from database.review import queue as q
 
-    db.execute(q._DDL)
+    queue_tables(db)
     db.execute("INSERT INTO review_queue (domain, kind, ref_key, title, payload, status, created_at) VALUES "
                "('finance','txn_mismatch','missing_in_manual|A1|endute_7|USD','t','{}','open','2026-12-01T00:00:00Z'),"
                "('finance','txn_mismatch','missing_in_manual|OLD|endute_7|USD','t','{}','open','2026-12-01T00:00:00Z')")
