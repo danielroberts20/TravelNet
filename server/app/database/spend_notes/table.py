@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS spend_notes (
     matched_tx_source   TEXT,
     matched_tx_currency TEXT,
     match_method     TEXT,                           -- 'amount' or 'time_only'
-    matched_at       TEXT
+    matched_at       TEXT,
+    matched_table    TEXT                            -- 'transactions' or 'transactions_staging'
 )
 """
 
@@ -67,7 +68,7 @@ _COLS = ("id", "token_id", "bank", "noted_at", "received_at", "description", "no
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.execute(SCHEMA)
     have = {r[1] for r in conn.execute("PRAGMA table_info(spend_notes)")}
-    for col in ("match_method", "matched_at"):        # tables created before matching existed
+    for col in ("match_method", "matched_at", "matched_table"):        # tables created before matching existed
         if col not in have:
             conn.execute(f"ALTER TABLE spend_notes ADD COLUMN {col} TEXT")
     conn.execute(_INDEX)

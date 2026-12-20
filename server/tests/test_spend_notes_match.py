@@ -22,6 +22,8 @@ def db(monkeypatch):
     notes.init_schema(conn)
     conn.execute("""CREATE TABLE transactions (id TEXT, source TEXT, bank TEXT, timestamp TEXT, amount REAL, currency TEXT,
                     description TEXT, is_internal INTEGER DEFAULT 0)""")
+    conn.execute("""CREATE TABLE transactions_staging (id TEXT, source TEXT, bank TEXT, timestamp TEXT, amount REAL, currency TEXT,
+                    description TEXT, is_internal INTEGER DEFAULT 0)""")
     conn.execute(review._DDL)
     monkeypatch.setattr("spend_notes.match.review_queue.add",
                         lambda domain, kind, ref, title, payload=None, conn=None: conn.execute(
@@ -131,3 +133,21 @@ def test_unparsed_note_pairs_only_with_a_single_nearby_spend(db):
 def test_old_unmatched_note_expires(db):
     note(db, "n1", "commbank", NOW - timedelta(days=8), 5.00, "AUD")
     assert match_pending(db, NOW)["expired"] == 1
+
+
+def test_matches_a_shadow_feed_row_until_the_real_table_has_it(db):
+    noted = datetime(2026, 12, 19, 10, 34, tzinfo=timezone.utc)
+    db.execute("INSERT INTO transactions_staging (id, source, bank, timestamp, amount, currency, description) VALUES "
+               "('END-1','endute_8','Wise','2026-12-19T12:00:00Z',-9.8,'AUD','Card transaction of 9.80 AUD issued by Woolworths/')")
+    note(db, "n1", "wise", noted, 9.80, "AUD")
+    assert match_pending(db, NOW)["matched"] == 1
+    assert db.execute("SELECT matched_tx_id, matched_table FROM spend_notes").fetchone()[:] == ("END-1", "transactions_staging")
+
+
+def test_real_table_wins_over_the_shadow_copy(db):
+    noted = datetime(2026, 12, 19, 10, 34, tzinfo=timezone.utc)
+    db.execute("INSERT INTO transactions_staging (id, source, bank, timestamp, amount, currency) VALUES ('END-1','e','Revolut','2026-12-19T12:00:00Z',-4.5,'AUD')")
+    tx(db, "REAL-1", "Revolut", noted + timedelta(minutes=1), -4.50, "AUD")
+    note(db, "n1", "revolut", noted, 4.50, "AUD")
+    match_pending(db, NOW)
+    assert db.execute("SELECT matched_tx_id, matched_table FROM spend_notes").fetchone()[:] == ("REAL-1", "transactions")

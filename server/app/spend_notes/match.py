@@ -15,6 +15,7 @@ Rules (the note's `bank` must equal the transaction's bank, case-insensitively):
     'ambiguous' and goes to the review queue (kind ambiguous_spend_note) for the owner to settle.
   - An unparsed note (a notification format the parser does not know) pairs only if exactly one spend by that bank falls
     within two hours of it.
+  - Both `transactions` and, until a bank is cut over to its API, `transactions_staging` are searched (`transactions` first).
   - A transaction takes one note. A note older than SPEND_NOTE_EXPIRE_DAYS with no match is 'expired' (kept).
 The pairing is recorded on the note (matched_tx_*); transactions and their annotations are not changed.
 """
@@ -50,7 +51,7 @@ def _iso(dt: datetime) -> str:
 
 
 def _date_only(row) -> bool:
-    return row["timestamp"].endswith("T12:00:00Z") and (row["bank"] or "").lower() == "commbank"
+    return row["timestamp"].endswith("T12:00:00Z")      # statement rows and bank-API rows carry only a date
 
 
 def _cur(conn):
@@ -64,9 +65,9 @@ def _taken_sql() -> str:
     return "NOT EXISTS (SELECT 1 FROM spend_notes n WHERE n.status = 'matched' AND n.matched_tx_id = t.id)"
 
 
-def _spends(conn, bank: str, lo: datetime, hi: datetime) -> list:
+def _spends(conn, bank: str, lo: datetime, hi: datetime, table: str = "transactions") -> list:
     return _cur(conn).execute(
-        f"SELECT t.id, t.source, t.bank, t.timestamp, t.amount, t.currency, t.description FROM transactions t "
+        f"SELECT t.id, t.source, t.bank, t.timestamp, t.amount, t.currency, t.description FROM {table} t "
         f"WHERE lower(t.bank) = ? AND t.timestamp BETWEEN ? AND ? AND t.amount < 0 AND COALESCE(t.is_internal, 0) = 0 "
         f"AND {_taken_sql()} ORDER BY t.timestamp", (bank, _iso(lo), _iso(hi))).fetchall()
 
@@ -75,12 +76,12 @@ def _close(a: float, b: float) -> bool:
     return abs(a - b) <= 0.005
 
 
-def _candidates(conn, note, hours: float) -> list[list]:
+def _candidates(conn, note, hours: float, table: str = "transactions") -> list[list]:
     """Groups of transaction rows that could be this note's purchase (a group is the legs of one Wise card spend)."""
     noted = _utc(note["noted_at"])
     span = timedelta(hours=hours + DATE_ONLY_EXTRA_HOURS)
     groups: dict[str, list] = {}
-    for row in _spends(conn, note["bank"], noted - span, noted + span):
+    for row in _spends(conn, note["bank"], noted - span, noted + span, table):
         gap = abs((_utc(row["timestamp"]) - noted).total_seconds()) / 3600
         if gap > hours + (DATE_ONLY_EXTRA_HOURS if _date_only(row) else 0):
             continue
@@ -115,9 +116,17 @@ def _primary(group, note):
     return next((r for r in group if r["currency"] == note["currency"]), group[0])
 
 
-def _set_matched(conn, note_id: str, row, method: str, now: str) -> None:
+def _set_matched(conn, note_id: str, row, method: str, now: str, table: str) -> None:
     conn.execute("UPDATE spend_notes SET status='matched', matched_tx_id=?, matched_tx_source=?, matched_tx_currency=?, "
-                 "match_method=?, matched_at=? WHERE id=?", (row["id"], row["source"], row["currency"], method, now, note_id))
+                 "match_method=?, matched_at=?, matched_table=? WHERE id=?",
+                 (row["id"], row["source"], row["currency"], method, now, table, note_id))
+
+
+def _tables(conn) -> list[str]:
+    """`transactions` first, then the shadow-mode bank-API table when it exists: a bank feed that has not been cut over yet
+    still shows the purchase, and the real table wins when both have it."""
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    return [t for t in ("transactions", "transactions_staging") if t in have]
 
 
 def match_pending(conn, now: Optional[datetime] = None) -> dict:
@@ -126,6 +135,7 @@ def match_pending(conn, now: Optional[datetime] = None) -> dict:
     out = {"matched": 0, "ambiguous": 0, "expired": 0, "waiting": 0}
     hours = float(cfg.SPEND_NOTE_MATCH_HOURS)
     expire = now - timedelta(days=float(cfg.SPEND_NOTE_EXPIRE_DAYS))
+    tables = _tables(conn)
     notes = _cur(conn).execute("SELECT * FROM spend_notes WHERE status = 'pending' AND parse_status IN ('parsed','unparsed') "
                                "ORDER BY noted_at").fetchall()
     for note in notes:
@@ -133,18 +143,23 @@ def match_pending(conn, now: Optional[datetime] = None) -> dict:
             out["waiting"] += 1
             continue
         noted = _utc(note["noted_at"])
-        if note["parse_status"] == "parsed":
-            groups = _candidates(conn, note, hours)
-            method = "amount"
-        else:
-            rows = _spends(conn, note["bank"], noted - timedelta(hours=UNPARSED_WINDOW_H), noted + timedelta(hours=UNPARSED_WINDOW_H))
-            groups = [[r] for r in rows if not _date_only(r)]
-            method = "time_only"
-            if len(groups) > 1:
-                groups = []                      # no amount to tell them apart: wait, do not raise review noise
+        groups, table = [], "transactions"
+        for table in tables:
+            if note["parse_status"] == "parsed":
+                groups = _candidates(conn, note, hours, table)
+                method = "amount"
+            else:
+                rows = _spends(conn, note["bank"], noted - timedelta(hours=UNPARSED_WINDOW_H),
+                               noted + timedelta(hours=UNPARSED_WINDOW_H), table)
+                groups = [[r] for r in rows if not _date_only(r)]
+                method = "time_only"
+                if len(groups) > 1:
+                    groups = []                  # no amount to tell them apart: wait, do not raise review noise
+            if groups:
+                break
         picked = _pick(groups, noted) if groups else None
         if groups and picked is not None:
-            _set_matched(conn, note["id"], _primary(picked, note), method, _iso(now))
+            _set_matched(conn, note["id"], _primary(picked, note), method, _iso(now), table)
             out["matched"] += 1
         elif len(groups) > 1 and note["parse_status"] == "parsed":
             conn.execute("UPDATE spend_notes SET status='ambiguous' WHERE id=?", (note["id"],))
