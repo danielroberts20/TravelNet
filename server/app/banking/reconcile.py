@@ -20,7 +20,7 @@ A pair with the same amount, dates one day apart at most, is simply matched and 
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 
 from database.transaction.similarity import merchant_text, name_score
 
@@ -144,7 +144,7 @@ def reconcile(api_rows: list[dict], manual_rows: list[dict]) -> Result:
     # currency. A fee row names its parent payment in its id, and the statement folds the fee into the parent row.
     by_id: dict[str, list[int]] = {}
     for j, m in enumerate(manual_rows):
-        by_id.setdefault(m["id"], []).append(j)
+        by_id.setdefault(m["id"].split("#", 1)[0], []).append(j)    # `<id>#<ts>` = another part of the same Wise payment
     for i, a in enumerate(api_rows):
         key = statement_id(a)
         if not key:
@@ -253,6 +253,34 @@ def raise_flags(result: Result, conn=None) -> int:
     return added
 
 
+def close_stale(conn, result: Result, api: list[dict], manual: list[dict]) -> int:
+    """Resolve open txn_mismatch items about rows in this window that are no longer flagged (the data or the matcher was
+    fixed since). Items about rows outside the window are left alone. Returns how many were closed."""
+    ids = {r["id"] for r in api} | {r["id"] for r in manual}
+    current = {f.ref_key for f in result.flags}
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    closed = 0
+    for item_id, ref_key in conn.execute(
+            "SELECT id, ref_key FROM review_queue WHERE kind = 'txn_mismatch' AND status = 'open'").fetchall():
+        parts = ref_key.split("|")
+        if len(parts) == 4 and parts[1] in ids and ref_key not in current:
+            conn.execute("UPDATE review_queue SET status = 'resolved', resolution = ?, resolved_at = ? WHERE id = ?",
+                         ("no longer flagged by the reconcile run", now, item_id))
+            closed += 1
+    return closed
+
+
+def _first_api_day(conn, acct: dict):
+    """The earliest transaction day the bank API holds for this account, or None."""
+    if acct["mode"] == "live":
+        row = conn.execute("SELECT MIN(substr(timestamp, 1, 10)) FROM transactions WHERE provider IS NOT NULL AND source = ? "
+                           "AND currency = ?", (acct["source_label"], acct["currency"].upper())).fetchone()
+    else:
+        row = conn.execute("SELECT MIN(substr(timestamp, 1, 10)) FROM transactions_staging WHERE bank_account_id = ?",
+                           (acct["id"],)).fetchone()
+    return date.fromisoformat(row[0]) if row and row[0] else None
+
+
 def reconcile_accounts(conn, window_days: int) -> list[dict]:
     """Reconcile every shadow or live account that has a source_label; raise new flags. One report dict per account.
 
@@ -283,11 +311,15 @@ def reconcile_accounts(conn, window_days: int) -> list[dict]:
         start = end - timedelta(days=window_days)
         if acct.get("start_date"):
             start = max(start, date.fromisoformat(acct["start_date"]) - timedelta(days=MAX_DATE_GAP_DAYS))
+        first_api = _first_api_day(conn, acct)
+        if first_api:                       # the bank API holds history only from when it was linked
+            start = max(start, first_api)
         if start >= end:
             continue
         api, manual = load_sides(conn, acct, start.isoformat(), end.isoformat())
         result = reconcile(api, manual)
         reports.append({"account_id": acct["id"], "api_rows": len(api), "manual_rows": len(manual),
-                        "matched": result.matched, "flagged": len(result.flags), "new_flags": raise_flags(result, conn)})
+                        "matched": result.matched, "flagged": len(result.flags), "new_flags": raise_flags(result, conn),
+                        "closed_stale": close_stale(conn, result, api, manual)})
     conn.commit()
     return reports
