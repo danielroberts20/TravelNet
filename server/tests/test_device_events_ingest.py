@@ -465,3 +465,76 @@ def test_main_mounts_the_router_and_the_tables_are_registered():
     setup = (app / "database" / "setup.py").read_text()
     for name in ("device_events_table", "device_tokens_table", "device_derived_table"):
         assert f"    {name}," in setup, name
+
+
+# --- the optional `source` field (schema version 5) --------------------------------------------------------------
+
+SOURCES = ("foreground", "background", "manual", "watch-relay")
+
+
+def _sources(db, table):
+    return {r["id"]: r["source"] for r in db.execute(f"SELECT id, source FROM {table}")}
+
+
+def test_each_valid_source_is_stored_on_both_tables(client, db):
+    items = [battery(source=s, payload={"deviceID": "watch-1"}) for s in SOURCES[:2]] + \
+            [heartbeat(source=s) for s in SOURCES[2:]]
+    body = client.post(ROUTE, json=batch(*items)).json()
+    assert len(body["accepted"]) == 4 and body["rejected"] == []
+    assert sorted(_sources(db, "device_battery_samples").values()) == ["background", "foreground"]
+    assert sorted(_sources(db, "device_heartbeats").values()) == ["manual", "watch-relay"]
+
+
+def test_absent_or_null_source_is_stored_as_null_and_nothing_is_rejected(client, db):
+    absent, explicit_null = battery(), battery(source=None)
+    body = client.post(ROUTE, json=batch(absent, explicit_null)).json()
+    assert len(body["accepted"]) == 2 and body["rejected"] == []
+    assert set(_sources(db, "device_battery_samples").values()) == {None}
+
+
+@pytest.mark.parametrize("bad", ["Background", "", "bg", "background ", 5, True, ["background"], {"a": 1}])
+def test_an_invalid_source_is_rejected_per_item_and_the_rest_is_stored(client, db, bad):
+    ok1, wrong, ok2 = battery(), battery(source=bad), heartbeat(source="manual")
+    body = client.post(ROUTE, json=batch(ok1, wrong, ok2)).json()
+    assert body["accepted"] == [ok1["id"], ok2["id"]]
+    rej = body["rejected"][0]
+    assert (rej["index"], rej["reason"], rej["field"], rej["id"]) == (1, "invalid_field", "source", wrong["id"])
+    assert db.execute("SELECT COUNT(*) FROM device_battery_samples").fetchone()[0] == 1
+
+
+def test_a_resend_with_a_source_is_a_duplicate_and_keeps_the_stored_value(client, db):
+    item = battery(source="background")
+    assert client.post(ROUTE, json=batch(item)).json()["accepted"] == [item["id"]]
+    again = {**item, "source": "manual"}                       # same id, a different source: first write wins
+    body = client.post(ROUTE, json=batch(again)).json()
+    assert body["accepted"] == [item["id"]] and body["duplicates"] == 1
+    assert list(_sources(db, "device_battery_samples").values()) == ["background"]
+
+
+def test_other_unknown_item_fields_are_still_ignored(client, db):
+    item = battery(source="manual", sentFrom="somewhere", attemptCount=9)
+    body = client.post(ROUTE, json=batch(item)).json()
+    assert body["accepted"] == [item["id"]] and body["rejected"] == []
+
+
+def test_source_rejection_is_not_a_storage_refusal(client, db):
+    body = client.post(ROUTE, json=batch(battery(source="nope"))).json()
+    assert [r["reason"] for r in body["rejected"]] == ["invalid_field"]
+
+
+def test_existing_tables_gain_the_source_column_once_and_keep_their_rows():
+    old = sqlite3.connect(":memory:")
+    old.row_factory = sqlite3.Row
+    # the tables exactly as the first deploy created them: no source column
+    old.execute(raw.BATTERY_SCHEMA)
+    old.execute(raw.HEARTBEAT_SCHEMA)
+    old.execute("""INSERT INTO device_battery_samples (id, device_id, device_kind, level, charging_state, recorded_at,
+                   created_at, received_at) VALUES ('old', 'phone-1', 'phone', 0.5, 'unplugged', 't', 't', 't')""")
+    cols = lambda t: [r[1] for r in old.execute(f"PRAGMA table_info({t})")]
+    assert "source" not in cols("device_battery_samples")             # the CREATE does not declare it
+    raw.init_schema(old)
+    raw.init_schema(old)                                                # running it twice changes nothing
+    assert cols("device_battery_samples").count("source") == 1 and cols("device_heartbeats").count("source") == 1
+    assert old.execute("SELECT source FROM device_battery_samples WHERE id = 'old'").fetchone()[0] is None
+    with pytest.raises(sqlite3.IntegrityError):                          # the CHECK came with the new column
+        old.execute("UPDATE device_battery_samples SET source = 'bogus' WHERE id = 'old'")

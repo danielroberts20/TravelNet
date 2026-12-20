@@ -5,8 +5,9 @@ Validation for POST /v1/device-events. Pure functions: no database, no web frame
 
 The batch is `{"schemaVersion": 1, "sentAt": <optional>, "items": [...]}` and each item is
 `{"type": "battery"|"heartbeat", "id": <uuid>, "createdAt": <time>, "payload": {...}}` (the payload may repeat `id`;
-if it does it must match). Extra fields anywhere are ignored, so the app can add fields (attemptCount, lastError)
-without an immediate server change.
+if it does it must match). An item may also carry `source` (what woke the app: foreground, background, manual or
+watch-relay) next to `type`; absent or null means unknown. Any other extra field anywhere is ignored, so the app can add
+fields (attemptCount, lastError) without an immediate server change.
 
 One bad item must not sink the batch, so an item that fails validation is *rejected* with a stable reason code and the
 rest are stored. A rejection is permanent: the app should drop that item and never resend it. Problems with the batch
@@ -28,6 +29,8 @@ from database.device_events.table import BatteryRecord, HeartbeatRecord
 SUPPORTED_SCHEMA_VERSIONS = (1,)
 DEVICE_KINDS = ("phone", "watch")
 CHARGING_STATES = ("unplugged", "charging", "full", "unknown")
+# What woke the app when it took the item. Optional, sent next to `type` (not inside `payload`).
+ITEM_SOURCES = ("foreground", "background", "manual", "watch-relay")
 PERMISSION_STATUSES = ("granted", "denied", "notDetermined")
 
 _UUID_RE = re.compile(r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$")
@@ -147,6 +150,9 @@ def parse_item(index: int, raw: Any, *, received: datetime, token_id: Optional[s
         raise Rejection("missing_field", "payload must be an object", "payload")
     if payload.get("id") is not None and parse_uuid(payload["id"]) != item_id:
         raise Rejection("id_mismatch", "payload.id must equal the item id", "payload.id")
+    source = raw.get("source")
+    if source is not None and (not isinstance(source, str) or source not in ITEM_SOURCES):
+        raise Rejection("invalid_field", f"source must be one of: {', '.join(ITEM_SOURCES)}", "source")
     created_at = fmt_utc(parse_time(raw.get("createdAt"), "createdAt"))
     received_s = fmt_utc(received)
     try:
@@ -162,7 +168,7 @@ def parse_item(index: int, raw: Any, *, received: datetime, token_id: Optional[s
                 charging_state=_enum(payload, "chargingState", CHARGING_STATES),
                 is_low_power_mode=_bool(payload, "isLowPowerMode", required=False),
                 recorded_at=fmt_utc(recorded), created_at=created_at, received_at=received_s,
-                token_id=token_id, clock_skew=flag, skew_seconds=skew)
+                token_id=token_id, clock_skew=flag, skew_seconds=skew, source=source)
             event_time = recorded
         else:
             sent = parse_time(_require(payload, "sentAt"), "sentAt")
@@ -178,11 +184,11 @@ def parse_item(index: int, raw: Any, *, received: datetime, token_id: Optional[s
                 is_watch_linked=_bool(payload, "isWatchLinked", required=True),
                 app_version=_string(payload, "appVersion", required=True, max_len=64),
                 created_at=created_at, received_at=received_s,
-                token_id=token_id, clock_skew=flag, skew_seconds=skew)
+                token_id=token_id, clock_skew=flag, skew_seconds=skew, source=source)
             event_time = sent
     except Rejection as r:
         if r.field and not r.field.startswith("payload"):
-            r.field = r.field if r.field in ("type", "id", "createdAt", "payload") else f"payload.{r.field}"
+            r.field = r.field if r.field in ("type", "id", "createdAt", "payload", "source") else f"payload.{r.field}"
         raise
     return ParsedItem(index=index, raw_id=raw["id"], kind=kind, record=record, event_time=event_time)
 

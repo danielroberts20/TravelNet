@@ -55,6 +55,11 @@ CREATE TABLE IF NOT EXISTS device_heartbeats (
 )
 """
 
+# Added after the first deploy (schema version 5), so existing tables get them with ALTER TABLE ADD COLUMN.
+# What woke the app when it took the item: see ITEM_SOURCES in device_events/schema.py. NULL for older rows and for
+# apps that do not send it.
+SOURCE_COLUMN = ("source", "TEXT CHECK (source IS NULL OR source IN ('foreground','background','manual','watch-relay'))")
+
 INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_dbs_device_recorded ON device_battery_samples(device_id, recorded_at)",
     "CREATE INDEX IF NOT EXISTS idx_dbs_kind_received ON device_battery_samples(device_kind, received_at)",
@@ -77,6 +82,7 @@ class BatteryRecord:
     token_id: Optional[str] = None
     clock_skew: bool = False
     skew_seconds: Optional[float] = None
+    source: Optional[str] = None
 
 
 @dataclass
@@ -94,11 +100,20 @@ class HeartbeatRecord:
     token_id: Optional[str] = None
     clock_skew: bool = False
     skew_seconds: Optional[float] = None
+    source: Optional[str] = None
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.execute(BATTERY_SCHEMA)
     conn.execute(HEARTBEAT_SCHEMA)
+    for table in ("device_battery_samples", "device_heartbeats"):
+        existing = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if SOURCE_COLUMN[0] not in existing:
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {SOURCE_COLUMN[0]} {SOURCE_COLUMN[1]}")
+            except sqlite3.OperationalError as e:        # another process (API and worker both create tables) won the race
+                if "duplicate column name" not in str(e):
+                    raise
     for ddl in INDEXES:
         conn.execute(ddl)
 
@@ -109,12 +124,12 @@ def insert_battery(conn: sqlite3.Connection, r: BatteryRecord) -> bool:
         """
         INSERT OR IGNORE INTO device_battery_samples
             (id, device_id, user_id, device_kind, level, charging_state, is_low_power_mode,
-             recorded_at, created_at, received_at, token_id, clock_skew, skew_seconds)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             recorded_at, created_at, received_at, token_id, clock_skew, skew_seconds, source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (r.id, r.device_id, r.user_id, r.device_kind, r.level, r.charging_state,
          None if r.is_low_power_mode is None else int(r.is_low_power_mode),
-         r.recorded_at, r.created_at, r.received_at, r.token_id, int(r.clock_skew), r.skew_seconds),
+         r.recorded_at, r.created_at, r.received_at, r.token_id, int(r.clock_skew), r.skew_seconds, r.source),
     )
     return cur.rowcount > 0
 
@@ -125,11 +140,11 @@ def insert_heartbeat(conn: sqlite3.Connection, r: HeartbeatRecord) -> bool:
         """
         INSERT OR IGNORE INTO device_heartbeats
             (id, device_id, user_id, sent_at, last_sync_at, permission_status, is_watch_linked, app_version,
-             created_at, received_at, token_id, clock_skew, skew_seconds)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             created_at, received_at, token_id, clock_skew, skew_seconds, source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (r.id, r.device_id, r.user_id, r.sent_at, r.last_sync_at, r.permission_status, int(r.is_watch_linked),
-         r.app_version, r.created_at, r.received_at, r.token_id, int(r.clock_skew), r.skew_seconds),
+         r.app_version, r.created_at, r.received_at, r.token_id, int(r.clock_skew), r.skew_seconds, r.source),
     )
     return cur.rowcount > 0
 

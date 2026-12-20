@@ -22,6 +22,7 @@ SCHEMA_HISTORY = {
     2: "periods gain journal_cadence and journal_retro_days (per-period journal rules)",
     3: "ml_daily_features gains period_id; new ml_baselines (per-country and per-kind baselines)",
     4: "iOS app device events: device_battery_samples, device_heartbeats, device_tokens, derived_watch_status, device_alert_state",
+    5: "device_battery_samples and device_heartbeats gain a nullable source column (what woke the app)",
 }
 CURRENT_SCHEMA_VERSION = max(SCHEMA_HISTORY)
 SCHEMA_VERSION_NOTE = SCHEMA_HISTORY[CURRENT_SCHEMA_VERSION]
