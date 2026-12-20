@@ -49,6 +49,17 @@ def sync_one_provider(name: str, provider):
     return result
 
 
+def _match_spend_notes() -> dict:
+    """Pair pending Shortcut spend notes with the transactions this sync may just have brought in. Never fails the sync."""
+    try:
+        from spend_notes.match import match_pending
+        with get_conn() as conn:
+            return match_pending(conn)
+    except Exception:
+        get_run_logger().exception("spend-note matching failed")
+        return {}
+
+
 @flow(name="Sync Bank Accounts", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success])
 def sync_bank_accounts_flow():
@@ -56,12 +67,14 @@ def sync_bank_accounts_flow():
     providers = configured_providers()
     if not providers:
         logger.info("No bank API provider is configured; nothing to do")
+        _match_spend_notes()
         result = {"providers": 0, "accounts_synced": 0, "rows_written": 0, "accounts_failing": 0}
         record_flow_result(result)
         return result
 
     results = [sync_one_provider(name, p) for name, p in providers.items()]
     _failure_push(results)
+    spend_notes = _match_spend_notes()
 
     accounts = [a for r in results for a in r.accounts]
     result = {
@@ -71,6 +84,7 @@ def sync_bank_accounts_flow():
         "accounts_failing": sum(1 for a in accounts if a.error),
         "provider_errors": {r.provider: r.error for r in results if r.error},
         "accounts": [asdict(a) for a in accounts],
+        "spend_notes": spend_notes,
     }
     record_flow_result(result)
     return result
