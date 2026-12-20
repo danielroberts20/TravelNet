@@ -173,3 +173,25 @@ def test_endute_fields_reach_the_row_and_the_bank_code_sets_the_detail(db):
     assert out["transaction_detail"] == "CARD_PAYMENT"            # Wise's own CARD, in the upload's vocabulary
     assert (out["bank_code"], out["booking_date"], out["value_date"]) == ("CARD", "2026-06-12", "2026-06-13")
     assert (out["upstream_id"], out["provider_category"], out["brand_domain"]) == ("137103728.CARD-1.1", "Food", "x.com")
+
+
+def test_two_parts_of_one_wise_payment_pair_with_the_two_api_parts():
+    api = [wise_api("a1", "CARD-9", -28.0, day="2026-08-14"), wise_api("a2", "CARD-9", -6.0, day="2026-08-15")]
+    man = [row("CARD-9", "2026-08-15", -6.0, cur="USD", source="137103728_USD"),
+           row("CARD-9#20260814090000", "2026-08-14", -28.0, cur="USD", source="137103728_USD")]
+    r = reconcile(api, man)
+    assert r.matched == 2 and r.flags == []
+
+
+def test_stale_open_items_close_when_their_row_is_in_the_window_and_no_longer_flagged(db):
+    from banking.reconcile import Result, close_stale
+    from database.review import queue as q
+
+    db.execute(q._DDL)
+    db.execute("INSERT INTO review_queue (domain, kind, ref_key, title, payload, status, created_at) VALUES "
+               "('finance','txn_mismatch','missing_in_manual|A1|endute_7|USD','t','{}','open','2026-12-01T00:00:00Z'),"
+               "('finance','txn_mismatch','missing_in_manual|OLD|endute_7|USD','t','{}','open','2026-12-01T00:00:00Z')")
+    api = [{"id": "A1", "source": "endute_7", "currency": "USD"}]
+    assert close_stale(db, Result(), api, []) == 1                      # A1 is in the window and no longer flagged
+    states = dict(db.execute("SELECT substr(ref_key, 19, 3), status FROM review_queue").fetchall())
+    assert states == {"A1|": "resolved", "OLD": "open"}                 # OLD is outside the window: left alone
