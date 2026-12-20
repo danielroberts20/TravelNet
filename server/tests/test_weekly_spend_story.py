@@ -54,4 +54,4 @@ def test_registered_and_scheduled():
     from config.schedules import SCHEDULE_CONFIGS
     src = (Path(__file__).parent.parent / "app" / "deployments.py").read_text()
     assert "from scheduled_tasks.weekly_spend_story import weekly_spend_story_flow" in src and '"weekly-spend-story":' in src
-    assert SCHEDULE_CONFIGS["weekly-spend-story"][0] == "40 7 * * 1"
+    assert SCHEDULE_CONFIGS["weekly-spend-story"][0] == "30 8 * * 1"

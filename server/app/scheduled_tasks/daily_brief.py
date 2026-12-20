@@ -1,5 +1,5 @@
 """
-Daily brief for the Overview page. Scheduled: 07:15 UTC daily (after the 06:50 replica refresh).
+Daily brief for the Overview page. Scheduled: 08:20 daily, in the owner's current timezone like every schedule, after the 08:00 daily summary it reads.
 
 TravelNet assembles a small block of FACTS (yesterday against the 14 days before it, the "System OK?" read, what needs
 the owner) and sends it to Trevor, which narrates it. Trevor only narrates: it has no tools and no database for this
@@ -8,6 +8,7 @@ master switch or the brief toggle is off; Trevor also checks, and pauses itself 
 """
 import logging
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 from prefect import flow, get_run_logger
@@ -59,11 +60,26 @@ def post_brief(day: str, facts: dict, post=httpx.post) -> dict:
     return r.json()
 
 
+def local_yesterday(conn, now: datetime) -> str:
+    """Yesterday's date where the owner is. Schedules fire in the owner's current timezone, and daily_summary dates are local
+    days, so 'now minus one day' in UTC is a day too early for anywhere ahead of UTC (it briefed the same day twice)."""
+    tz = "UTC"
+    try:
+        row = conn.execute("SELECT to_tz FROM transition_timezone ORDER BY transitioned_at DESC LIMIT 1").fetchone()
+        if row and row[0]:
+            tz = row[0]
+        ZoneInfo(tz)
+    except Exception:
+        tz = "UTC"
+    return (now.astimezone(ZoneInfo(tz)) - timedelta(days=1)).strftime("%Y-%m-%d")
+
+
 def run_daily_brief(now: datetime | None = None, post=httpx.post) -> dict:
     if not feature_on("brief"):
         return {"status": "skipped", "reason": "the master switch or the brief toggle is off"}
-    day = ((now or datetime.now(timezone.utc)) - timedelta(days=1)).strftime("%Y-%m-%d")
+    now = now or datetime.now(timezone.utc)
     with get_conn(read_only=True) as conn:
+        day = local_yesterday(conn, now)
         facts = build_facts(conn, day, build_status())
     out = post_brief(day, facts, post)
     return {"status": out.get("status"), "reason": out.get("reason"), "date": day}

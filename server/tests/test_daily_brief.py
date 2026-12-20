@@ -70,4 +70,16 @@ def test_registered_and_scheduled():
     src = (Path(__file__).parent.parent / "app" / "deployments.py").read_text()
     assert "from scheduled_tasks.daily_brief import daily_brief_flow" in src
     assert '"daily-brief":' in src and "daily_brief_flow," in src
-    assert SCHEDULE_CONFIGS["daily-brief"][0] == "15 7 * * *"
+    assert SCHEDULE_CONFIGS["daily-brief"][0] == "20 8 * * *"
+
+
+def test_yesterday_is_the_owners_local_yesterday():
+    """Regression: the flow fires at 08:20 Melbourne time, which is 21:20 UTC the day before. UTC minus a day briefed the same
+    day twice (the cached copy) so the card went stale."""
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE transition_timezone (to_tz TEXT, transitioned_at TEXT)")
+    c.execute("INSERT INTO transition_timezone VALUES ('Australia/Melbourne', '2026-12-01')")
+    fire = datetime(2026, 12, 19, 21, 20, tzinfo=timezone.utc)          # 08:20 on 20 Dec in Melbourne
+    assert db.local_yesterday(c, fire) == "2026-12-19"
+    assert db.local_yesterday(sqlite3.connect(":memory:"), fire) == "2026-12-18"   # no timezone data: falls back to UTC
