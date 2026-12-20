@@ -24,7 +24,7 @@ os.environ["PREFECT_LOGGING_TO_API_ENABLED"] = "false"
 
 
 @pytest.fixture(autouse=True)
-def suppress_notifications():
+def suppress_notifications(request):
     """Prevent any real Pushcut/HTTP notification calls during the test suite.
 
     Each module that does `from notifications import send_notification` gets its
@@ -37,11 +37,24 @@ def suppress_notifications():
         "main.send_notification",
         "database.transaction.ingest.revolut.send_notification",
         "database.transaction.ingest.wise.send_notification",
+        "database.transaction.ingest.commbank.send_notification",
         "upload.transaction.router.send_notification",
         "upload.transaction.wise_upload.send_notification",
         "upload.location.shortcuts.send_notification",
         "metadata.router.send_notification",
     ]
+    # Backstop: stub the Pushcut chokepoints themselves. A module that does
+    # `from notifications import send_notification` keeps its own binding, so the
+    # per-importer list above misses any importer not on it (the CommBank ingest
+    # module was missing, so every CommBank insert test pushed to the phone).
+    # send_notification and friends all reach Pushcut through these two.
+    # tests/test_notifications.py exercises them directly (with requests.post
+    # patched), so it is the one module that keeps the real functions.
+    if request.module.__name__ != "test_notifications":
+        targets += [
+            "notifications._trigger_notification",
+            "notifications._warn_error_notification",
+        ]
     patches = [patch(t) for t in targets]
     for p in patches:
         p.start()
