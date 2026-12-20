@@ -87,7 +87,7 @@ def post_explain_story(post, facts: dict) -> dict:
     return post("finance", f"weekly:{facts['week']['to']}", facts)
 
 
-@flow(name="weekly-spend-story", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Weekly Spend Story", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success], retries=1, retry_delay_seconds=300)
 def weekly_spend_story_flow():
     result = run_spend_story()

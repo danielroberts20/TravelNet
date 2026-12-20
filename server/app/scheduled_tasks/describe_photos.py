@@ -166,7 +166,7 @@ def finish_power(conn, woke: bool, log) -> dict:
     return {"lease_ended": ours, "shutdown": route or "requested"}
 
 
-@flow(name="describe-photos", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Describe Photos", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success])
 def describe_photos_flow(redescribe: bool = False, limit: int | None = None) -> dict:
     log = get_run_logger()
@@ -217,7 +217,7 @@ def describe_photos_flow(redescribe: bool = False, limit: int | None = None) -> 
     return result
 
 
-@flow(name="sync-photo-descriptions-to-trevor", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Sync Photo Descriptions To Trevor", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success])
 def sync_photo_descriptions_flow() -> dict:
     """Nightly full reconcile: Trevor re-indexes what a failed push missed and drops photos no longer visible."""

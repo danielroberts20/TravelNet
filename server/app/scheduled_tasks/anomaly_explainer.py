@@ -53,7 +53,7 @@ def run_anomaly_explainer(now: datetime | None = None, post=post_explain) -> dic
     return {"status": "ok", "candidates": len(rows), "explained": done}
 
 
-@flow(name="anomaly-explainer", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Anomaly Explainer", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success], retries=1, retry_delay_seconds=300)
 def anomaly_explainer_flow():
     result = run_anomaly_explainer()

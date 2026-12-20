@@ -46,7 +46,7 @@ def run_public_explorer(conn, today, travel: dict, push: bool, out_dir=DATA_DIR,
     return summary
 
 
-@flow(name="build-public-explorer", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Build Public Explorer", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success])
 def build_public_explorer_flow() -> dict:
     logger = get_run_logger()

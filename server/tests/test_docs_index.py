@@ -169,7 +169,7 @@ def test_schedule_registration_and_read_only_mount():
     assert SCHEDULE_CONFIGS["index-docs-for-trevor"][0] == "50 4 * * *"
     assert '"index-docs-for-trevor":       index_docs_flow' in (APP / "deployments.py").read_text()
     src = (APP / "scheduled_tasks" / "index_docs.py").read_text()
-    assert '@flow(name="index-docs-for-trevor", on_failure=[notify_on_completion], on_crashed=[notify_on_completion]' in src
+    assert '@flow(name="Index Docs For Trevor", on_failure=[notify_on_completion], on_crashed=[notify_on_completion]' in src
     compose = (APP.parent / "docker-compose.yml").read_text()
     worker = compose[compose.index("  prefect-worker:"):]
     assert "/home/dan/services/DOCS/site:/docs-src:ro" in worker

@@ -55,7 +55,7 @@ def run_check_device_events() -> dict:
     return result
 
 
-@flow(name="check-device-events", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Check Device Events", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success])
 def check_device_events_flow() -> dict:
     result = run_check_device_events()

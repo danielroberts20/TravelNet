@@ -353,7 +353,7 @@ def test_describe_photos_is_weekly_in_uk_time_and_registered():
 
 def test_the_flow_names_match_their_deployments():
     src = (APP / "scheduled_tasks" / "describe_photos.py").read_text()
-    assert '@flow(name="describe-photos"' in src and '@flow(name="sync-photo-descriptions-to-trevor"' in src
+    assert '@flow(name="Describe Photos"' in src and '@flow(name="Sync Photo Descriptions To Trevor"' in src
     assert src.count("on_failure=[notify_on_completion], on_crashed=[notify_on_completion]") == 2
 
 

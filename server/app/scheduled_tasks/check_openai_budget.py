@@ -22,7 +22,7 @@ def low_credit_message(b: dict) -> str:
             f"(${b['spent']:.2f} spent since {b['since']}). It is an estimate; check the OpenAI billing page.")
 
 
-@flow(name="check-openai-budget", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
+@flow(name="Check OpenAI Budget", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success], retries=2, retry_delay_seconds=60)
 def check_openai_budget_flow():
     log = get_run_logger()
