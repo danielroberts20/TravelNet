@@ -2,6 +2,7 @@
 
 > *A personal data platform built across 2–3 years of travel through the USA, Australia, New Zealand, South-East Asia, and Canada.*
 
+![TravelNet](https://healthchecks.io/b/2/62def78a-5982-4148-a25a-7cd9a43980fc.svg)
 ![Tests](https://github.com/danielroberts20/TravelNet/actions/workflows/tests.yml/badge.svg)
 [![Licence: CC BY-NC 4.0](https://img.shields.io/badge/Licence-CC%20BY--NC%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
 
