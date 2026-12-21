@@ -35,11 +35,13 @@ _DDL = """
         undoes      INTEGER REFERENCES review_actions(id),
         undone_at   TEXT,
         undone_by   INTEGER REFERENCES review_actions(id),
+        batch_id    TEXT,
         created_at  TEXT NOT NULL
     )
 """
 
 _INDEXES = ["CREATE INDEX IF NOT EXISTS idx_review_actions_item ON review_actions(item_id, id)"]
+_LATE_INDEXES = ["CREATE INDEX IF NOT EXISTS idx_review_actions_batch ON review_actions(batch_id)"]   # after the batch_id column exists
 
 
 @dataclass
@@ -74,7 +76,10 @@ class ReviewActionsTable(BaseTable[ReviewActionRecord]):
     def init(self) -> None:
         with get_conn() as conn:
             conn.execute(_DDL)
-            for idx in _INDEXES:
+            have = {r[1] for r in conn.execute("PRAGMA table_info(review_actions)").fetchall()}
+            if "batch_id" not in have:            # added by bulk apply (phase 3)
+                conn.execute("ALTER TABLE review_actions ADD COLUMN batch_id TEXT")
+            for idx in _INDEXES + _LATE_INDEXES:
                 conn.execute(idx)
 
     def insert(self, record: ReviewActionRecord) -> None:
@@ -84,14 +89,14 @@ class ReviewActionsTable(BaseTable[ReviewActionRecord]):
 
     def log(self, conn, item_id: int, action: str, actor: str = "manual", params: dict | None = None,
             note: str | None = None, before: dict | None = None, after: dict | None = None,
-            snapshot: str | None = None, undoes: int | None = None) -> int:
+            snapshot: str | None = None, undoes: int | None = None, batch_id: str | None = None) -> int:
         """Write one audit row on the caller's connection (the caller commits). Returns its id."""
         if actor not in ACTORS:
             raise ValueError(f"unknown actor {actor!r}")
         cur = conn.execute(
-            "INSERT INTO review_actions (item_id, action, actor, params, note, before, after, snapshot, undoes, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (item_id, action, actor, _dump(params), note, _dump(before), _dump(after), snapshot, undoes, _now()),
+            "INSERT INTO review_actions (item_id, action, actor, params, note, before, after, snapshot, undoes, batch_id, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (item_id, action, actor, _dump(params), note, _dump(before), _dump(after), snapshot, undoes, batch_id, _now()),
         )
         return cur.lastrowid
 

@@ -19,6 +19,13 @@ The review overhaul adds (docs: Review, how it works):
     POST /actions/{action_id}/undo                     reverse the newest live action on an item
     POST /explain/backfill                             explain open items that have no explanation yet
 
+Phase 3 adds groups and bulk apply (accept_api, accept_statement, dismiss, snooze, ask_later; never edit):
+
+    GET  /groups?domain=finance                        open items grouped by pattern (groups of one are only counted)
+    POST /bulk/preview body {item_ids, action, params} what the action would do to each item; changes nothing
+    POST /bulk/apply   body {item_ids, action, params, note}  apply it to each under one batch id
+    POST /bulk/{batch_id}/undo                         undo every live action of a batch, newest first
+
 Items are raised by finders (flows and routes) through ``database.review.queue``, never through these routes.
 """
 
@@ -26,7 +33,7 @@ import logging
 
 from auth import require_upload_token
 from database.connection import backup_db, get_conn
-from database.review import health_scan, location_scan, service
+from database.review import bulk, health_scan, location_scan, service
 from database.review.registry import Conflict
 from database.review.queue import DOMAINS, STATUS_DISMISSED, STATUS_RESOLVED, table as queue
 from fastapi import APIRouter, Depends, HTTPException, Query  # type: ignore
@@ -40,6 +47,13 @@ STATUSES = ("open", "resolved", "dismissed", "all")
 
 class CloseRequest(BaseModel):
     resolution: str | None = None
+
+
+class BulkRequest(BaseModel):
+    item_ids: list[int]
+    action: str
+    params: dict | None = None
+    note: str | None = None
 
 
 class ActionRequest(BaseModel):
@@ -122,6 +136,35 @@ def reopen(item_id: int):
     with get_conn() as conn:
         service.log_legacy(conn, item_id, "reopen", dict(before), item, None)
     return item
+
+
+@router.get("/groups", dependencies=[Depends(require_upload_token)])
+def item_groups(domain: str = "finance"):
+    """Open, unsnoozed items that share a pattern and a suggested action, biggest money first."""
+    if domain not in DOMAINS:
+        raise HTTPException(status_code=400, detail=f"unknown domain {domain!r}")
+    return _run(bulk.groups, domain)
+
+
+@router.post("/bulk/preview", dependencies=[Depends(require_upload_token)])
+def bulk_preview(body: BulkRequest):
+    """What the action would do to each item. Changes nothing."""
+    return _run(bulk.preview, body.item_ids, body.action, body.params)
+
+
+@router.post("/bulk/apply", dependencies=[Depends(require_upload_token)])
+def bulk_apply(body: BulkRequest):
+    """Apply one action to each item (never ``edit``). A row that fails is reported; the rest still go through."""
+    out = _run(bulk.apply, body.item_ids, body.action, body.params, body.note)
+    logger.info("Review bulk %s: %s on %d items (%d failed)", out["batch_id"], body.action, len(out["done"]), len(out["failed"]))
+    return out
+
+
+@router.post("/bulk/{batch_id}/undo", dependencies=[Depends(require_upload_token)])
+def bulk_undo(batch_id: str):
+    out = _run(bulk.undo, batch_id)
+    logger.info("Review bulk %s undone (%d actions)", batch_id, out["undone"])
+    return out
 
 
 @router.get("/{item_id}", dependencies=[Depends(require_upload_token)])

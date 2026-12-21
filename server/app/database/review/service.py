@@ -135,7 +135,7 @@ def wake_snoozed(conn, today: date | None = None) -> int:
 # --- perform / undo --------------------------------------------------------------------------------------------------
 
 def perform(conn, item_id: int, action: str, params: dict | None = None, note: str | None = None,
-            actor: str = "manual", snapshot=None) -> dict:
+            actor: str = "manual", snapshot=None, batch_id: str | None = None) -> dict:
     """Run one action on an open item. ``snapshot`` is a no-argument callable that backs the database up (called only
     before a write to a money row). Raises NotFound, ValueError (bad request) or Conflict."""
     params = params or {}
@@ -171,7 +171,7 @@ def perform(conn, item_id: int, action: str, params: dict | None = None, note: s
         ledger, snap = out.get("ledger"), out.get("snapshot")
     _set_state(conn, item_id, new)
     after = {**new, **({"ledger": ledger} if ledger else {})}
-    action_id = actions.log(conn, item_id, action, actor, params, note, before, after, snap)
+    action_id = actions.log(conn, item_id, action, actor, params, note, before, after, snap, batch_id=batch_id)
     conn.commit()
     return {"action_id": action_id, "item": _load(conn, item_id)}
 

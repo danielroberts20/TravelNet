@@ -336,3 +336,18 @@ def test_review_overhaul_routes_detail_action_undo_and_errors(client, env):
     assert client.post(f"/upload/review-queue/{item}/resolve", json={"resolution": "done"}).json()["status"] == "resolved"
     assert client.post(f"/upload/review-queue/{item}/reopen").json()["status"] == "open"
     assert [h["action"] for h in client.get(f"/upload/review-queue/{item}").json()["history"]][-2:] == ["resolve", "reopen"]
+
+
+def test_review_bulk_routes(client, env):
+    a, b = (env.queue.add("finance", "k1", str(i), "t") for i in (1, 2))
+    assert client.get("/upload/review-queue/groups").json() == {"groups": [], "singles": 0}
+    assert client.get("/upload/review-queue/groups", params={"domain": "x"}).status_code == 400
+    assert client.post("/upload/review-queue/bulk/preview", json={"item_ids": [a, b], "action": "edit"}).status_code == 400
+    assert client.post("/upload/review-queue/bulk/preview", json={"item_ids": [], "action": "ask_later"}).status_code == 400
+    prev = client.post("/upload/review-queue/bulk/preview", json={"item_ids": [a, b], "action": "ask_later"})
+    assert prev.status_code == 200 and prev.json()["affected"] == 0         # these test items carry no explanation
+    done = client.post("/upload/review-queue/bulk/apply", json={"item_ids": [a, b], "action": "dismiss", "params": {"reason": "other"}})
+    assert done.status_code == 200 and len(done.json()["done"]) == 2 and done.json()["failed"] == []
+    undo = client.post(f"/upload/review-queue/bulk/{done.json()['batch_id']}/undo")
+    assert undo.json()["undone"] == 2
+    assert client.post("/upload/review-queue/bulk/nope/undo").status_code == 404

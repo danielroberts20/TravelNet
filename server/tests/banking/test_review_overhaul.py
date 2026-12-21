@@ -14,7 +14,7 @@ import pytest
 
 from bank_fixtures import add_account, queue_tables
 from banking.reconcile import raise_flags, reconcile
-from database.review import service
+from database.review import bulk, service
 from database.review.registry import Conflict
 
 BASE = "id, source, bank, timestamp, amount, currency, raw"
@@ -288,3 +288,101 @@ def test_refresh_rewrites_changed_explanations_only(q):
     q.execute("UPDATE review_queue SET explanation = json_set(explanation, '$.hash', 'old')"); q.commit()
     assert service.backfill(q, refresh=True)["explained"] == 2
     assert all(json.loads(r[0])["hash"] != "old" for r in q.execute("SELECT explanation FROM review_queue"))
+
+
+# --- phase 3: groups and bulk apply ---------------------------------------------------------------------------------
+
+def zero_group(q, n=3):
+    """n zero-amount API rows (one pattern, suggested dismiss) plus one unrelated single mismatch."""
+    for k in range(n):
+        txn(q, f"z{k}", f"2026-11-{10 + k}", 0.0, "Card check", provider="endute")
+    txn(q, "a9", "2026-11-25", -7.00, "Only API", provider="endute"); txn(q, "m9", "2026-11-01", -3.00, "Old row")
+    flag(q, None, None)
+    return [r[0] for r in q.execute("SELECT id FROM review_queue WHERE group_key LIKE '%zero_amount%' ORDER BY id").fetchall()]
+
+
+def test_groups_list_patterns_of_two_or_more_and_count_the_singles(q):
+    ids = zero_group(q)
+    g = bulk.groups(q)
+    assert g["singles"] >= 1 and len(g["groups"]) == 1
+    [grp] = g["groups"]
+    assert grp["count"] == 3 and grp["item_ids"] == ids and len(grp["examples"]) == 3
+    assert grp["suggestion"]["action"] == "dismiss" and grp["suggestion"]["confidence"] == "high"
+    assert grp["suggestion"]["params"] == {"reason": "zero_amount"} and grp["type"] == "missing_in_manual"
+    service.perform(q, ids[0], "snooze", {"until": "1d"})                 # a snoozed item leaves the group
+    assert bulk.groups(q)["groups"][0]["count"] == 2
+
+
+def test_preview_changes_nothing_and_flags_what_it_would_skip(q):
+    ids = zero_group(q)
+    service.perform(q, ids[0], "dismiss", {"reason": "other"})            # already closed
+    p = bulk.preview(q, ids, "dismiss")
+    assert p["count"] == 3 and p["affected"] == 2 and p["skipped"] == 1
+    assert [r["ok"] for r in p["items"]] == [False, True, True] and p["items"][0]["skip"] == "already closed"
+    assert "never raised again" in p["items"][1]["will"]
+    assert q.execute("SELECT count(*) FROM review_queue WHERE status = 'open'").fetchone()[0] == 4     # two singles + two group items
+    other = of_type(q, "missing_in_api")                                   # its suggestion is not a dismiss: a reason is needed
+    assert bulk.preview(q, [other], "dismiss")["items"][0]["skip"] == "needs a dismiss reason"
+    assert bulk.preview(q, [other], "dismiss", {"reason": "other"})["items"][0]["ok"] is True
+
+
+def test_bulk_apply_uses_the_suggested_params_and_shares_one_batch(q):
+    ids = zero_group(q)
+    out = bulk.apply(q, ids, "dismiss")
+    assert [d["id"] for d in out["done"]] == ids and out["failed"] == []
+    rows = q.execute("SELECT status, resolution, resolved_by FROM review_queue WHERE id IN (%s)" % ",".join("?" * 3), ids).fetchall()
+    assert {tuple(r) for r in rows} == {("dismissed", "zero_amount", "manual")}
+    logged = q.execute("SELECT item_id, action, batch_id FROM review_actions WHERE batch_id = ? ORDER BY id", (out["batch_id"],)).fetchall()
+    assert [(r[0], r[1]) for r in logged] == [(i, "dismiss") for i in ids]
+
+
+def test_one_failure_does_not_stop_the_rest_and_edit_is_refused(q):
+    ids = zero_group(q)
+    service.perform(q, ids[1], "dismiss", {"reason": "other"})
+    out = bulk.apply(q, ids, "dismiss")
+    assert [d["id"] for d in out["done"]] == [ids[0], ids[2]]
+    assert out["failed"][0]["id"] == ids[1] and "closed" in out["failed"][0]["error"]
+    with pytest.raises(ValueError, match="one item at a time"):
+        bulk.apply(q, ids, "edit")
+    with pytest.raises(ValueError, match="no items"):
+        bulk.preview(q, [], "dismiss")
+    with pytest.raises(ValueError, match="at most"):
+        bulk.preview(q, list(range(1, 102)), "ask_later")
+
+
+def test_undo_batch_restores_every_item_and_skips_those_touched_since(q):
+    ids = zero_group(q)
+    out = bulk.apply(q, ids, "dismiss")
+    res = bulk.undo(q, out["batch_id"])
+    assert res["undone"] == 3 and res["failed"] == []
+    assert q.execute("SELECT count(*) FROM review_queue WHERE id IN (?, ?, ?) AND status = 'open'", ids).fetchone()[0] == 3
+    again = bulk.undo(q, out["batch_id"])
+    assert again["undone"] == 0
+    with pytest.raises(service.NotFound):
+        bulk.undo(q, "nope")
+    # an item decided again after the batch cannot be undone from it; the others still are
+    out = bulk.apply(q, ids, "snooze", {"until": "7d"})
+    service.perform(q, ids[0], "ask_later")
+    res = bulk.undo(q, out["batch_id"])
+    assert res["undone"] == 2 and len(res["failed"]) == 1 and "newer action" in res["failed"][0]["error"]
+
+
+def test_bulk_snooze_and_ask_later(q):
+    ids = zero_group(q)
+    bulk.apply(q, ids, "snooze", {"until": "1d"})
+    assert bulk.groups(q)["groups"] == []
+    out = bulk.apply(q, [of_type(q, "missing_in_api")], "ask_later")
+    assert out["done"] and q.execute("SELECT deferred_at FROM review_queue WHERE id = ?", (out["done"][0]["id"],)).fetchone()[0]
+
+
+def test_init_adds_batch_id_to_an_older_audit_table(monkeypatch):
+    import sqlite3
+    from database.review import actions as actions_module
+    db = sqlite3.connect(":memory:")
+    db.execute(actions_module._DDL.replace("        batch_id    TEXT,\n", ""))       # the phase 1 table
+    monkeypatch.setattr(actions_module, "get_conn", lambda: db)
+    actions_module.ReviewActionsTable().init()
+    cols = {r[1] for r in db.execute("PRAGMA table_info(review_actions)")}
+    assert "batch_id" in cols
+    assert any(r[1] == "idx_review_actions_batch" for r in db.execute("PRAGMA index_list(review_actions)"))
+    actions_module.ReviewActionsTable().init()                                       # idempotent
