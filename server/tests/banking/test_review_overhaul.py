@@ -14,7 +14,7 @@ import pytest
 
 from bank_fixtures import add_account, queue_tables
 from banking.reconcile import raise_flags, reconcile
-from database.review import bulk, service
+from database.review import bulk, rules, service
 from database.review.registry import Conflict
 
 BASE = "id, source, bank, timestamp, amount, currency, raw"
@@ -386,3 +386,120 @@ def test_init_adds_batch_id_to_an_older_audit_table(monkeypatch):
     assert "batch_id" in cols
     assert any(r[1] == "idx_review_actions_batch" for r in db.execute("PRAGMA index_list(review_actions)"))
     actions_module.ReviewActionsTable().init()                                       # idempotent
+
+
+# --- phase 4: opt-in rules ---------------------------------------------------------------------------------------------
+
+ZERO_KEY = "missing_in_manual|revolut|zero_amount|-"
+
+
+def zero_rule(q, **over):
+    spec = {"group_key": ZERO_KEY, "action": "dismiss", "params": {"reason": "zero_amount"}, **over}
+    return rules.create(q, spec)
+
+
+def test_a_rule_can_only_dismiss_accept_or_snooze_and_must_be_complete(q):
+    with pytest.raises(ValueError, match="never edit"):
+        rules.create(q, {"group_key": ZERO_KEY, "action": "edit"})
+    with pytest.raises(ValueError, match="reason"):
+        rules.create(q, {"group_key": ZERO_KEY, "action": "dismiss"})
+    with pytest.raises(ValueError, match="group_key"):
+        rules.create(q, {"action": "accept_api"})
+    with pytest.raises(ValueError, match="until"):
+        rules.create(q, {"group_key": ZERO_KEY, "action": "snooze", "params": {"until": "someday"}})
+    made = zero_rule(q)["rule"]
+    assert made["enabled"] and made["hits"] == 0 and made["condition"]["max_severity"] == rules.DEFAULT_MAX_SEVERITY
+    assert made["name"] and "zero amount" in made["description"] and "dismiss" in made["description"]
+    with pytest.raises(ValueError, match="already exists"):
+        zero_rule(q)
+    assert rules.create(q, {"group_key": ZERO_KEY, "action": "accept_api"})["rule"]["params"] == {}       # a different action is a different rule
+
+
+def test_a_rule_handles_a_newly_raised_item_through_the_normal_audit_path(q):
+    rule = zero_rule(q)["rule"]
+    txn(q, "z0", "2026-11-10", 0.0, "Card check", provider="endute"); txn(q, "m1", "2026-11-01", -3.00, "Old row")
+    flag(q, None, None)
+    item = q.execute("SELECT id, status, resolution, resolved_by FROM review_queue WHERE group_key = ?", (ZERO_KEY,)).fetchone()
+    assert tuple(item)[1:] == ("dismissed", "zero_amount", "rule")
+    row = dict(q.execute("SELECT actor, action, note, params FROM review_actions WHERE item_id = ?", (item[0],)).fetchone())
+    assert row["actor"] == "rule" and row["action"] == "dismiss" and row["note"] is None
+    assert json.loads(row["params"]) == {"reason": "zero_amount", "rule_id": rule["id"]}
+    got = rules.get(q, rule["id"])
+    assert got["hits"] == 1 and got["last_hit_at"]
+
+
+def test_rules_leave_alone_what_they_should(q):
+    rule = zero_rule(q)["rule"]
+    rules.update(q, rule["id"], {"enabled": False})
+    txn(q, "z0", "2026-11-10", 0.0, "Card check", provider="endute"); txn(q, "m1", "2026-11-01", -3.00, "Old row")
+    flag(q, None, None)
+    assert q.execute("SELECT status FROM review_queue WHERE group_key = ?", (ZERO_KEY,)).fetchone()[0] == "open"     # disabled
+    assert rules.get(q, rule["id"])["hits"] == 0
+    # a money cap: a 7.00 missing-in-api item is left to the owner by a rule capped at 5
+    key = q.execute("SELECT group_key FROM review_queue WHERE json_extract(payload, '$.type') = 'missing_in_api'").fetchone()[0]
+    capped = rules.create(q, {"group_key": key, "action": "snooze", "params": {"until": "7d"}, "max_severity": 1})["rule"]
+    item = of_type(q, "missing_in_api")
+    assert rules.apply_rules(q, item) is None
+    rules.update(q, capped["id"], {"max_severity": 500})
+    assert rules.apply_rules(q, item) == capped["id"]
+    assert q.execute("SELECT snoozed_until FROM review_queue WHERE id = ?", (item,)).fetchone()[0]
+
+
+def test_merchant_condition_and_apply_now_and_preview(q):
+    zero_group(q)
+    ids = [r[0] for r in q.execute("SELECT id FROM review_queue WHERE group_key = ? ORDER BY id", (ZERO_KEY,)).fetchall()]
+    spec = {"group_key": ZERO_KEY, "action": "dismiss", "params": {"reason": "zero_amount"}}
+    assert rules.preview(q, spec)["would_cover"] == 3
+    assert rules.preview(q, {**spec, "merchant": "Nobody"})["would_cover"] == 0
+    assert rules.preview(q, {**spec, "merchant": "card check"})["would_cover"] == 3                    # case-insensitive
+    made = rules.create(q, {**spec, "apply_now": False})
+    assert made["applied"] == 0 and q.execute("SELECT count(*) FROM review_queue WHERE status = 'open' AND group_key = ?", (ZERO_KEY,)).fetchone()[0] == 3
+    assert rules.sweep(q, made["rule"]["id"]) == 3
+    assert {r[0] for r in q.execute("SELECT resolved_by FROM review_queue WHERE id IN (?, ?, ?)", ids).fetchall()} == {"rule"}
+    assert rules.get(q, made["rule"]["id"])["hits"] == 3
+
+
+def test_offer_after_three_decisions_by_hand_only(q):
+    ids = zero_group(q, 4)
+    for i in ids[:2]:
+        service.perform(q, i, "dismiss", {"reason": "zero_amount"})
+        assert rules.offer(q, i) is None                                      # fewer than three
+    service.perform(q, ids[2], "dismiss", {"reason": "other"})                # a different reason does not count
+    assert rules.offer(q, ids[2]) is None
+    service.perform(q, ids[3], "dismiss", {"reason": "zero_amount"})
+    o = rules.offer(q, ids[3])
+    assert o["similar"] == 3 and o["action"] == "dismiss" and o["params"] == {"reason": "zero_amount"}
+    assert o["group_key"] == ZERO_KEY and o["would_cover"] == 0 and o["max_severity"] == 50.0 and "zero amount" in o["description"]
+    assert o["merchant"] == "card check"                                       # every one of them had the same merchant
+    zero_rule(q)                                                               # once a rule exists, nothing more is offered
+    assert rules.offer(q, ids[3]) is None
+    service.perform(q, of_type(q, "missing_in_api"), "ask_later")
+    assert rules.offer(q, of_type(q, "missing_in_api")) is None                # ask_later is never offered as a rule
+
+
+def test_undone_and_rule_made_decisions_do_not_count_toward_an_offer(q):
+    ids = zero_group(q, 4)
+    done = [service.perform(q, i, "dismiss", {"reason": "zero_amount"})["action_id"] for i in ids[:3]]
+    assert rules.offer(q, ids[2]) is not None
+    service.undo(q, done[0])
+    assert rules.offer(q, ids[2]) is None                                      # now only two stand
+    out = bulk.apply(q, [ids[0], ids[3]], "dismiss")                          # bulk decisions count as hand decisions
+    assert rules.offer(q, out["done"][0]["id"])["similar"] == 4
+
+
+def test_auto_handled_log_digest_and_undoing_a_rules_work(q):
+    rule = zero_rule(q, name="Zero amounts")["rule"]
+    txn(q, "z0", "2026-11-10", 0.0, "Card check", provider="endute"); txn(q, "z1", "2026-11-11", 0.0, "Card check", provider="endute")
+    txn(q, "m1", "2026-11-01", -3.00, "Old row")
+    flag(q, None, None)
+    log = rules.auto_handled(q, 7)
+    assert log["total"] == 2 and all(i["source"] == "rule" and i["rule_name"] == "Zero amounts" and i["undoable"] for i in log["items"])
+    d = rules.digest(q, 7)
+    assert d["total"] == 2 and d["by_rule"] == {"Zero amounts": 2} and "2 × Zero amounts" in d["body"]
+    first = log["items"][0]
+    res = service.undo(q, first["action_id"])
+    assert res["item"]["status"] == "open" and res["item"]["resolved_by"] is None
+    after = rules.auto_handled(q, 7)
+    assert [i["undone"] for i in after["items"] if i["action_id"] == first["action_id"]] == [True]
+    assert rules.digest(q, 7)["total"] == 1
+    assert rules.get(q, rule["id"])["hits"] == 2                               # the hit counter is a count of times it ran

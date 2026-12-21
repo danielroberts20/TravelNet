@@ -29,6 +29,7 @@ from fastapi.testclient import TestClient
 from auth import require_upload_token
 from conftest import app
 from database.review.actions import ReviewActionsTable
+from database.review.rules import ReviewRulesTable
 from database.review.queue import ReviewQueueTable
 from database.transaction.aliases import TransactionAliasesTable
 from database.transaction.feedback import CategoryFeedbackTable
@@ -38,6 +39,7 @@ from database.transaction.similarity import (
 )
 
 GET_CONN_PATHS = [
+    "database.review.rules.get_conn",
     "database.review.queue.get_conn",
     "database.transaction.aliases.get_conn",
     "database.transaction.feedback.get_conn",
@@ -67,6 +69,7 @@ def env(db):
         queue = ReviewQueueTable()
         queue.init()
         ReviewActionsTable().init()
+        ReviewRulesTable().init()
         aliases = TransactionAliasesTable()
         aliases.init()
         with patch("database.transaction.aliases.review_queue", queue):
@@ -351,3 +354,24 @@ def test_review_bulk_routes(client, env):
     undo = client.post(f"/upload/review-queue/bulk/{done.json()['batch_id']}/undo")
     assert undo.json()["undone"] == 2
     assert client.post("/upload/review-queue/bulk/nope/undo").status_code == 404
+
+
+def test_review_rule_routes(client, env):
+    assert client.get("/upload/review-queue/rules").json() == {"rules": []}
+    bad = {"group_key": "missing_in_manual|revolut|zero_amount|-", "action": "edit"}
+    assert client.post("/upload/review-queue/rules/preview", json=bad).status_code == 400            # never edit
+    assert client.post("/upload/review-queue/rules", json={**bad, "action": "dismiss"}).status_code == 400   # reason needed
+    good = {**bad, "action": "dismiss", "params": {"reason": "zero_amount"}}
+    assert client.post("/upload/review-queue/rules/preview", json=good).json()["would_cover"] == 0
+    made = client.post("/upload/review-queue/rules", json=good)
+    assert made.status_code == 200 and made.json()["rule"]["enabled"] is True and made.json()["rule"]["condition"]["max_severity"] == 50.0
+    rid = made.json()["rule"]["id"]
+    assert client.post("/upload/review-queue/rules", json=good).status_code == 400                    # same pattern twice
+    off = client.post(f"/upload/review-queue/rules/{rid}", json={"enabled": False})
+    assert off.json()["enabled"] is False
+    assert client.post(f"/upload/review-queue/rules/{rid}", json={"clear_cap": True}).json()["condition"]["max_severity"] is None
+    assert client.post("/upload/review-queue/rules/999", json={"enabled": True}).status_code == 404
+    assert client.get("/upload/review-queue/auto-handled").json()["total"] == 0
+    item = env.queue.add("finance", "k1", "1", "t")
+    done = client.post(f"/upload/review-queue/{item}/action", json={"action": "ask_later"})
+    assert done.status_code == 200 and done.json()["rule_offer"] is None

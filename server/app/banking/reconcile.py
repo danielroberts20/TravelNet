@@ -274,9 +274,10 @@ def raise_flags(result: Result, conn=None) -> int:
 
 def _explain_new(conn, item_id: int) -> None:
     """Give a freshly raised item its explanation and suggestion. A failure here never fails the reconcile run."""
-    from database.review import service
+    from database.review import rules, service
     try:
         service.annotate(conn, item_id)
+        rules.apply_rules(conn, item_id)       # an opt-in rule the owner made may handle it (audit row, actor "rule")
     except Exception:
         import logging
         logging.getLogger(__name__).exception("could not explain review item %s", item_id)

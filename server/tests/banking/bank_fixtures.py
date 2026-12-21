@@ -73,4 +73,7 @@ def queue_tables(db) -> None:
     for name, decl in queue_module._ADDED_COLUMNS:
         db.execute(f"ALTER TABLE review_queue ADD COLUMN {name} {decl}")
     db.execute(actions_module._DDL)
+    from database.review import rules as rules_module
+
+    db.execute(rules_module._DDL)
     db.commit()
