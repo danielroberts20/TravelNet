@@ -39,6 +39,7 @@ from database.transaction.feedback import table as category_feedback_table
 from database.transaction.aliases import table as transaction_aliases_table
 from database.review.queue import table as review_queue_table
 from database.review.actions import table as review_actions_table
+from database.review.rules import table as review_rules_table
 from database.banking.accounts import table as bank_accounts_table
 from database.banking.staging import table as transactions_staging_table
 from database.transaction.manual import table as transactions_manual_table
@@ -92,6 +93,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     transaction_aliases_table,    # friendly names and known places for transactions (side tables, no FKs)
     review_queue_table,           # shared by the Finance, Location and Health hubs
     review_actions_table,         # audit log of every decision on a review item (with before and after values)
+    review_rules_table,           # opt-in rules: always dismiss / accept / snooze items with this exact pattern
     bank_accounts_table,          # before transactions_staging (FK)
     transactions_staging_table,
     transactions_manual_table,    # manual rows a live bank account now owns, kept for reconciliation

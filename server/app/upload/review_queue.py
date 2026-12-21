@@ -26,6 +26,15 @@ Phase 3 adds groups and bulk apply (accept_api, accept_statement, dismiss, snooz
     POST /bulk/apply   body {item_ids, action, params, note}  apply it to each under one batch id
     POST /bulk/{batch_id}/undo                         undo every live action of a batch, newest first
 
+Phase 4 adds opt-in rules (a rule is only made when the owner presses Create) and the Auto-handled log:
+
+    GET  /rules                                        every rule, with its plain-words description, hits and state
+    POST /rules/preview body {group_key, action, params, merchant, max_severity}   how many open items it would cover
+    POST /rules        body {... , name, apply_now}    create one (actions: dismiss, accept_api, accept_statement, snooze)
+    POST /rules/{id}   body {enabled?, name?, max_severity?}   switch it on or off, rename it, change its money cap
+    GET  /auto-handled?days=7                          what rules and the reconcile run closed without a person
+    POST /{id}/action and /bulk/apply return a rule_offer when the same decision has now been made three times by hand
+
 Items are raised by finders (flows and routes) through ``database.review.queue``, never through these routes.
 """
 
@@ -33,7 +42,7 @@ import logging
 
 from auth import require_upload_token
 from database.connection import backup_db, get_conn
-from database.review import bulk, health_scan, location_scan, service
+from database.review import bulk, health_scan, location_scan, rules, service
 from database.review.registry import Conflict
 from database.review.queue import DOMAINS, STATUS_DISMISSED, STATUS_RESOLVED, table as queue
 from fastapi import APIRouter, Depends, HTTPException, Query  # type: ignore
@@ -54,6 +63,23 @@ class BulkRequest(BaseModel):
     action: str
     params: dict | None = None
     note: str | None = None
+
+
+class RuleRequest(BaseModel):
+    group_key: str
+    action: str
+    params: dict | None = None
+    merchant: str | None = None
+    max_severity: float | None = rules.DEFAULT_MAX_SEVERITY
+    name: str | None = None
+    apply_now: bool = False
+
+
+class RuleUpdate(BaseModel):
+    enabled: bool | None = None
+    name: str | None = None
+    max_severity: float | None = None
+    clear_cap: bool = False
 
 
 class ActionRequest(BaseModel):
@@ -138,6 +164,49 @@ def reopen(item_id: int):
     return item
 
 
+def _offer(item_id: int):
+    """The "Always do this?" offer after a decision by hand, or None. Never fails the action it follows."""
+    try:
+        with get_conn() as conn:
+            return rules.offer(conn, item_id)
+    except Exception:
+        logger.exception("could not build a rule offer for review item %s", item_id)
+        return None
+
+
+@router.get("/rules", dependencies=[Depends(require_upload_token)])
+def rules_list():
+    return {"rules": _run(lambda conn: rules.list_rules(conn))}
+
+
+@router.post("/rules/preview", dependencies=[Depends(require_upload_token)])
+def rules_preview(body: RuleRequest):
+    """How many open items the rule would cover right now. Changes nothing."""
+    return _run(rules.preview, body.model_dump())
+
+
+@router.post("/rules", dependencies=[Depends(require_upload_token)])
+def rules_create(body: RuleRequest):
+    """Make a rule. Only called when the owner presses Create; ``apply_now`` also handles the items open now."""
+    out = _run(rules.create, body.model_dump())
+    logger.info("Review rule %s created (%d open items handled now)", out["rule"]["id"], out["applied"])
+    return out
+
+
+@router.post("/rules/{rule_id}", dependencies=[Depends(require_upload_token)])
+def rules_update(rule_id: int, body: RuleUpdate):
+    changes = {k: v for k, v in body.model_dump().items() if v is not None and k != "clear_cap"}
+    if body.clear_cap:
+        changes["max_severity"] = None
+    return _run(rules.update, rule_id, changes)
+
+
+@router.get("/auto-handled", dependencies=[Depends(require_upload_token)])
+def auto_handled(days: int = Query(7, ge=1, le=365), limit: int = Query(200, ge=1, le=1000)):
+    """Items a rule or the reconcile run closed without a person, newest first (rule ones can be undone)."""
+    return _run(rules.auto_handled, days, limit)
+
+
 @router.get("/groups", dependencies=[Depends(require_upload_token)])
 def item_groups(domain: str = "finance"):
     """Open, unsnoozed items that share a pattern and a suggested action, biggest money first."""
@@ -156,6 +225,7 @@ def bulk_preview(body: BulkRequest):
 def bulk_apply(body: BulkRequest):
     """Apply one action to each item (never ``edit``). A row that fails is reported; the rest still go through."""
     out = _run(bulk.apply, body.item_ids, body.action, body.params, body.note)
+    out["rule_offer"] = _offer(out["done"][0]["id"]) if out["done"] else None
     logger.info("Review bulk %s: %s on %d items (%d failed)", out["batch_id"], body.action, len(out["done"]), len(out["failed"]))
     return out
 
@@ -177,6 +247,7 @@ def item_detail(item_id: int):
 def item_action(item_id: int, body: ActionRequest):
     """Run one action. ``edit`` writes to a ledger row, so it takes a database snapshot first."""
     out = _run(service.perform, item_id, body.action, body.params, body.note, "manual", lambda: backup_db(prefix="review_edit"))
+    out["rule_offer"] = _offer(item_id)
     logger.info("Review item %s: action %s (action id %s)", item_id, body.action, out["action_id"])
     return out
 

@@ -82,6 +82,7 @@ SCHEDULE_CONFIGS = {
     "daily-brief":                      ("20 8 * * *",              "Daily: send yesterday's facts to Trevor for the Overview brief (skipped while the Trevor insights switch or the brief toggle is off)"),
     "anomaly-explainer":                ("25 8 * * *",              "Daily: ask Trevor to explain recent unexplained ML anomalies (skipped while the switch or the anomaly toggle is off; nothing to do while ml_anomalies is empty)"),
     "triage-failures":                  ("*/30 * * * *",            "Every 30 minutes: ask Trevor for a short note on flow runs that failed in the last 24 hours (skipped while the switch or the triage toggle is off)"),
+    "review-digest":                    ("0 8 * * 0",               "Sundays: one push summarising the items review rules handled in the last seven days (nothing sent when there were none)"),
     "weekly-spend-story":               ("30 8 * * 1",              "Mondays: send the latest week of spending (vs the four before, unusual days, month pace) to Trevor for the Finance overview story (skipped while the switch or the finance toggle is off)"),
 
     # Watchdog
