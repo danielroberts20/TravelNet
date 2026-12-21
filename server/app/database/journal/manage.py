@@ -241,7 +241,8 @@ def day_detail(conn, day: str) -> dict:
         FROM flights WHERE departed_at < ? AND arrived_at >= ? ORDER BY departed_at""", (hi, lo))]
 
     entry_rows = conn.execute("""
-        SELECT id, provenance, source, lag_days, local_date, covers_start, covers_end, text, mood_self, rating, energy, tags
+        SELECT id, provenance, source, lag_days, local_date, covers_start, covers_end, text, mood_self, rating, energy, tags,
+               trevor_visible
         FROM journal_entries
         WHERE provenance IN ('contemporaneous', 'retro')
           AND COALESCE(covers_start, local_date) <= ? AND COALESCE(covers_end, local_date) >= ?
@@ -277,7 +278,7 @@ def list_entries(conn, q: Optional[str] = None, provenance: Optional[str] = None
     total = conn.execute(f"SELECT COUNT(*) FROM journal_entries {clause}", args).fetchone()[0]
     rows = conn.execute(f"""
         SELECT id, ts_utc, local_date, covers_start, covers_end, source, provenance, lag_days, text,
-               rating, energy, tags, mood_self, valence_self, place_id, created_at
+               rating, energy, tags, mood_self, valence_self, place_id, created_at, trevor_visible
         FROM journal_entries {clause} ORDER BY COALESCE(covers_end, local_date) DESC, ts_utc DESC
         LIMIT ? OFFSET ?""", [*args, limit, max(0, offset)]).fetchall()
     locked = locks.locked_days(conn)
@@ -286,6 +287,13 @@ def list_entries(conn, q: Optional[str] = None, provenance: Optional[str] = None
 
 def get_entry(conn, entry_id: str):
     return conn.execute("SELECT * FROM journal_entries WHERE id = ?", (entry_id,)).fetchone()
+
+
+def set_trevor_visible(conn, entry_id: str, visible: bool) -> bool:
+    """Switch whether Trevor may read an entry (its text, and its place in the search index). Returns False if not found.
+    Not an edit of the entry, so it works on locked days too."""
+    cur = conn.execute("UPDATE journal_entries SET trevor_visible = ? WHERE id = ?", (1 if visible else 0, entry_id))
+    return cur.rowcount > 0
 
 
 def update_entry(conn, entry_id: str, fields: dict) -> bool:

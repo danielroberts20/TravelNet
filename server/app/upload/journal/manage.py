@@ -153,6 +153,21 @@ def patch_entry(entry_id: str, body: EntryUpdate, background_tasks: BackgroundTa
     return {"status": "success", "id": entry_id}
 
 
+class TrevorVisibility(BaseModel):
+    visible: bool
+
+
+@router.put("/entries/{entry_id}/trevor")
+def set_entry_trevor(entry_id: str, body: TrevorVisibility, background_tasks: BackgroundTasks):
+    """Hide an entry from Trevor (or show it again). Hidden entries are absent from Trevor's SQL view `journal_visible`,
+    from its search index and from the day briefs. Works on locked days: it changes who can read, not the entry."""
+    with get_conn() as conn:
+        if not manage.set_trevor_visible(conn, entry_id, body.visible):
+            raise HTTPException(status_code=404, detail="Entry not found")
+    background_tasks.add_task(push_entry_ids, [entry_id])     # adds it to Trevor's index, or drops it
+    return {"status": "success", "id": entry_id, "trevor_visible": body.visible}
+
+
 def _after_delete(days: list[str]) -> None:
     from scheduled_tasks.daily_summary.journal import refresh_journal_days
     try:

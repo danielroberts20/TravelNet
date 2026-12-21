@@ -25,6 +25,9 @@ from database.connection import get_conn
 
 PROVENANCES = ("contemporaneous", "retro", "drafted_from_telemetry")
 SOURCES = ("quick", "full", "import", "retro", "drafted")
+TREVOR_VIEW_COLUMNS = ("id, ts_utc, local_date, tz, utc_offset, covers_start, covers_end, lag_days, source, provenance, "
+                       "text, rating, energy, tags, mood_self, valence_self, latitude, longitude, place_id, "
+                       "enrichment_json, created_at")
 
 
 @dataclass
@@ -82,9 +85,19 @@ class JournalTable(BaseTable[JournalEntryRecord]):
                     enrichment_json TEXT,
                     import_key      TEXT UNIQUE,
                     created_at      TEXT NOT NULL
-                        DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+                        DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+                    trevor_visible  INTEGER NOT NULL DEFAULT 1 CHECK (trevor_visible IN (0, 1))
                 );
             """)
+            # Older databases: add the switch (instant in SQLite). Visible by default (owner decision 2026-12-18).
+            if "trevor_visible" not in {r[1] for r in conn.execute("PRAGMA table_info(journal_entries)")}:
+                conn.execute("ALTER TABLE journal_entries ADD COLUMN "
+                             "trevor_visible INTEGER NOT NULL DEFAULT 1 CHECK (trevor_visible IN (0, 1))")
+            # The single door for Trevor's SQL tool: entries the owner switched "hide from Trevor" off are absent, and the
+            # import key and the switch itself are not exposed. Trevor's guard reads journal_entries ONLY through this view.
+            conn.execute("DROP VIEW IF EXISTS journal_visible")
+            conn.execute(f"CREATE VIEW journal_visible AS SELECT {TREVOR_VIEW_COLUMNS} "
+                         "FROM journal_entries WHERE trevor_visible = 1")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_journal_ts ON journal_entries(ts_utc);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_journal_local_date ON journal_entries(local_date);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_journal_covers ON journal_entries(covers_start, covers_end);")

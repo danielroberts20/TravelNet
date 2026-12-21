@@ -57,15 +57,16 @@ def build_trevor_entry(conn, row) -> dict:
     }
 
 
-def push_to_trevor(entries: list[dict], reconcile: bool = False) -> bool:
-    """POST entries to Trevor. With reconcile=True the list is the complete set."""
+def push_to_trevor(entries: list[dict], reconcile: bool = False, delete_ids: Optional[list[str]] = None) -> bool:
+    """POST entries to Trevor. With reconcile=True the list is the complete set. `delete_ids` drops those
+    documents from Trevor's index (an entry the owner hid from Trevor)."""
     if reconcile and not entries:
         logger.warning("Journal reconcile skipped: refusing to send an empty full set")
         return False
     try:
         resp = httpx.post(
             f"{settings.trevor_url}/ingest/entries",
-            json={"entries": entries, "reconcile": reconcile},
+            json={"entries": entries, "reconcile": reconcile, **({"delete_ids": list(delete_ids)} if delete_ids else {})},
             headers={"x-api-key": settings.trevor_api_key},
             timeout=120,
         )
@@ -86,14 +87,22 @@ def push_entry_ids(ids: Iterable[str]) -> bool:
         return True
     with get_conn(read_only=True) as conn:
         marks = ",".join("?" for _ in ids)
-        rows = conn.execute(f"SELECT * FROM journal_entries WHERE id IN ({marks})", ids).fetchall()
+        rows = conn.execute(f"SELECT * FROM journal_entries WHERE id IN ({marks}) AND trevor_visible = 1",
+                            ids).fetchall()
         entries = [build_trevor_entry(conn, r) for r in rows]
-    return push_to_trevor(entries)
+        hidden = [r[0] for r in conn.execute(
+            f"SELECT id FROM journal_entries WHERE id IN ({marks}) AND trevor_visible = 0", ids)]
+    return push_to_trevor(entries, delete_ids=hidden)
+
+
+def set_trevor_visible_and_sync(entry_id: str, visible: bool) -> bool:
+    """Background task after the switch changes: add the entry to Trevor's index, or drop it from it."""
+    return push_entry_ids([entry_id])
 
 
 def reconcile_all() -> Optional[int]:
-    """Send every entry as the full set. Returns the number sent, or None on failure."""
+    """Send every entry Trevor may read as the full set. Returns the number sent, or None on failure."""
     with get_conn(read_only=True) as conn:
-        rows = conn.execute("SELECT * FROM journal_entries ORDER BY ts_utc").fetchall()
+        rows = conn.execute("SELECT * FROM journal_entries WHERE trevor_visible = 1 ORDER BY ts_utc").fetchall()
         entries = [build_trevor_entry(conn, r) for r in rows]
     return len(entries) if push_to_trevor(entries, reconcile=True) else None

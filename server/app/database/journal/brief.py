@@ -129,7 +129,7 @@ def past_mentions(conn, labels: dict[int, str], before: str) -> dict[int, list[d
             continue
         rows = conn.execute(
             "SELECT COALESCE(covers_start, local_date) AS d, text FROM journal_entries "
-            "WHERE provenance IN ('contemporaneous','retro') AND COALESCE(covers_start, local_date) < ? "
+            "WHERE provenance IN ('contemporaneous','retro') AND trevor_visible = 1 AND COALESCE(covers_start, local_date) < ? "
             "AND text LIKE ? ESCAPE '\\' ORDER BY d DESC LIMIT 2",
             (before, "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")).fetchall()
         out[kid] = [{"date": r["d"], "snippet": " ".join(r["text"].split())[:170]} for r in rows]
