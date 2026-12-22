@@ -209,3 +209,34 @@ def test_a_conversion_differing_by_its_fee_matches():
     man = [row("c2", "2026-08-01", -336.0, desc="Converted 336.00 AUD to 190.00 GBP", cur="AUD", source="137103780_AUD")]
     r = reconcile(api, man)
     assert r.matched == 1 and r.flags == []
+
+
+def transfer(i, day, amount, desc, payer=None):
+    r = row(i, day, amount, desc)
+    if payer:
+        r["raw"] = json.dumps({"counterparty": payer})
+    return r
+
+
+def test_the_same_amount_from_a_different_person_is_not_a_pair():
+    c = counts([transfer("a", "2026-11-03", 30.0, "From Robin H", "ROBIN HALE")],
+               [transfer("m", "2026-11-01", 30.0, "Transfer from SAM PRIOR")])
+    assert c["date_mismatch"] == 0 and c["missing_in_manual"] == 1 and c["missing_in_api"] == 1
+
+
+def test_equal_shares_pair_by_name_not_by_the_closest_date():
+    api = [transfer("a1", "2026-11-02", 30.0, "From Robin H", "ROBIN HALE"),
+           transfer("a2", "2026-11-03", 30.0, "From Sam P", "SAM PRIOR")]
+    man = [transfer("m1", "2026-11-01", 30.0, "Transfer from ROBIN JAMES HALE"),
+           transfer("m2", "2026-11-02", 30.0, "Transfer from MR SAM PRIOR")]
+    r = reconcile(api, man)
+    assert r.matched == 2 and r.flags == []
+
+
+def test_names_agree_across_initials_accents_and_suffixes():
+    for api_desc, man_desc in (("From Ana  L", "Transfer from ANA MARIA LOPEZ"),
+                               ("Payment from Zoë Hale", "Transfer from MISS ZOE HALE"),
+                               ("Sent money to Sam Prior (fee: 0.10 GBP)", "To Sam Prior"),
+                               ("Received money from HALE R with reference X1", "Received money from Robin Hale")):
+        c = counts([transfer("a", "2026-11-01", 5.0, api_desc)], [transfer("m", "2026-11-01", 5.0, man_desc)])
+        assert c["matched"] == 1, api_desc
