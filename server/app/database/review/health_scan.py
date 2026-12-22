@@ -94,7 +94,19 @@ def scan_sleep_overlaps(conn, now: datetime | None = None, days: int = SLEEP_DAY
             conn=conn,
         )
         raised += item is not None
+        if item is not None:
+            _explain(conn, item)
     return {"raised": raised}
+
+
+def _explain(conn, item_id: int) -> None:
+    """Give a newly raised sleep-overlap item its explanation now, so it shows in the list without a backfill. A failure
+    here never fails the scan: the item is simply explained the first time it is opened."""
+    try:
+        from database.review import service
+        service.annotate(conn, item_id)
+    except Exception:
+        logger.warning("Could not explain review item %s", item_id, exc_info=True)
 
 
 def scan(conn=None) -> dict:
