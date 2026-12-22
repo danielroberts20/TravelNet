@@ -16,7 +16,8 @@ Rules (the note's `bank` must equal the transaction's bank, case-insensitively):
   - An unparsed note (a notification format the parser does not know) pairs only if exactly one spend by that bank falls
     within two hours of it.
   - Both `transactions` and, until a bank is cut over to its API, `transactions_staging` are searched (`transactions` first).
-  - A transaction takes one note. A note older than SPEND_NOTE_EXPIRE_DAYS with no match is 'expired' (kept).
+  - A transaction takes one note. A note older than SPEND_NOTE_EXPIRE_DAYS with no match is 'expired' (kept), but only once that bank's feed has
+    moved past the note's window: a bank whose rows stop earlier (a monthly statement not uploaded yet) keeps its notes waiting.
 The pairing is recorded on the note (matched_tx_*); transactions and their annotations are not changed.
 """
 from __future__ import annotations
@@ -117,6 +118,18 @@ def _primary(group, note):
     return next((r for r in group if r["currency"] == note["currency"]), group[0])
 
 
+def _feed_edge(conn, tables: list[str], bank: str) -> Optional[datetime]:
+    """The newest transaction timestamp we have for `bank` in any searched table, or None. A note can only be called
+    unmatched once the feed has moved past it: a CommBank statement arrives a month later, so its notes must wait."""
+    edge = None
+    for t in tables:
+        row = conn.execute(f"SELECT MAX(timestamp) FROM {t} WHERE lower(bank) = ?", (bank,)).fetchone()
+        if row and row[0]:
+            ts = _utc(row[0])
+            edge = ts if edge is None or ts > edge else edge
+    return edge
+
+
 def _set_matched(conn, note_id: str, row, method: str, now: str, table: str) -> None:
     conn.execute("UPDATE spend_notes SET status='matched', matched_tx_id=?, matched_tx_source=?, matched_tx_currency=?, "
                  "match_method=?, matched_at=?, matched_table=? WHERE id=?",
@@ -171,7 +184,8 @@ def match_pending(conn, now: Optional[datetime] = None) -> dict:
                               "candidates": [{"id": g[0]["id"], "source": g[0]["source"], "currency": g[0]["currency"],
                                               "timestamp": g[0]["timestamp"]} for g in groups]}, conn=conn)
             out["ambiguous"] += 1
-        elif noted < expire:
+        elif noted < expire and (edge := _feed_edge(conn, tables, note["bank"])) is not None and \
+                edge > noted + timedelta(hours=hours + DATE_ONLY_EXTRA_HOURS):
             conn.execute("UPDATE spend_notes SET status='expired' WHERE id=?", (note["id"],))
             out["expired"] += 1
         else:

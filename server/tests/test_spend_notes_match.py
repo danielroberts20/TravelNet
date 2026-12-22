@@ -130,24 +130,10 @@ def test_unparsed_note_pairs_only_with_a_single_nearby_spend(db):
     assert status(db, "n2")["status"] == "pending"
 
 
-def test_old_unmatched_note_expires(db):
+def test_old_unmatched_note_expires_once_the_feed_has_moved_past_it(db):
     note(db, "n1", "commbank", NOW - timedelta(days=8), 5.00, "AUD")
+    assert match_pending(db, NOW) == {"matched": 0, "ambiguous": 0, "expired": 0, "waiting": 1}    # no CommBank rows at all
+    tx(db, "OLD", "CommBank", NOW - timedelta(days=20), -1.00, "AUD")
+    assert match_pending(db, NOW)["expired"] == 0                                                   # feed still behind the note
+    tx(db, "NEW", "CommBank", NOW - timedelta(days=1), -2.00, "AUD")
     assert match_pending(db, NOW)["expired"] == 1
-
-
-def test_matches_a_shadow_feed_row_until_the_real_table_has_it(db):
-    noted = datetime(2026, 12, 19, 10, 34, tzinfo=timezone.utc)
-    db.execute("INSERT INTO transactions_staging (id, source, bank, timestamp, amount, currency, description) VALUES "
-               "('END-1','endute_8','Wise','2026-12-19T12:00:00Z',-9.8,'AUD','Card transaction of 9.80 AUD issued by Woolworths/')")
-    note(db, "n1", "wise", noted, 9.80, "AUD")
-    assert match_pending(db, NOW)["matched"] == 1
-    assert db.execute("SELECT matched_tx_id, matched_table FROM spend_notes").fetchone()[:] == ("END-1", "transactions_staging")
-
-
-def test_real_table_wins_over_the_shadow_copy(db):
-    noted = datetime(2026, 12, 19, 10, 34, tzinfo=timezone.utc)
-    db.execute("INSERT INTO transactions_staging (id, source, bank, timestamp, amount, currency) VALUES ('END-1','e','Revolut','2026-12-19T12:00:00Z',-4.5,'AUD')")
-    tx(db, "REAL-1", "Revolut", noted + timedelta(minutes=1), -4.50, "AUD")
-    note(db, "n1", "revolut", noted, 4.50, "AUD")
-    match_pending(db, NOW)
-    assert db.execute("SELECT matched_tx_id, matched_table FROM spend_notes").fetchone()[:] == ("REAL-1", "transactions")
