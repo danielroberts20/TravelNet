@@ -15,6 +15,7 @@ from collections import Counter
 from database.transaction.similarity import (
     DISTANT, NAME_THRESHOLD, SAME, UNIQUE, amount_relation, key_score, merchant_key, merchant_text,
 )
+from database.transaction.visits import mark_visits, representatives
 
 
 def tx_key(row) -> str:
@@ -37,7 +38,7 @@ def load_candidates(conn) -> list[dict]:
         d = dict(r)
         d["key"] = merchant_key(merchant_text(d))
         out.append(d)
-    return out
+    return mark_visits(out)
 
 
 def lookalikes(candidates: list[dict], anchor: dict, *, threshold: float = NAME_THRESHOLD) -> dict:
@@ -45,22 +46,31 @@ def lookalikes(candidates: list[dict], anchor: dict, *, threshold: float = NAME_
 
     Returns ``{"same": [...], "distant": [...], "unique": [...]}``; each row carries its ``score``. ``anchor`` is a dict
     with id, source, currency, amount and a merchant/payee/description. The anchor itself is never in the result.
+
+    Amounts are compared per visit (see ``visits``): a payment and its tip are one entry, at their total.
     """
     akey = merchant_key(merchant_text(anchor))
     me = (anchor.get("id"), anchor.get("source"), anchor.get("currency"))
     out = {SAME: [], DISTANT: [], UNIQUE: []}
     if not akey:
         return out
+    mine = next((c for c in candidates if (c["id"], c["source"], c["currency"]) == me), None)
+    amount = mine["visit_amount"] if mine else anchor["amount"]
+    currency = mine["visit_currency"] if mine else anchor["currency"]
+    others = representatives(
+        c for c in candidates
+        if (c["id"], c["source"], c["currency"]) != me and not (mine and c["visit"] == mine["visit"])
+    )
     memo: dict[str, float] = {}
-    for c in candidates:
-        if (c["id"], c["source"], c["currency"]) == me or c["currency"] != anchor["currency"]:
+    for c in others:
+        if c["visit_currency"] != currency:
             continue
         score = memo.get(c["key"])
         if score is None:
             score = memo[c["key"]] = key_score(akey, c["key"])
         if score < threshold:
             continue
-        out[amount_relation(c["amount"], anchor["amount"])].append({**c, "score": round(score, 3)})
+        out[amount_relation(c["visit_amount"], amount)].append({**c, "score": round(score, 3)})
     for rows in out.values():
         rows.sort(key=lambda r: (-r["score"], r["timestamp"]), reverse=False)
     return out
