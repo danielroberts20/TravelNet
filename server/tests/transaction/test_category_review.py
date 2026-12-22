@@ -166,7 +166,7 @@ def test_known_merchants_leaves_out_a_merchant_with_two_answers(tbl, db):
     add_tx(db, "a", merchant="Corner Shop", category="Shopping", sub_category="General Retail", confidence=0.5)
     add_tx(db, "b", merchant="corner  shop", category="Shopping", sub_category="General Retail", confidence=0.5)
     tbl.record_review("a", "wise_usd", "USD", "Groceries", "Supermarket")
-    tbl.record_review("b", "wise_usd", "USD", "Food & Dining", "Takeaway / Delivery")
+    tbl.record_review("b", "wise_usd", "USD", "Food & Dining", "Delivery")
     assert ("corner shop", -1) not in tbl.known_merchants()
 
 
@@ -208,7 +208,7 @@ def test_stats_count_agreement_and_what_is_waiting(tbl, db):
     add_tx(db, "b", category="Shopping", sub_category="General Retail", confidence=0.6)
     add_tx(db, "c", category="Groceries", sub_category="Supermarket", confidence=0.9)
     tbl.record_review("a", "wise_usd", "USD", "Groceries", "Supermarket")
-    tbl.record_review("b", "wise_usd", "USD", "Food & Dining", "Takeaway / Delivery")
+    tbl.record_review("b", "wise_usd", "USD", "Food & Dining", "Delivery")
     s = tbl.stats()
     assert (s["reviewed"], s["confirmed"], s["corrected"], s["waiting"]) == (2, 1, 1, 1)
     assert s["agreement"] == 0.5
