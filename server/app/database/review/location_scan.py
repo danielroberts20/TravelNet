@@ -60,6 +60,8 @@ def scan_unnamed_places(conn) -> dict:
             conn=conn,
         )
         raised += item is not None
+        if item is not None:
+            _explain(conn, item)
 
     # Close the items for places that now have a name, were deleted or were merged away.
     cur = conn.execute(
@@ -126,7 +128,18 @@ def scan_jumps(conn, now: datetime | None = None, days: int = JUMP_DAYS) -> dict
             conn=conn,
         )
         raised += item is not None
+        if item is not None:
+            _explain(conn, item)
     return {"raised": raised}
+
+
+def _explain(conn, item_id: int) -> None:
+    """Explain a newly raised item now, so it shows in the list without a backfill. A failure never fails the scan."""
+    try:
+        from database.review import service
+        service.annotate(conn, item_id)
+    except Exception:
+        logger.warning("Could not explain review item %s", item_id, exc_info=True)
 
 
 def scan(conn=None) -> dict:
