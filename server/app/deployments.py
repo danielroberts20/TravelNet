@@ -48,6 +48,7 @@ from scheduled_tasks.check_watchdog import check_watchdog_flow
 from scheduled_tasks.poll_shelly import poll_shelly_flow
 from scheduled_tasks.check_compute_power import check_compute_power_flow
 from scheduled_tasks.check_device_events import check_device_events_flow
+from scheduled_tasks.rescan_sub_places import rescan_sub_places_flow
 from scheduled_tasks.compute_feature_correlations import compute_feature_correlations_flow
 from scheduled_tasks.build_public_explorer import build_public_explorer_flow
 from scheduled_tasks.daily_summary.compute import compute_daily_summary_flow
@@ -116,6 +117,7 @@ FLOW_REGISTRY = {
     "review-digest":               review_digest_flow,
     "push-public-stats":           push_public_stats_flow,
     "identify-location-noise":     flag_location_noise_flow,
+    "rescan-sub-places":           rescan_sub_places_flow,
     "retroactive-location-scan":   retroactive_location_scan_flow,
     "check-watchdog":              check_watchdog_flow,
     "poll-shelly":                 poll_shelly_flow,

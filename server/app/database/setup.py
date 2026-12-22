@@ -49,6 +49,7 @@ from database.location.gap_annotations.table import table as gap_annotations_tab
 from database.location.known_places.table import table as known_places_table
 from database.location.sub_places.table import table as sub_places_table
 from database.location.visit_sub_places.table import table as visit_sub_places_table
+from database.location.visit_sub_place_status.table import table as visit_sub_place_status_table
 from database.location.noise.table import table as noise_table
 from database.location.track.table import table as track_table
 from database.weather.table import table as weather_table
@@ -103,6 +104,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     known_places_table,     # known_places + place_visits (must follow places_table)
     sub_places_table,       # sub_place_types + sub_places (must follow known_places_table)
     visit_sub_places_table, # which sub-places each visit touched (must follow sub_places_table)
+    visit_sub_place_status_table,  # whether each visit's sub-place is known
     weather_table,
     weather_fetch_log,
     log_digest_table,
