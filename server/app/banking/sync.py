@@ -168,6 +168,9 @@ def sync_account(conn, provider: BankProvider, account: dict, today: date) -> Ac
                     result.written += conn.execute(TRANSACTIONS_INSERT_SQL, row).rowcount
                 else:
                     conn.execute(STAGING_INSERT_SQL, row | {"bank_account_id": account["id"]})
+                    # The key includes `source`, so a relabelled account would otherwise keep the old label's copy.
+                    conn.execute("DELETE FROM transactions_staging WHERE id = ? AND currency = ? AND source != ? "
+                                 "AND bank_account_id = ?", (row["id"], row["currency"], row["source"], account["id"]))
                     result.written += 1
             synced = next_synced_through(account, today).isoformat()
             conn.execute(

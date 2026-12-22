@@ -85,6 +85,24 @@ def _parse_timestamp(dt_str: str) -> str:
     return dt.isoformat()
 
 
+def _seen_in_another_timezone(cursor, txn: dict, file_ids: set) -> bool:
+    """Revolut writes local time and the id hashes it, so a line exported again after a timezone change gets a new id.
+    The same line keeps its amount, description, state and balance, and moves by a whole number of quarter hours."""
+    if txn["running_balance"] is None and txn["state"] != "REVERTED":
+        return False
+    others = cursor.execute(
+        "SELECT id, timestamp FROM transactions WHERE source = ? AND currency = ? AND amount = ? AND description = ? "
+        "AND running_balance IS ? AND state IS ?",
+        (txn["source"], txn["currency"], txn["amount"], txn["description"], txn["running_balance"], txn["state"]),
+    ).fetchall()
+    when = datetime.fromisoformat(txn["timestamp"])
+    for other_id, other_time in others:
+        gap = abs((datetime.fromisoformat(other_time) - when).total_seconds())
+        if other_id not in file_ids and 0 < gap <= 26 * 3600 and gap % 900 == 0:
+            return True
+    return False
+
+
 def insert(csv_text: str, source: str = "revolut"):
     """Parse and upsert all rows from a Revolut CSV export.
 
@@ -103,6 +121,7 @@ def insert(csv_text: str, source: str = "revolut"):
     rows = list(reader)
 
     logger.info(f"Inserting {len(rows)} transactions from {source}...")
+    file_ids = {_generate_id(r) for r in rows}
 
     with get_conn() as conn:
         cursor = conn.cursor()
@@ -184,6 +203,10 @@ def insert(csv_text: str, source: str = "revolut"):
                 if covered:      # the API owns this row: keep the statement's copy for the reconciliation only
                     manual.add(cursor, cleaned_txn_dict)
                     skipped += 1
+                    continue
+                if _seen_in_another_timezone(cursor, cleaned_txn_dict, file_ids):
+                    skipped += 1
+                    logger.info(f"Same line already stored under another timezone. Skipping... {tx_id} ({currency})")
                     continue
                 cursor.execute(
                     """

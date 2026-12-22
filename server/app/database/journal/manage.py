@@ -16,6 +16,7 @@ from database.journal import locks
 from database.journal.coverage import counted_days
 from database.journal.rules import rule_for
 from database.periods.accessor import list_periods
+from database.transaction.states import moved_money
 from scheduled_tasks.daily_summary.base import get_date_context
 
 CARD_COLUMNS = (
@@ -36,8 +37,8 @@ def _entry_brief(r) -> dict:
             "snippet": (r["text"] or "")[:160]}
 
 
-_SPEND_FILTER = """
-    t.is_internal = 0 AND t.is_interest = 0 AND (t.state != 'FAILED' OR t.state IS NULL)
+_SPEND_FILTER = f"""
+    t.is_internal = 0 AND t.is_interest = 0 AND {moved_money('t')}
     AND t.amount < 0 AND t.amount_gbp IS NOT NULL AND t.amount_gbp < 0
 """
 

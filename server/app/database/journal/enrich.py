@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
+from database.transaction.states import moved_money
+
 # Ignore location fixes older than this when placing an entry.
 MAX_LOCATION_AGE = timedelta(hours=6)
 _TS = "%Y-%m-%dT%H:%M:%SZ"
@@ -88,12 +90,12 @@ def steps_so_far(conn, day_start_utc: datetime, ts_utc: datetime) -> Optional[in
 
 def spend_so_far(conn, day_start_utc: datetime, ts_utc: datetime) -> Optional[float]:
     """GBP spent since local midnight (same filters as the daily summary)."""
-    row = conn.execute("""
+    row = conn.execute(f"""
         SELECT COALESCE(SUM(ABS(amount_gbp)), 0) AS spend, COUNT(*) AS n
         FROM transactions
         WHERE timestamp >= ? AND timestamp <= ?
           AND is_internal = 0 AND is_interest = 0
-          AND (state != 'FAILED' OR state IS NULL)
+          AND {moved_money()}
           AND amount_gbp IS NOT NULL AND amount_gbp < 0
     """, (_fmt(day_start_utc), _fmt(ts_utc))).fetchone()
     return round(row["spend"], 2) if row and row["n"] else None

@@ -24,6 +24,8 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
+from database.transaction.states import moved_money
+
 SCHEMA_VERSION = 1
 LAG_DAYS = 7            # a week is published only this many days after its Sunday
 MIN_DAYS = 4            # complete days of a domain a week needs before that domain's values are shown
@@ -194,7 +196,7 @@ def _categories(conn: sqlite3.Connection, spend_days: list[dict]) -> tuple[list[
         rows = conn.execute(
             "SELECT category, SUM(ABS(amount_gbp)) FROM transactions "
             "WHERE amount_gbp < 0 AND COALESCE(is_internal, 0) = 0 AND COALESCE(is_interest, 0) = 0 "
-            "AND COALESCE(state, '') != 'REVERTED' AND timestamp >= ? AND timestamp < ? GROUP BY category",
+            f"AND {moved_money()} AND timestamp >= ? AND timestamp < ? GROUP BY category",
             (d["utc_start"], d["utc_end"]),
         ).fetchall()
         for category, total in rows:
