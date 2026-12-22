@@ -206,6 +206,8 @@ LOCATION_MERGE_STITCH_GAP_MINS = editable("LOCATION_MERGE_STITCH_GAP_MINS", "Whe
 SUB_PLACE_ATTRIBUTION_MODE = editable("SUB_PLACE_ATTRIBUTION_MODE", "Attribute sub-places to a visit from GPS when the visit closes: off, shadow (log only) or live", group="Location")("shadow")
 SUB_PLACE_MIN_DWELL_MINS = editable("SUB_PLACE_MIN_DWELL_MINS", "Minutes inside a sub-place radius needed to count it as visited", group="Location")(5)
 SUB_PLACE_EXIT_TOLERANCE_MINS = editable("SUB_PLACE_EXIT_TOLERANCE_MINS", "Minutes outside a sub-place radius tolerated before a sub-place stretch ends", group="Location")(3)
+SUB_PLACE_RESCAN_MODE = editable("SUB_PLACE_RESCAN_MODE", "Nightly rescan of which sub-places each visit touched: off, shadow (report only) or live", group="Location")("shadow")
+SUB_PLACE_MAX_ACCURACY_M = editable("SUB_PLACE_MAX_ACCURACY_M", "The nightly sub-place rescan ignores GPS points less accurate than this (meters)", group="Location")(50)
 LOCATION_MINIMUM_POINTS = editable("LOCATION_MINIMUM_POINTS", "Minimum number of location points within the stay duration to consider it a valid stay", group="Location")(5)
 LOCATION_STATIONARITY_RADIUS_M = editable("LOCATION_STATIONARITY_RADIUS_M", "Distance in meters that location points must be within to be considered stationary rather than in transit", group="Location")(150)
 LOCATION_STREAK_POINT_LIMIT = editable("LOCATION_STREAK_POINT_LIMIT", "Maximum number of recent location points to scan when computing the current stationary streak", group="Location")(1000)

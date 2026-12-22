@@ -12,7 +12,9 @@ One row per stretch of time spent at a sub-place during a parent visit
            visit's own times, kept so the history still says where you were
 
 Rows are never deleted (immutability convention): removing one sets
-``removed_at``. Readers filter ``removed_at IS NULL``.
+``removed_at``. Readers filter ``removed_at IS NULL``. ``removed_reason`` is
+'rescan' when the nightly rescan dropped its own ``auto`` row, and NULL when a
+person removed it; the rescan never brings the latter back.
 """
 
 from dataclasses import dataclass
@@ -82,9 +84,12 @@ class VisitSubPlacesTable(BaseTable[VisitSubPlaceRecord]):
                     duration_mins INTEGER,
                     source        TEXT NOT NULL CHECK (source IN ('auto', 'manual', 'merge')),
                     created_at    TEXT NOT NULL,
-                    removed_at    TEXT
+                    removed_at    TEXT,
+                    removed_reason TEXT
                 );
             """)
+            if "removed_reason" not in {r[1] for r in conn.execute("PRAGMA table_info(visit_sub_places)")}:
+                conn.execute("ALTER TABLE visit_sub_places ADD COLUMN removed_reason TEXT")
             conn.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_visit_sub_places_unique
                     ON visit_sub_places(visit_id, sub_place_id, COALESCE(arrived_at, ''));
