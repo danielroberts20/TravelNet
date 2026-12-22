@@ -50,6 +50,8 @@ EXCLUDE_TABLES: set[str] = {
     "ml_daily_features",        # retention (ml/correlations/store.py)
     "ml_feature_correlations",
     "ml_baselines",             # derived: rebuilt with every correlations run
+    "derived_watch_status",     # device-events verdict and alert dedupe state (device_events/derived.py): one row per
+    "device_alert_state",       # device, overwritten in place, no time axis, never pruned
     "sqlite_sequence",
     "sqlite_stat1",
     "sqlite_stat2",
