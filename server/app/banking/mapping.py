@@ -9,6 +9,7 @@ categorise-transactions flow (with the owner's corrections) remains the only sou
 """
 
 import json
+import re
 from datetime import datetime, time, timezone
 
 from banking.models import ProviderTransaction
@@ -100,6 +101,12 @@ def timestamp_for(tx: ProviderTransaction) -> str:
     return to_iso_str(datetime.combine(tx.transaction_date, time(12, 0), tzinfo=timezone.utc))
 
 
+def source_for(account: dict, provider_name: str) -> str:
+    """transactions.source for an account: its source_label, else the bank's name, so a row says where it came from."""
+    bank = re.sub(r"[^a-z0-9]+", "_", (account.get("institution") or "").lower()).strip("_")
+    return account.get("source_label") or bank or f"{provider_name}_{account['id']}"
+
+
 def to_row(tx: ProviderTransaction, account: dict, provider_name: str, id_prefix: str, conn) -> dict:
     """A dict with every transactions column (plus none extra), ready for INSERT. `account` is a bank_accounts row."""
     ts = timestamp_for(tx)
@@ -124,7 +131,7 @@ def to_row(tx: ProviderTransaction, account: dict, provider_name: str, id_prefix
     outgoing = tx.amount < 0
     row = {
         "id": f"{id_prefix}-{tx.external_id}",
-        "source": account.get("source_label") or f"{provider_name}_{account['id']}",
+        "source": source_for(account, provider_name),
         "bank": account.get("bank") or account.get("institution") or provider_name,
         "timestamp": ts,
         "amount": tx.amount,

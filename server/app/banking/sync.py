@@ -17,12 +17,13 @@ One account's failure does not stop the others; an authentication failure stops 
 result says which accounts started failing in this run, so the flow pushes once per failure, not on every run.
 """
 
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from banking.errors import ProviderAuthError, ProviderError
-from banking.mapping import to_row
+from banking.mapping import source_for, to_row
 from banking.providers.base import BankProvider
 from database.banking.accounts import BankAccountRecord, upsert, validate_live
 from database.transaction.table import _INSERT_SQL as TRANSACTIONS_INSERT_SQL
@@ -143,6 +144,28 @@ def _record_error(conn, account: dict, message: str) -> AccountResult:
                          newly_failing=not account.get("last_error"))
 
 
+def relabel_staging(conn, account: dict, label: str) -> int:
+    """Move an account's staging rows, including ones too old to be fetched again, to its current source label.
+
+    `source` is part of the row key and of a txn_mismatch review item's ref_key, so the items move with their rows:
+    otherwise the next reconcile would close them and raise them again, including ones already dismissed.
+    Returns how many rows carried an old label.
+    """
+    old = conn.execute("SELECT id, currency, source FROM transactions_staging WHERE bank_account_id = ? AND source != ?",
+                       (account["id"], label)).fetchall()
+    for tx_id, currency, source in old:
+        # OR REPLACE: if a row already exists under the new label, it and this one are the same transaction.
+        conn.execute("UPDATE OR REPLACE transactions_staging SET source = ? WHERE id = ? AND currency = ? AND source = ?",
+                     (label, tx_id, currency, source))
+        was, now = f"|{tx_id}|{source}|{currency}", f"|{tx_id}|{label}|{currency}"
+        conn.execute(
+            "UPDATE OR IGNORE review_queue SET ref_key = replace(ref_key, ?, ?), payload = replace(payload, ?, ?) "
+            "WHERE kind = 'txn_mismatch' AND instr(ref_key, ?) > 0",
+            (was, now, json.dumps(source), json.dumps(label), was),
+        )
+    return len(old)
+
+
 def sync_account(conn, provider: BankProvider, account: dict, today: date) -> AccountResult:
     """Fetch and write one account. Raises ProviderAuthError (after recording it) so the caller stops the provider."""
     mode = account["mode"]
@@ -158,6 +181,8 @@ def sync_account(conn, provider: BankProvider, account: dict, today: date) -> Ac
     result = AccountResult(account_id=account["id"], mode=mode)
     try:
         with conn:   # one database transaction per account: all of its rows, or none
+            if mode == "shadow":
+                relabel_staging(conn, account, source_for(account, provider.name))
             for tx in provider.iter_transactions(account["external_id"], date_from, date_to):
                 result.fetched += 1
                 if start is not None and tx.transaction_date < start:
@@ -168,9 +193,6 @@ def sync_account(conn, provider: BankProvider, account: dict, today: date) -> Ac
                     result.written += conn.execute(TRANSACTIONS_INSERT_SQL, row).rowcount
                 else:
                     conn.execute(STAGING_INSERT_SQL, row | {"bank_account_id": account["id"]})
-                    # The key includes `source`, so a relabelled account would otherwise keep the old label's copy.
-                    conn.execute("DELETE FROM transactions_staging WHERE id = ? AND currency = ? AND source != ? "
-                                 "AND bank_account_id = ?", (row["id"], row["currency"], row["source"], account["id"]))
                     result.written += 1
             synced = next_synced_through(account, today).isoformat()
             conn.execute(

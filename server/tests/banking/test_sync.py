@@ -1,14 +1,15 @@
 """Discovery and per-account sync (banking/sync.py), and the flow around it."""
 
+import json
 import logging
 from datetime import date
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from bank_fixtures import REVOLUT_GBP, account, add_account
+from bank_fixtures import REVOLUT_GBP, account, add_account, queue_tables
 from banking.errors import ProviderAuthError, ProviderError
-from banking.sync import discover, fetch_window, next_synced_through, sync_account, sync_provider
+from banking.sync import discover, fetch_window, next_synced_through, relabel_staging, sync_account, sync_provider
 
 TODAY = date(2027, 1, 20)
 
@@ -71,7 +72,7 @@ def test_shadow_writes_staging_only(db, endute):
     rows = _staging(db)
     assert [r["external_id"] for r in rows][0] == "aaaaaaaa-0000-4000-8000-000000000003"
     assert {r["bank_account_id"] for r in rows} == {acc_id}
-    assert {r["source"] for r in rows} == {f"endute_{acc_id}"}     # no source label yet
+    assert {r["source"] for r in rows} == {"revolut"}     # no source label yet: the bank's name
     assert account(db, acc_id)["synced_through"] == "2027-01-17"
 
 
@@ -80,6 +81,23 @@ def test_shadow_refetch_replaces_rows_instead_of_duplicating(db, endute):
     sync_account(db, endute, account(db, acc_id), TODAY)
     sync_account(db, endute, account(db, acc_id), TODAY)
     assert len(_staging(db)) == 4
+
+
+def test_relabelling_moves_old_rows_and_their_review_items(db, endute):
+    queue_tables(db)
+    acc_id = add_account(db, mode="shadow")
+    sync_account(db, endute, account(db, acc_id), TODAY)
+    tx_id, currency, old = db.execute("SELECT id, currency, source FROM transactions_staging LIMIT 1").fetchone()
+    db.execute("INSERT INTO review_queue (domain, kind, ref_key, title, payload, status, created_at) "
+               "VALUES ('finance', 'txn_mismatch', ?, 't', ?, 'dismissed', '2026-12-01T00:00:00Z')",
+               (f"missing_in_manual|{tx_id}|{old}|{currency}", json.dumps({"api": {"source": old}})))
+    count = db.execute("SELECT COUNT(*) FROM transactions_staging").fetchone()[0]
+
+    assert relabel_staging(db, account(db, acc_id), "my_label") == count
+    assert [r[0] for r in db.execute("SELECT DISTINCT source FROM transactions_staging")] == ["my_label"]
+    ref_key, payload = db.execute("SELECT ref_key, payload FROM review_queue").fetchone()
+    assert ref_key == f"missing_in_manual|{tx_id}|my_label|{currency}"
+    assert json.loads(payload)["api"]["source"] == "my_label"
 
 
 def test_live_writes_transactions_from_the_start_date_only(db, endute):
