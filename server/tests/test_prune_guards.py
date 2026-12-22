@@ -129,3 +129,7 @@ def test_prune_tables_listing_hides_protected(client):
     c, _ = client
     d = c.get("/database/prune/tables", headers=UPLOAD).json()
     assert "photo_metadata" not in d["tables"] and "photo_metadata" not in d["default"]
+
+
+def test_device_event_state_is_excluded():
+    assert {"derived_watch_status", "device_alert_state"} <= pruning.EXCLUDE_TABLES
