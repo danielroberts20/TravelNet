@@ -30,6 +30,7 @@ from typing import Optional
 
 import config.general as cfg
 from database.review.queue import table as review_queue
+from database.transaction.states import moved_money
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,7 @@ def _taken_sql() -> str:
 def _spends(conn, bank: str, lo: datetime, hi: datetime, table: str = "transactions") -> list:
     return _cur(conn).execute(
         f"SELECT t.id, t.source, t.bank, t.timestamp, t.amount, t.currency, t.description FROM {table} t "
-        f"WHERE lower(t.bank) = ? AND t.timestamp BETWEEN ? AND ? AND t.amount < 0 AND COALESCE(t.is_internal, 0) = 0 "
+        f"WHERE lower(t.bank) = ? AND t.timestamp BETWEEN ? AND ? AND t.amount < 0 AND COALESCE(t.is_internal, 0) = 0 AND {moved_money('t')} "
         f"AND {_taken_sql()} ORDER BY t.timestamp", (bank, _iso(lo), _iso(hi))).fetchall()
 
 

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 
 from database.transaction.similarity import merchant_text, name_score
+from database.transaction.states import NOT_SPENT
 
 AMOUNT_EXACT = 0.005
 AMOUNT_PCT = 0.03          # an amount_mismatch or weak_match may differ by this fraction
@@ -85,8 +86,8 @@ def _charged(row: dict) -> tuple[float, str] | None:
 
 
 def statement_id(row: dict) -> str | None:
-    """The statement id inside a Wise API id (`<balance>.<STATEMENT-ID>.<ts>`), which is also the id of the same row in
-    the manual Wise statement. None for any other id shape."""
+    """The statement id inside a Wise API id (`<balance>.<STATEMENT-ID>` with or without `.<ts>`), which is also the id
+    of the same row in the manual Wise statement. None for any other id shape."""
     up = row.get("upstream_id")
     if not up and row.get("raw"):
         try:
@@ -94,7 +95,39 @@ def statement_id(row: dict) -> str | None:
         except (TypeError, ValueError, AttributeError):
             up = None
     parts = str(up or "").split(".")
-    return parts[1] if len(parts) == 3 and parts[0].isdigit() and parts[1] else None
+    return parts[1] if len(parts) in (2, 3) and parts[0].isdigit() and parts[1] else None
+
+
+_FEE = re.compile(r"\(fee: ([\d,]+\.\d{2}) ([A-Z]{3})\)")
+
+
+def _stated_fee(row: dict) -> float | None:
+    """The fee a Wise API description names ("... (fee: 0.93 AUD)") when it is in the row's own currency."""
+    m = _FEE.search(row.get("description") or "")
+    return float(m.group(1).replace(",", "")) if m and m.group(2) == row.get("currency") else None
+
+
+def _pair_exact(api_rows, manual_rows, by_id, used_a, used_m, result) -> None:
+    """Pair rows that share a statement id and agree on the amount, one to one, before any grouping. A tipped card
+    payment is two rows under one id on both sides, and one API row must not take both statement rows. After the equal
+    amounts, pair a transfer whose API row leaves out the fee that the statement row includes."""
+    for with_fee in (False, True):
+        for i, a in enumerate(api_rows):
+            key = statement_id(a)
+            if i in used_a or not key:
+                continue
+            fee = _stated_fee(a) if with_fee else 0.0
+            if fee is None:
+                continue
+            for j in by_id.get(key, []):
+                m = manual_rows[j]
+                if (j not in used_m and m["currency"] == a["currency"] and _same_sign(a["amount"], m["amount"])
+                        and abs(abs(a["amount"]) + fee - abs(m["amount"])) <= AMOUNT_EXACT):
+                    used_a.add(i)
+                    used_m.add(j)
+                    result.matched += 1
+                    result.matched_by_id += 1
+                    break
 
 
 def _day(row: dict) -> date:
@@ -160,9 +193,10 @@ def reconcile(api_rows: list[dict], manual_rows: list[dict]) -> Result:
     by_id: dict[str, list[int]] = {}
     for j, m in enumerate(manual_rows):
         by_id.setdefault(m["id"].split("#", 1)[0], []).append(j)    # `<id>#<ts>` = another part of the same Wise payment
+    _pair_exact(api_rows, manual_rows, by_id, used_a, used_m, result)
     for i, a in enumerate(api_rows):
         key = statement_id(a)
-        if not key:
+        if i in used_a or not key:
             continue
         if key.startswith("FEE-"):
             if key[4:] in by_id:
@@ -258,6 +292,12 @@ def load_sides(conn, account: dict, start: str, end: str) -> tuple[list[dict], l
     return api, manual
 
 
+def money_moved(api: list[dict], manual: list[dict]) -> tuple[list[dict], list[dict]]:
+    """The rows worth comparing. A 0.00 card check (statements leave it out) and a failed or reversed statement line
+    (the bank API leaves it out) moved no money, so neither is ever a discrepancy."""
+    return [a for a in api if a["amount"]], [m for m in manual if m.get("state") not in NOT_SPENT]
+
+
 def raise_flags(result: Result, conn=None) -> int:
     """Add each flag to the shared review queue. Returns how many were new (closed items are never re-raised)."""
     from database.review.queue import table as review_queue
@@ -351,7 +391,7 @@ def reconcile_accounts(conn, window_days: int) -> list[dict]:
         if start >= end:
             continue
         api, manual = load_sides(conn, acct, start.isoformat(), end.isoformat())
-        result = reconcile(api, manual)
+        result = reconcile(*money_moved(api, manual))       # close_stale still sees every row, so old items close
         reports.append({"account_id": acct["id"], "api_rows": len(api), "manual_rows": len(manual),
                         "matched": result.matched, "flagged": len(result.flags), "new_flags": raise_flags(result, conn),
                         "closed_stale": close_stale(conn, result, api, manual)})

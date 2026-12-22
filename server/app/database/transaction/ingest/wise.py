@@ -9,6 +9,7 @@ from zipfile import ZipFile
 from database.cost_of_living.queries import get_col_entry, get_uk_col_index
 from database.location.geocoding import get_place_id
 from database.transaction.ingest.util import get_closest_lat_lon_by_timestamp, maybe_mark_internal
+from database.transaction.states import mark_reversed_holds
 from upload.transaction.constants import WISE_SOURCE_MAP
 from notifications import send_notification # required for tests
 from database.exchange.fx import convert_to_gbp
@@ -88,6 +89,26 @@ def _unique_ids(rows: list[dict]) -> list[dict]:
         for r in group[1:]:
             r["id"] = f"{rid}#{r['timestamp'].replace('-', '').replace(':', '').replace('T', '').split('.')[0]}"
     return rows
+
+
+def _keep_one_id_per_line(cursor, row: dict) -> None:
+    """The plain id goes to the latest part of a payment in *one file*. A later export can hold a newer part (a tip,
+    a released hold) than the one already stored under the plain id. A statement line is known by its card id, amount
+    and running balance: reuse the id it was stored under, or give a new part an id of its own."""
+    base = row["id"].split("#", 1)[0]
+    key = (row["source"], row["currency"])
+    stored = cursor.execute(
+        "SELECT id FROM transactions WHERE source = ? AND currency = ? AND (id = ? OR id LIKE ?) AND amount = ? "
+        "AND running_balance IS ? ORDER BY id != ?",
+        (*key, base, base + "#%", row["amount"], row["running_balance"], row["id"])).fetchone()
+    if stored:
+        row["id"] = stored[0]
+        return
+    taken = cursor.execute("SELECT amount FROM transactions WHERE source = ? AND currency = ? AND id = ?",
+                           (*key, row["id"])).fetchone()
+    if taken and taken[0] != row["amount"]:
+        stamp = row["timestamp"].replace("-", "").replace(":", "").replace("T", "").split(".")[0].rstrip("Z")
+        row["id"] = f"{base}#{stamp}"
 
 
 def parse_wise_csv(csv_text: str, source: str) -> list[dict]:
@@ -184,6 +205,7 @@ def insert(zf: ZipFile, csv_filename: str, source: str = "unknown"):
                         manual.add(cursor, row)
                         skipped += 1
                         continue
+                    _keep_one_id_per_line(cursor, row)
                     lat, lon = get_closest_lat_lon_by_timestamp(cursor, row["timestamp"])
 
                     place_id = get_place_id(lat, lon, conn=conn)
@@ -232,6 +254,7 @@ def insert(zf: ZipFile, csv_filename: str, source: str = "unknown"):
                         else:
                             skipped += 1
 
+                mark_reversed_holds(conn, [r["id"] for r in rows])
                 conn.commit()
             results.append({
                 "file": csv_filename,

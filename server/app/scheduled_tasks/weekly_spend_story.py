@@ -13,13 +13,15 @@ from datetime import date, datetime, timedelta, timezone
 from prefect import flow, get_run_logger
 
 from database.connection import get_conn
+from database.transaction.states import moved_money
 from notifications import log_on_success, notify_on_completion
 from scheduled_tasks.job_logging import logger_or_fallback
 from scheduled_tasks.trevor_client import feature_on, post_explain
 
 logger = logging.getLogger(__name__)
 
-SPEND = "t.is_internal = 0 AND t.amount_gbp < 0 AND COALESCE(t.category, '') NOT IN ('Transfers', 'Income')"
+SPEND = ("t.is_internal = 0 AND t.amount_gbp < 0 AND COALESCE(t.category, '') NOT IN ('Transfers', 'Income') AND "
+         + moved_money("t"))
 STALE_PACE_DAYS = 3        # the month pace is only offered when the data is this fresh
 
 

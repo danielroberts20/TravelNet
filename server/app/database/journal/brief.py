@@ -34,9 +34,10 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from scheduled_tasks.daily_summary.base import get_date_context
+from database.transaction.states import moved_money
 
 _TS = "%Y-%m-%dT%H:%M:%SZ"
-_SPEND = ("t.is_internal = 0 AND t.is_interest = 0 AND (t.state != 'FAILED' OR t.state IS NULL) "
+_SPEND = (f"t.is_internal = 0 AND t.is_interest = 0 AND {moved_money('t')} "
           "AND t.amount < 0 AND t.amount_gbp IS NOT NULL AND t.amount_gbp < 0")
 REGULAR_VISITS = 5            # visited at least this often = a routine place
 HOME_BASE_MINUTES = 480       # a place where the typical stay is 8h+ is lodging/home, not an activity

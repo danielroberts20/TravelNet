@@ -17,6 +17,8 @@ def make(tmp_path):
     c.execute("INSERT INTO transactions VALUES ('2026-11-30T10:00:00Z', -90, 'Flight', NULL, 'Travel', 0, 1)")
     c.execute("INSERT INTO transactions VALUES ('2026-11-30T11:00:00Z', -500, 'Own account', NULL, 'Transfers', 1, 1)")
     c.execute("INSERT INTO transactions VALUES ('2026-11-29T11:00:00Z', 200, 'Salary', NULL, 'Income', 0, 1)")
+    c.execute("ALTER TABLE transactions ADD COLUMN state TEXT")
+    c.commit()
     return c
 
 

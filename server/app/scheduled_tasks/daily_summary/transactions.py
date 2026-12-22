@@ -20,6 +20,7 @@ from prefect.logging import get_run_logger
 
 from database.connection import get_conn
 from database.cost_of_living.queries import get_col_entry, get_uk_col_index
+from database.transaction.states import moved_money
 from notifications import notify_on_completion, log_on_success, record_flow_result
 from scheduled_tasks.daily_summary.base import Domain
 from config.general import BACKFILL_MONTHS, TRANSACTION_COL_BATCH_SIZE
@@ -91,7 +92,7 @@ def _transactions(conn, ctx: dict) -> dict:
     NULL for any transactions that have not yet been through that flow, so
     spend_normalised may be NULL or partial until backfill has run.
     """
-    row = conn.execute("""
+    row = conn.execute(f"""
         SELECT
             COALESCE(SUM(ABS(amount_gbp)), 0)         AS spend_gbp,
             COALESCE(SUM(ABS(amount_normalised)), 0)  AS spend_normalised,
@@ -102,7 +103,7 @@ def _transactions(conn, ctx: dict) -> dict:
         WHERE timestamp >= ? AND timestamp < ?
           AND is_internal = 0
           AND is_interest = 0
-          AND (state != 'FAILED' OR state IS NULL)
+          AND {moved_money()}
           AND amount_gbp IS NOT NULL
           AND amount_gbp < 0
     """, (ctx["utc_start"], ctx["utc_end"])).fetchone()
@@ -126,7 +127,7 @@ def _transactions(conn, ctx: dict) -> dict:
     spend_normalised = round(row["spend_normalised"], 2) if n_normalised else None
  
     # Dominant local currency (by transaction count)
-    cur_row = conn.execute("""
+    cur_row = conn.execute(f"""
         SELECT currency,
                COUNT(*)         AS n,
                SUM(ABS(amount)) AS total_local
@@ -134,7 +135,7 @@ def _transactions(conn, ctx: dict) -> dict:
         WHERE timestamp >= ? AND timestamp < ?
           AND is_internal = 0
           AND is_interest = 0
-          AND (state != 'FAILED' OR state IS NULL)
+          AND {moved_money()}
           AND amount < 0
         GROUP BY currency
         ORDER BY n DESC

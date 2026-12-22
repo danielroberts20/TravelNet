@@ -21,9 +21,9 @@ def db(monkeypatch):
     conn.row_factory = sqlite3.Row
     notes.init_schema(conn)
     conn.execute("""CREATE TABLE transactions (id TEXT, source TEXT, bank TEXT, timestamp TEXT, amount REAL, currency TEXT,
-                    description TEXT, is_internal INTEGER DEFAULT 0)""")
+                    description TEXT, is_internal INTEGER DEFAULT 0, state TEXT)""")
     conn.execute("""CREATE TABLE transactions_staging (id TEXT, source TEXT, bank TEXT, timestamp TEXT, amount REAL, currency TEXT,
-                    description TEXT, is_internal INTEGER DEFAULT 0)""")
+                    description TEXT, is_internal INTEGER DEFAULT 0, state TEXT)""")
     conn.execute(review._DDL)
     monkeypatch.setattr("spend_notes.match.review_queue.add",
                         lambda domain, kind, ref, title, payload=None, conn=None: conn.execute(
