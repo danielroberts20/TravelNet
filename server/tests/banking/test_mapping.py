@@ -75,9 +75,9 @@ def test_cost_of_living_normalisation_and_missing_fx(db):
     assert row["amount_gbp"] is None and row["amount_normalised"] is None    # no crash when FX is missing
 
 
-def test_without_a_source_label_the_row_is_labelled_by_provider_and_account(db):
+def test_without_a_source_label_the_row_is_labelled_with_the_bank_name(db):
     row = to_row(tx(), {"id": 9, "institution": "Wise", "currency": "USD"}, "endute", "END", db)
-    assert (row["source"], row["bank"]) == ("endute_9", "Wise")
+    assert (row["source"], row["bank"]) == ("wise", "Wise")
 
 
 @pytest.mark.parametrize("code,mcc,expected", [

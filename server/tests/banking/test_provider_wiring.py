@@ -57,7 +57,7 @@ def test_up_shadow_rows(db, up):
     assert "b1000000-0000-4000-8000-000000000005" in rows
     cafe = rows["b1000000-0000-4000-8000-000000000002"]
     assert cafe["id"] == "UP-b1000000-0000-4000-8000-000000000002" and cafe["timestamp"] == "2027-01-19T12:30:00Z"
-    assert (cafe["bank"], cafe["currency"], cafe["source"]) == ("Up", "AUD", f"up_{acc_id}")
+    assert (cafe["bank"], cafe["currency"], cafe["source"]) == ("Up", "AUD", "up")
     move = rows["b1000000-0000-4000-8000-000000000003"]
     assert (move["is_internal"], move["payment_reference"], move["transaction_detail"]) == (1, "Holiday", "TRANSFER")
     assert rows["b1000000-0000-4000-8000-000000000004"]["is_interest"] == 1
