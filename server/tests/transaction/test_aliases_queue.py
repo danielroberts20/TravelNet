@@ -375,3 +375,112 @@ def test_review_rule_routes(client, env):
     item = env.queue.add("finance", "k1", "1", "t")
     done = client.post(f"/upload/review-queue/{item}/action", json={"action": "ask_later"})
     assert done.status_code == 200 and done.json()["rule_offer"] is None
+
+
+# ───────────────────────────── a payment and its tip are one visit ─────────────────────────────
+
+BAR = "Py *Harbour Bar SPRINGFIELD"
+
+
+def add_visit(env, card, base, tip, *, day, merchant=BAR, tip_currency="USD"):
+    """A Wise card payment booked as a charge and a later tip: one card id, one description stating the total."""
+    text = f"Card transaction of {base + tip:.2f} USD issued by {merchant}"
+    add_tx(env.db, f"CARD-{card}#202606", merchant, -base, currency="USD", source="wise_usd",
+           ts=f"2026-06-{day:02d}T13:00:00Z", description=text)
+    add_tx(env.db, f"CARD-{card}", merchant, -tip if tip_currency == "USD" else -tip * 0.75, currency=tip_currency,
+           source="wise_usd" if tip_currency == "USD" else "wise_gbp", ts=f"2026-06-{day + 1:02d}T01:00:00Z",
+           description=text)
+
+
+def seed_bar(env):
+    for card, (base, tip) in enumerate([(14, 6), (35, 7), (28, 6), (21, 4), (21, 6), (42, 10)], start=1):
+        add_visit(env, card, base, tip, day=card * 2)
+
+
+def test_rule_made_from_a_tip_uses_visit_totals_and_flags_nothing(env):
+    seed_bar(env)
+    made = env.aliases.create_rule("CARD-3", "wise_usd", "USD", friendly_name="Harbour Bar", known_place_id=1,
+                                   sub_place_id=None)
+    assert made["applied"] == 12 and made["flagged"] == 0
+    [rule] = env.aliases.list_rules()
+    assert rule["amount_centre"] == -30.5 and rule["tol_pct"] == 0.75       # visits 20, 25, 27, 34, 42, 52
+    assert env.queue.list(kind="unique_amount") == []
+
+
+def test_preview_gives_the_range_a_rule_would_cover(env):
+    seed_bar(env)
+    p = env.aliases.preview("CARD-3", "wise_usd", "USD")
+    assert (p["amount_centre"], p["amount_low"], p["amount_high"]) == (-30.5, 7.62, 53.38)
+    assert p["matches"] == 12 and p["unique"] == 0
+
+
+def test_given_tolerance_or_a_second_rule_keeps_the_picked_visit(env):
+    seed_bar(env)
+    env.aliases.create_rule("CARD-3", "wise_usd", "USD", friendly_name="Harbour Bar", known_place_id=None,
+                            sub_place_id=None, tol_pct=0.1)
+    env.aliases.create_rule("CARD-6", "wise_usd", "USD", friendly_name="Harbour Bar", known_place_id=None, sub_place_id=None)
+    second, first = env.aliases.list_rules()
+    assert first["amount_centre"] == -34.0 and first["tol_pct"] == 0.1
+    assert second["amount_centre"] == -52.0 and second["tol_pct"] == 0.25
+
+
+def test_little_history_keeps_the_picked_visit(env):
+    add_visit(env, 1, 28, 6, day=2)
+    env.aliases.create_rule("CARD-1", "wise_usd", "USD", friendly_name="Harbour Bar", known_place_id=None, sub_place_id=None)
+    assert env.aliases.list_rules()[0]["amount_centre"] == -34.0
+
+
+def test_a_tip_split_across_balances_joins_its_visit(env):
+    seed_bar(env)
+    add_visit(env, 9, 21, 6, day=20, tip_currency="GBP")
+    env.aliases.create_rule("CARD-3", "wise_usd", "USD", friendly_name="Harbour Bar", known_place_id=None, sub_place_id=None)
+    assert ("CARD-9" in annotations(env)) and env.queue.list(kind="unique_amount") == []
+
+
+def test_an_unusual_visit_is_one_item_at_its_total(env):
+    seed_bar(env)
+    env.aliases.create_rule("CARD-3", "wise_usd", "USD", friendly_name="Harbour Bar", known_place_id=None, sub_place_id=None)
+    add_visit(env, 20, 180, 20, day=24)
+    assert env.aliases.apply_rules() == {"applied": 0, "flagged": 1}
+    [flag] = env.queue.list(kind="unique_amount")
+    assert flag["payload"]["amount"] == -200.0 and flag["payload"]["id"] == "CARD-20#202606"
+    assert env.aliases.apply_rules()["flagged"] == 0
+
+
+def test_an_answered_part_stops_the_visit_being_raised_again(env):
+    seed_bar(env)
+    env.aliases.create_rule("CARD-3", "wise_usd", "USD", friendly_name="Harbour Bar", known_place_id=None, sub_place_id=None)
+    add_visit(env, 20, 180, 20, day=24)
+    item = env.queue.add("finance", "unique_amount", "CARD-20|wise_usd|USD", "old item about the tip")
+    env.queue.close(item, "dismissed")
+    assert env.aliases.apply_rules()["flagged"] == 0
+
+
+def test_manual_name_covers_the_tip_and_clear_removes_both(env):
+    add_visit(env, 1, 28, 6, day=2)
+    env.aliases.set_manual("CARD-1#202606", "wise_usd", "USD", display_name="Leaving do", known_place_id=None,
+                           sub_place_id=None)
+    assert {k: v["display_name"] for k, v in annotations(env).items()} == {
+        "CARD-1#202606": "Leaving do", "CARD-1": "Leaving do"}
+    assert env.aliases.clear("CARD-1", "wise_usd", "USD") and annotations(env) == {}
+
+
+def test_a_late_tip_follows_the_name_given_by_hand(env):
+    seed_bar(env)
+    env.aliases.create_rule("CARD-3", "wise_usd", "USD", friendly_name="Harbour Bar", known_place_id=None, sub_place_id=None)
+    add_visit(env, 30, 28, 6, day=26)
+    env.db.execute("DELETE FROM transactions WHERE id = 'CARD-30'")
+    env.db.commit()
+    env.aliases.set_manual("CARD-30#202606", "wise_usd", "USD", display_name="Quiz night", known_place_id=None,
+                           sub_place_id=None)
+    add_tx(env.db, "CARD-30", BAR, -6.0, currency="USD", source="wise_usd", ts="2026-06-27T01:00:00Z",
+           description=f"Card transaction of 34.00 USD issued by {BAR}")
+    env.aliases.apply_rules()
+    assert annotations(env)["CARD-30"]["display_name"] == "Quiz night"
+
+
+def test_look_alikes_count_visits_not_rows(env):
+    seed_bar(env)
+    found = lookalikes(load_candidates(env.db), {"id": "CARD-3", "source": "wise_usd", "currency": "USD",
+                                                 "amount": -6.0, "merchant": BAR})
+    assert sum(len(found[k]) for k in (SAME, DISTANT, UNIQUE)) == 5 and not found[UNIQUE]
