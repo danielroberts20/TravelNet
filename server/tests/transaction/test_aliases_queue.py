@@ -232,13 +232,13 @@ def test_rule_needs_a_merchant_to_match_on(env):
 
 def test_suggestion_uses_only_owner_reviewed_look_alikes(env):
     add_tx(env.db, "p1", "Veludo", -24.0, category="Food & Drink", sub_category="Bars")      # model guess only
-    add_tx(env.db, "p2", "Veludo", -26.0, category="Entertainment", sub_category="Nightlife")  # reviewed
+    add_tx(env.db, "p2", "Veludo", -26.0, category="Entertainment", sub_category="Events & Tickets")  # reviewed
     add_tx(env.db, "p3", "Veludo", -25.0)                                                    # the row being asked about
-    review(env, "p2", "Entertainment", "Nightlife")
+    review(env, "p2", "Entertainment", "Events & Tickets")
     cands = load_candidates(env.db)
     anchor = {"id": "p3", "source": "revolut", "currency": "AUD", "amount": -25.0, "merchant": "Veludo"}
     s = suggest_category(lookalikes(cands, anchor))
-    assert (s["category"], s["sub_category"], s["count"]) == ("Entertainment", "Nightlife", 1)
+    assert (s["category"], s["sub_category"], s["count"]) == ("Entertainment", "Events & Tickets", 1)
 
 
 def test_unique_amount_gets_no_suggestion(env):
@@ -309,8 +309,8 @@ def test_queue_routes(client, env):
 
 
 def test_review_sample_carries_the_category_hint(client, env):
-    add_tx(env.db, "p2", "Veludo", -26.0, category="Entertainment", sub_category="Nightlife", ts="2026-11-01T00:00:00Z")
-    review(env, "p2", "Entertainment", "Nightlife")
+    add_tx(env.db, "p2", "Veludo", -26.0, category="Entertainment", sub_category="Events & Tickets", ts="2026-11-01T00:00:00Z")
+    review(env, "p2", "Entertainment", "Events & Tickets")
     add_tx(env.db, "p3", "Veludo", -25.0, category="Food & Drink", sub_category="Bars", ts="2026-11-02T00:00:00Z")
     items = client.get("/upload/transaction/review/sample", params={"limit": 10}).json()["items"]
     [row] = [i for i in items if i["id"] == "p3"]

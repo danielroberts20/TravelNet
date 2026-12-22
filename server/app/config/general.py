@@ -364,21 +364,21 @@ BANK_DIVERT_MANUAL = editable("BANK_DIVERT_MANUAL", "Bank APIs: keep manual Revo
 RECONCILE_WINDOW_DAYS = editable("RECONCILE_WINDOW_DAYS", "Bank APIs: how many days back the daily reconcile compares API rows with manual uploads (it stops at the newest manual row)", group="Financial")(120)
 REVIEW_ALERT_GBP = editable("REVIEW_ALERT_GBP", "Review queue: a new finance item with at least this much money at stake (GBP) gets an immediate push when the reconcile run raises it, instead of waiting for the daily digest; 0 turns the immediate push off", group="Financial")(50.0)
 TRANSACTION_CATEGORIES = editable("TRANSACTION_CATEGORIES", "Distinct categories to classify transactions using LLM-based classification", group="Financial")({
-    "Housing": "Rent, mortgage payments, home repairs, property taxes, and home insurance.",
+    "Housing": "Long-stay rent where the owner lives, home repairs, furnishings and home insurance. Nights booked while travelling belong in Travel & Leisure.",
     "Utilities": "Recurring bills for electricity, gas, water, heating, internet, and mobile phone services.",
     "Groceries": "Food, beverages, and household essentials purchased at supermarkets or grocery stores.",
-    "Transportation": "Fuel, public transit, ride-shares (Uber/Lyft), parking, tolls, and vehicle maintenance.",
+    "Transportation": "Fuel, public transit, intercity buses and trains, ride-shares (Uber/Lyft), parking, tolls, and vehicle maintenance.",
     "Healthcare": "Medical services, doctor visits, dental, pharmacy purchases, and health insurance premiums.",
-    "Food & Dining": "Meals and drinks consumed at restaurants, cafes, bars, fast food outlets, and delivery (Deliveroo/UberEats).",
-    "Entertainment": "Streaming services (Netflix, Spotify, Disney+), cinema, concerts, gaming, nightclubs, and ticketed events.",
+    "Food & Dining": "Meals and drinks consumed at restaurants, cafes, bars, nightclubs, fast food outlets, and delivery (Deliveroo/UberEats).",
+    "Entertainment": "Digital subscriptions and app charges (streaming, cloud storage, Apple/Google), cinema, concerts, gaming, hobbies and ticketed events.",
     "Shopping": "Non-essential retail purchases including clothing, electronics, home decor, and general e-commerce.",
-    "Travel & Leisure": "Flights, hotels, holiday rentals, car hires, and vacation-specific activities.",
+    "Travel & Leisure": "Flights, hotels, hostels, holiday rentals, car hire, visas and entry fees, travel insurance, and vacation-specific activities.",
     "Income": "Incoming funds from salary, wages, bonuses, interest, dividends, or tax refunds.",
     "Savings & Investments": "Contributions to savings accounts, ISAs, pension funds, or stock market investments.",
     "Debt Repayment": "Payments toward credit card balances, personal loans, student loans, or other borrowed capital.",
     "Transfers": "Internal movement of money between your own accounts (e.g., from Checking to Savings).",
     "Education": "Tuition fees, professional courses, textbooks, and school-related expenses.",
-    "Personal Care": "Self-care expenses including gym memberships, hair salons, spas, and cosmetics.",
+    "Personal Care": "Self-care expenses including laundry, gym and fitness costs, hair salons, spas, toiletries and cosmetics.",
     "Gifts & Donations": "Charitable contributions and purchases intended as gifts for others.",
     "Friends & Family": "Casual transfers to/from individuals via apps like Venmo, PayPal, or Revolut for shared costs, splitting bills, or social reimbursements.",
     "Cash Withdrawal": "ATM or cashpoint withdrawals",
@@ -388,8 +388,6 @@ TRANSACTION_CATEGORIES = editable("TRANSACTION_CATEGORIES", "Distinct categories
 TRANSACTION_SUBCATEGORIES = {
     "Housing": [
         "Rent",
-        "Mortgage",
-        "Council Tax",
         "Home Insurance",
         "Maintenance & Repairs",
         "Furnishings"
@@ -399,17 +397,16 @@ TRANSACTION_SUBCATEGORIES = {
         "Gas",
         "Water",
         "Internet",
-        "Mobile Phone",
-        "TV Licence"
+        "Mobile Phone"
     ],
     "Groceries": [
         "Supermarket",
         "Convenience Store",
-        "Alcohol & Tobacco",
-        "Household Supplies"
+        "Alcohol & Tobacco"
     ],
     "Transportation": [
         "Public Transport",
+        "Intercity Bus & Train",
         "Fuel",
         "Ride-share",
         "Parking",
@@ -426,29 +423,28 @@ TRANSACTION_SUBCATEGORIES = {
         "Restaurant",
         "Cafe",
         "Fast Food",
-        "Takeaway / Delivery",
+        "Delivery",
         "Bar / Pub"
     ],
     "Entertainment": [
-        "Streaming",
+        "Subscriptions & Apps",
         "Gaming",
         "Events & Tickets",
-        "Nightlife",
         "Hobbies"
     ],
     "Shopping": [
         "Clothing",
         "Electronics",
         "Home Goods",
-        "General Retail",
-        "Online Marketplace"
+        "General Retail"
     ],
     "Travel & Leisure": [
         "Flights",
         "Accommodation",
-        "Local Transport",
         "Activities & Tours",
-        "Travel Insurance"
+        "Travel Insurance",
+        "Car Hire",
+        "Visas & Entry Fees"
     ],
     "Income": [
         "Salary",
@@ -459,7 +455,6 @@ TRANSACTION_SUBCATEGORIES = {
     ],
     "Savings & Investments": [
         "Savings Transfer",
-        "ISA Contribution",
         "Pension Contribution",
         "Investments"
     ],
@@ -481,14 +476,15 @@ TRANSACTION_SUBCATEGORIES = {
     "Personal Care": [
         "Haircut",
         "Skincare & Cosmetics",
-        "Toiletries"
+        "Toiletries",
+        "Laundry",
+        "Fitness"
     ],
     "Gifts & Donations": [
         "Gifts",
         "Charity"
     ],
     "Friends & Family": [
-        "Shared Expenses",
         "Reimbursement Given",
         "Reimbursement Received"
     ],
