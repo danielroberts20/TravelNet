@@ -77,6 +77,20 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def weighted_pick(items: list[dict], limit: int, rng=None) -> list[dict]:
+    """``limit`` of ``items`` picked at random, rows the model was unsure about (low confidence or Miscellaneous) more often."""
+    rng = rng or random
+
+    def weight(item: dict) -> float:
+        unsure = (item["confidence"] is not None and item["confidence"] < LOW_CONFIDENCE_BELOW) \
+            or item["category"] == "Miscellaneous"
+        return LOW_CONFIDENCE_WEIGHT if unsure else 1.0
+
+    # Weighted sampling without replacement (Efraimidis-Spirakis): higher weight, larger key.
+    keyed = sorted(items, key=lambda it: rng.random() ** (1.0 / weight(it)), reverse=True)
+    return keyed[:max(0, limit)]
+
+
 class CategoryFeedbackTable(BaseTable[FeedbackRecord]):
 
     def init(self) -> None:
@@ -181,16 +195,7 @@ class CategoryFeedbackTable(BaseTable[FeedbackRecord]):
                   AND COALESCE(t.state, '') != 'PENDING'
                 """
             ).fetchall()
-        items = [dict(r) for r in rows]
-
-        def weight(item: dict) -> float:
-            unsure = (item["confidence"] is not None and item["confidence"] < LOW_CONFIDENCE_BELOW) \
-                or item["category"] == "Miscellaneous"
-            return LOW_CONFIDENCE_WEIGHT if unsure else 1.0
-
-        # Weighted sampling without replacement (Efraimidis-Spirakis): higher weight, larger key.
-        keyed = sorted(items, key=lambda it: rng.random() ** (1.0 / weight(it)), reverse=True)
-        return keyed[:max(0, limit)]
+        return weighted_pick([dict(r) for r in rows], limit, rng)
 
     # ------------------------------------------------------------------ what the flow learns from
 
