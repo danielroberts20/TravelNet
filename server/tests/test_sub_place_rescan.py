@@ -24,19 +24,19 @@ def points(start, end, metres=0.0, accuracy=10):
             for m in range(start, end + 1)]
 
 
-def row(row_id=7, sub=1, arrived=0, departed=20, source="auto", removed=False, reason=None):
+def row(row_id=7, sub=1, arrived=0, departed=20, source="auto", removed=False, reason=None, confidence=1.0):
     return {"id": row_id, "sub_place_id": sub, "arrived_at": at(arrived), "departed_at": at(departed),
-            "source": source, "removed_at": at(99) if removed else None, "removed_reason": reason}
+            "source": source, "removed_at": at(99) if removed else None, "removed_reason": reason, "confidence": confidence}
 
 
 def plan(pts, rows=(), subs=(CAFE,), departed=30):
     return R.plan_visit({"id": 5, "arrived_at": at(0), "departed_at": at(departed)}, list(subs), pts, list(rows),
-                        min_dwell_mins=5, exit_tolerance_mins=3, max_accuracy_m=50, min_points=5)
+                        min_dwell_mins=5, exit_tolerance_mins=3, max_accuracy_m=50, min_points=5, min_confidence=0.6)
 
 
 def test_new_stretch_is_added_and_resolves_the_visit():
     p = plan(points(0, 20))
-    assert p.add == [(1, at(0), at(20))] and p.status == "resolved"
+    assert p.add == [(1, at(0), at(20), 1.0)] and p.status == "resolved"
 
 
 def test_unchanged_row_is_left_alone():
@@ -56,7 +56,7 @@ def test_merge_and_manual_rows_are_not_duplicated_or_removed(source):
 
 def test_stale_auto_row_is_removed_then_revived_when_it_matches_again():
     assert plan(points(0, 20, metres=500), [row()]).remove == [7]
-    assert plan(points(0, 20), [row(removed=True, reason="rescan")]).revive == [(7, at(20))]
+    assert plan(points(0, 20), [row(removed=True, reason="rescan")]).revive == [(7, at(20), 1.0)]
 
 
 def test_inaccurate_points_do_not_count_and_never_remove_anything():
@@ -68,7 +68,7 @@ def test_inaccurate_points_do_not_count_and_never_remove_anything():
 def test_two_rivals_leave_the_visit_unsure_but_an_area_does_not_compete():
     twin = {**CAFE, "id": 2, "name": "bar"}
     p = plan(points(0, 20), subs=(CAFE, twin))
-    assert not p.add and (p.status, p.reason) == ("unsure", "two sub-places fit")
+    assert not p.add and (p.status, p.reason) == ("unsure", "low confidence")
     camp = {**CAFE, "id": 3, "name": "camp", "radius_m": 195}
     assert len(plan(points(0, 20), subs=(CAFE, camp)).add) == 2
 
@@ -79,6 +79,12 @@ def test_two_rivals_leave_the_visit_unsure_but_an_area_does_not_compete():
 ])
 def test_status_without_a_match(pts, status):
     assert plan(pts).status == status
+
+
+def test_points_hugging_the_edge_fall_back_to_the_parent_place():
+    p = plan(points(0, 20, metres=29, accuracy=20))
+    assert not p.add and (p.status, p.reason) == ("unsure", "low confidence")
+    assert plan(points(0, 20, metres=10, accuracy=20)).add
 
 
 def test_short_visit_is_not_flagged():
