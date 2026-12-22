@@ -1,10 +1,11 @@
 """
 scheduled_tasks/review_digest.py
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Weekly digest of what the review rules did, so nothing a rule handles disappears unseen.
+Daily review digest: one push saying what is new in the review queue, what rules handled, and how many items are open.
 
-Scheduled: Sundays 08:00 (see config/schedules.py). Reads the audit log only (``review_actions``); sends one push when
-at least one item was handled by a rule in the last seven days (and was not undone), and nothing otherwise.
+Scheduled: every day at 05:55 (see config/schedules.py), just after the 05:40 bank reconcile run. Reads the queue and the
+audit log only. Sends nothing when nothing was raised and no rule handled anything. (It began as a weekly rules-only
+digest; the reconcile run's own count push was folded into this one.)
 """
 from config.editable import load_overrides
 load_overrides()
@@ -12,26 +13,25 @@ load_overrides()
 from prefect import flow, get_run_logger, task
 
 from database.connection import get_conn
-from database.review import rules
+from database.review import digest
 from notifications import log_on_success, notify_on_completion, record_flow_result, send_notification
 
 
 @task
-def build_digest(days: int = 7) -> dict:
+def build_digest(hours: int = 24) -> dict:
     with get_conn() as conn:
-        return rules.digest(conn, days)
+        return digest.daily(conn, hours)
 
 
 @flow(name="Review Digest", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
-def review_digest_flow(days: int = 7):
+def review_digest_flow(hours: int = 24):
     logger = get_run_logger()
-    d = build_digest(days)
-    if d["total"] == 0:
-        logger.info("No items handled by rules in the last %s days; nothing to send", days)
-        result = {"sent": False, "handled": 0}
+    d = build_digest(hours)
+    if not d["body"]:
+        logger.info("Nothing new and nothing handled by rules in the last %s hours; nothing to send", hours)
+        result = {"sent": False, "new": 0, "handled": 0, "open": d["open"]}
     else:
-        send_notification(title="Review rules this week", body=f"{d['total']} item{'' if d['total'] == 1 else 's'} handled by rules: {d['body']}",
-                          time_sensitive=False)
-        result = {"sent": True, "handled": d["total"]}
+        send_notification(title="Review queue", body=d["body"], time_sensitive=False)
+        result = {"sent": True, "new": d["new"], "handled": d["handled"], "open": d["open"]}
     record_flow_result(result)
     return result
