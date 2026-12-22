@@ -21,14 +21,13 @@ from datetime import datetime, timezone
 
 from config import general
 from database.connection import get_conn, to_iso_str
-from database.location.sub_places.attribution import _epoch, find_stretches
+from database.location.sub_places.attribution import _epoch, find_stretches, scored_stays, usable_points
 from database.location.visit_sub_place_status.table import VisitSubPlaceStatusRecord, upsert_with
 from database.location.visit_sub_places.table import VisitSubPlaceRecord, duration_between, insert_with
 
 logger = logging.getLogger(__name__)
 
 NEAR_MISS_M = 25        # a stay this far outside a radius still counts as evidence
-AREA_RADIUS_RATIO = 2   # a sub-place this many times wider is an area holding the other, not a rival
 MAX_EXAMPLES = 15
 
 
@@ -37,9 +36,9 @@ class VisitPlan:
     visit_id: int
     status: str
     reason: str | None = None
-    add: list[tuple[int, str, str]] = field(default_factory=list)     # (sub_place_id, arrived, departed)
-    update: list[tuple[int, str]] = field(default_factory=list)       # (row id, departed)
-    revive: list[tuple[int, str]] = field(default_factory=list)       # (row id, departed)
+    add: list[tuple[int, str, str, float]] = field(default_factory=list)  # (sub_place_id, arrived, departed, confidence)
+    update: list[tuple[int, str, float]] = field(default_factory=list)     # (row id, departed, confidence)
+    revive: list[tuple[int, str, float]] = field(default_factory=list)     # (row id, departed, confidence)
     remove: list[int] = field(default_factory=list)                   # row ids
 
     @property
@@ -58,22 +57,9 @@ def _covered_by(stretch: tuple[str, str], row: dict) -> bool:
     return _overlap_secs(stretch, (row["arrived_at"], row["departed_at"])) >= 0
 
 
-def _ambiguous(found: list[tuple[int, str, str]], radius: dict[int, float]) -> set[tuple[int, str, str]]:
-    """Stretches that are mostly shared with a rival sub-place of a similar size."""
-    out = set()
-    for sub, arrived, departed in found:
-        length = _epoch(departed) - _epoch(arrived)
-        for other, a2, d2 in found:
-            if other == sub or max(radius[sub], radius[other]) >= AREA_RADIUS_RATIO * min(radius[sub], radius[other]):
-                continue
-            if _overlap_secs((arrived, departed), (a2, d2)) > length / 2:
-                out.add((sub, arrived, departed))
-    return out
-
-
 def plan_visit(visit: dict, subs: list[dict], points: list[dict], rows: list[dict], *,
                min_dwell_mins: float, exit_tolerance_mins: float,
-               max_accuracy_m: float, min_points: int) -> VisitPlan:
+               max_accuracy_m: float, min_points: int, min_confidence: float) -> VisitPlan:
     """What the rescan would change for one closed visit.
 
     ``subs`` are the parent's active sub-places with coordinates, ``points`` the
@@ -83,36 +69,35 @@ def plan_visit(visit: dict, subs: list[dict], points: list[dict], rows: list[dic
     plan = VisitPlan(visit_id=visit["id"], status="unknown")
     subs_by_id = {s["id"]: s for s in subs}
     short = _epoch(visit["departed_at"]) - _epoch(visit["arrived_at"]) < min_dwell_mins * 60
-    good = [p for p in points if p.get("accuracy") is None or p["accuracy"] <= max_accuracy_m]
+    good = usable_points(points, max_accuracy_m)
     enough = len(good) >= min_points
-    ambiguous: set = set()
+    doubtful = False
     # A sub-place the owner removed from this visit is not evidence for it.
     rejected = {r["sub_place_id"] for r in rows if r["removed_at"] is not None and r["removed_reason"] != "rescan"}
 
     if enough:
-        found = [(s["id"], arrived, departed) for s in subs
-                 for arrived, departed in find_stretches(good, s, min_dwell_mins, exit_tolerance_mins)]
-        ambiguous = _ambiguous(found, {s["id"]: s["radius_m"] for s in subs})
+        found = scored_stays(subs, good, min_dwell_mins, exit_tolerance_mins)
+        doubtful = any(score < min_confidence for *_, score in found)
         settled = [r for r in rows
                    if (r["removed_at"] is None and r["source"] != "auto")
                    or (r["removed_at"] is not None and r["removed_reason"] != "rescan")]
         wanted = {
-            (sub, arrived): departed for sub, arrived, departed in found
-            if (sub, arrived, departed) not in ambiguous
+            (sub, arrived): (departed, score) for sub, arrived, departed, score in found
+            if score >= min_confidence
             and not any(r["sub_place_id"] == sub and _covered_by((arrived, departed), r) for r in settled)
         }
         # Rows of archived sub-places are history: only re-derive the ones that can still be matched.
         mine = {(r["sub_place_id"], r["arrived_at"]): r for r in rows
                 if r["source"] == "auto" and r["sub_place_id"] in subs_by_id
                 and (r["removed_at"] is None or r["removed_reason"] == "rescan")}
-        for key, departed in wanted.items():
+        for key, (departed, score) in wanted.items():
             row = mine.get(key)
             if row is None:
-                plan.add.append((key[0], key[1], departed))
+                plan.add.append((key[0], key[1], departed, score))
             elif row["removed_at"] is not None:
-                plan.revive.append((row["id"], departed))
-            elif row["departed_at"] != departed:
-                plan.update.append((row["id"], departed))
+                plan.revive.append((row["id"], departed, score))
+            elif row["departed_at"] != departed or row.get("confidence") != score:
+                plan.update.append((row["id"], departed, score))
         plan.remove = [r["id"] for key, r in mine.items() if r["removed_at"] is None and key not in wanted]
 
     active = (sum(r["removed_at"] is None for r in rows) - len(plan.remove)
@@ -123,8 +108,8 @@ def plan_visit(visit: dict, subs: list[dict], points: list[dict], rows: list[dic
         plan.status = "n/a"
     elif not enough:
         plan.status, plan.reason = "unsure", "too few accurate points"
-    elif ambiguous:
-        plan.status, plan.reason = "unsure", "two sub-places fit"
+    elif doubtful:
+        plan.status, plan.reason = "unsure", "low confidence"
     elif any(find_stretches(good, s, min_dwell_mins / 2, exit_tolerance_mins)
              or find_stretches(good, {**s, "radius_m": s["radius_m"] + NEAR_MISS_M},
                                min_dwell_mins, exit_tolerance_mins) for s in subs if s["id"] not in rejected):
@@ -140,14 +125,14 @@ def _apply(plan: VisitPlan) -> None:
             conn.execute("UPDATE visit_sub_places SET removed_at = ?, removed_reason = 'rescan' "
                          "WHERE id = ? AND removed_at IS NULL", (now, row_id))
         for rows, where in ((plan.update, "removed_at IS NULL"), (plan.revive, "removed_reason = 'rescan'")):
-            for row_id, departed in rows:
+            for row_id, departed, score in rows:
                 arrived = conn.execute("SELECT arrived_at FROM visit_sub_places WHERE id = ?", (row_id,)).fetchone()[0]
-                conn.execute(f"UPDATE visit_sub_places SET departed_at = ?, duration_mins = ?, removed_at = NULL, "
-                             f"removed_reason = NULL WHERE id = ? AND {where}",
-                             (departed, duration_between(arrived, departed), row_id))
-        for sub, arrived, departed in plan.add:
+                conn.execute(f"UPDATE visit_sub_places SET departed_at = ?, duration_mins = ?, confidence = ?, "
+                             f"removed_at = NULL, removed_reason = NULL WHERE id = ? AND {where}",
+                             (departed, duration_between(arrived, departed), score, row_id))
+        for sub, arrived, departed, score in plan.add:
             insert_with(conn, VisitSubPlaceRecord(visit_id=plan.visit_id, sub_place_id=sub, source="auto",
-                                                  arrived_at=arrived, departed_at=departed))
+                                                  arrived_at=arrived, departed_at=departed, confidence=score))
         upsert_with(conn, VisitSubPlaceStatusRecord(plan.visit_id, plan.status, plan.reason))
 
 
@@ -186,11 +171,13 @@ def rescan(mode: str | None = None) -> dict:
                 "SELECT * FROM visit_sub_places WHERE visit_id = ?", (visit["id"],))]
             for r in rows:
                 r.setdefault("removed_reason", None)
+                r.setdefault("confidence", None)
             plan = plan_visit(visit, subs[visit["known_place_id"]], points, rows,
                               min_dwell_mins=general.SUB_PLACE_MIN_DWELL_MINS,
                               exit_tolerance_mins=general.SUB_PLACE_EXIT_TOLERANCE_MINS,
                               max_accuracy_m=general.SUB_PLACE_MAX_ACCURACY_M,
-                              min_points=general.LOCATION_MINIMUM_POINTS)
+                              min_points=general.LOCATION_MINIMUM_POINTS,
+                              min_confidence=general.SUB_PLACE_MIN_CONFIDENCE)
             if visit["id"] in dismissed and plan.status != "resolved":
                 plan.status, plan.reason = "dismissed", None
             totals.update(add=len(plan.add), update=len(plan.update), revive=len(plan.revive), remove=len(plan.remove))
@@ -198,7 +185,7 @@ def rescan(mode: str | None = None) -> dict:
             if plan.changes_rows:
                 totals["visits_changed"] += 1
                 if plan.add and len(examples) < MAX_EXAMPLES:
-                    what = ", ".join(sorted({names[sub] for sub, _, _ in plan.add}))
+                    what = ", ".join(sorted({names[sub] for sub, *_ in plan.add}))
                     examples.append(f"visit {visit['id']} on {visit['arrived_at'][:10]}: {what}")
             if mode == "live":
                 _apply(plan)

@@ -29,7 +29,7 @@ SOURCES = ("auto", "manual", "merge")
 _SELECT = """
     SELECT vsp.id, vsp.visit_id, vsp.sub_place_id, sp.name AS sub_place_name,
            vsp.arrived_at, vsp.departed_at, vsp.duration_mins, vsp.source,
-           vsp.created_at, vsp.removed_at
+           vsp.created_at, vsp.removed_at, vsp.confidence
     FROM visit_sub_places vsp
     JOIN sub_places sp ON sp.id = vsp.sub_place_id
 """
@@ -43,6 +43,7 @@ class VisitSubPlaceRecord:
     arrived_at: Optional[str] = None
     departed_at: Optional[str] = None
     duration_mins: Optional[int] = None
+    confidence: Optional[float] = None   # auto rows only, 0 to 1
 
 
 def duration_between(arrived_at: Optional[str], departed_at: Optional[str]) -> Optional[int]:
@@ -63,10 +64,10 @@ def insert_with(conn, record: VisitSubPlaceRecord) -> Optional[int]:
         duration = duration_between(record.arrived_at, record.departed_at)
     cur = conn.execute("""
         INSERT OR IGNORE INTO visit_sub_places
-            (visit_id, sub_place_id, arrived_at, departed_at, duration_mins, source, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+            (visit_id, sub_place_id, arrived_at, departed_at, duration_mins, source, created_at, confidence)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """, (record.visit_id, record.sub_place_id, record.arrived_at, record.departed_at,
-          duration, record.source, to_iso_str(datetime.now(timezone.utc))))
+          duration, record.source, to_iso_str(datetime.now(timezone.utc)), record.confidence))
     return cur.lastrowid if cur.rowcount else None
 
 
@@ -85,11 +86,14 @@ class VisitSubPlacesTable(BaseTable[VisitSubPlaceRecord]):
                     source        TEXT NOT NULL CHECK (source IN ('auto', 'manual', 'merge')),
                     created_at    TEXT NOT NULL,
                     removed_at    TEXT,
-                    removed_reason TEXT
+                    removed_reason TEXT,
+                    confidence    REAL
                 );
             """)
             if "removed_reason" not in {r[1] for r in conn.execute("PRAGMA table_info(visit_sub_places)")}:
                 conn.execute("ALTER TABLE visit_sub_places ADD COLUMN removed_reason TEXT")
+            if "confidence" not in {r[1] for r in conn.execute("PRAGMA table_info(visit_sub_places)")}:
+                conn.execute("ALTER TABLE visit_sub_places ADD COLUMN confidence REAL")
             conn.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_visit_sub_places_unique
                     ON visit_sub_places(visit_id, sub_place_id, COALESCE(arrived_at, ''));

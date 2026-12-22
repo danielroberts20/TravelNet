@@ -48,7 +48,7 @@ def db():
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("CREATE TABLE places (id INTEGER PRIMARY KEY, display_name TEXT, geocoded_at TEXT, timezone TEXT, lat_snap REAL, lon_snap REAL, locality TEXT)")
     conn.execute("CREATE TABLE location_unified (timestamp TEXT, latitude REAL, longitude REAL, altitude REAL)")
-    conn.execute("CREATE VIEW location_unified_clean AS SELECT * FROM location_unified")
+    conn.execute("CREATE VIEW location_unified_clean AS SELECT *, NULL AS accuracy FROM location_unified")
     with ExitStack() as stack:
         for m in MODULES:
             stack.enter_context(patch(f"{m}.get_conn", return_value=conn))
