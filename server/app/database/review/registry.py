@@ -50,4 +50,4 @@ def _load() -> None:
     global _loaded
     if not _loaded:
         _loaded = True
-        from database.review import txn_mismatch  # noqa: F401  (registers itself)
+        from database.review import sleep_overlap, txn_mismatch  # noqa: F401  (each registers itself)
