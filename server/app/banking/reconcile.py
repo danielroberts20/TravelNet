@@ -15,10 +15,14 @@ Flag types (all go to the review queue as kind ``txn_mismatch``, with the type i
   weak_match          amount and date both off a little but the merchant names agree
 
 A pair with the same amount, dates one day apart at most, is simply matched and not reported.
+
+When both rows are transfers that name the other party and the names differ, they are never a pair, however well the
+amount and date agree (several people paying the same share is common). Pairs whose names agree are taken first.
 """
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 
@@ -161,16 +165,52 @@ def _amount_close(gap: float, amount: float) -> bool:
     return gap <= max(AMOUNT_ABS, AMOUNT_PCT * abs(amount))
 
 
+_PARTY = re.compile(r"^(?:transfer (?:from|to)|payment from|received money from|sent money to|from|to) "
+                    r"(.+?)(?: with reference\b.*| \(fee:.*)?$", re.IGNORECASE)
+_TITLES = {"mr", "mrs", "ms", "miss", "dr"}
+
+
+def _party(row: dict) -> list[str]:
+    """The words of the name on a row worded as a transfer, else []. A bank API row often states the full name in its
+    `counterparty` field while the description shortens it, so that field wins."""
+    found = _PARTY.match((row.get("description") or "").strip())
+    if not found:
+        return []
+    name = found.group(1)
+    if row.get("raw"):
+        try:
+            name = json.loads(row["raw"]).get("counterparty") or name
+        except (TypeError, ValueError, AttributeError):
+            pass
+    plain = "".join(c for c in unicodedata.normalize("NFKD", name.lower()) if not unicodedata.combining(c))
+    return [w for w in re.findall(r"[^\W\d_]+", plain) if w not in _TITLES]
+
+
+def _same_party(api: dict, manual: dict) -> bool | None:
+    """Whether two transfer rows name the same party; None when either names nobody. Every word of the shorter name
+    must be in the longer one, so dropped middle names and initials still agree."""
+    a, b = _party(api), _party(manual)
+    if not a or not b:
+        return None
+    short, long = sorted((a, b), key=len)
+    return all(any(w == x or (len(w) == 1 and x.startswith(w)) or (len(x) == 1 and w.startswith(x)) for x in long)
+               for w in short)
+
+
 def _classify(api: dict, manual: dict) -> tuple[str | None, tuple]:
-    """(flag type or 'match' or None for not a pair, sort key; smaller is a better pair)."""
+    """(flag type or 'match' or None for not a pair, sort key; smaller is a better pair).
+    The key starts with 0 for a pair whose names agree, so those are taken before pairs that only share an amount."""
     if not _same_sign(api["amount"], manual["amount"]):
         return None, ()
     days = abs((_day(api) - _day(manual)).days)
     if days > MAX_DATE_GAP_DAYS:
         return None, ()
+    same = _same_party(api, manual)
+    if same is False:
+        return None, ()
     gap = _amount_gap(api, manual)
-    name = name_score(merchant_text(api), merchant_text(manual))
-    key = (days, gap, -name)
+    name = 1.0 if same else name_score(merchant_text(api), merchant_text(manual))
+    key = (0 if same else 1, days > DATE_TOL_DAYS, -name, days, gap)
     if gap <= AMOUNT_EXACT:
         return ("match" if days <= DATE_TOL_DAYS else "date_mismatch"), key
     if days <= DATE_TOL_DAYS and _is_conversion(api) and _is_conversion(manual) and gap <= CONVERSION_PCT * abs(api["amount"]):
@@ -248,9 +288,9 @@ def reconcile(api_rows: list[dict], manual_rows: list[dict]) -> Result:
             kind, key = _classify(a, m)
             if kind:
                 rank = 0 if kind == "match" else 1
-                candidates.append((rank, key, i, j, kind))
+                candidates.append((key[0], rank, key, i, j, kind))
     candidates.sort()
-    for _rank, _key, i, j, kind in candidates:
+    for _named, _rank, _key, i, j, kind in candidates:
         if i in used_a or j in used_m:
             continue
         used_a.add(i)
