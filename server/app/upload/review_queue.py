@@ -42,7 +42,7 @@ import logging
 
 from auth import require_upload_token
 from database.connection import backup_db, get_conn
-from database.review import bulk, health_scan, location_scan, rules, service
+from database.review import bulk, category_scan, health_scan, location_scan, rules, service
 from database.review.registry import Conflict
 from database.review.queue import DOMAINS, STATUS_DISMISSED, STATUS_RESOLVED, table as queue
 from fastapi import APIRouter, Depends, HTTPException, Query  # type: ignore
@@ -266,10 +266,13 @@ def explain_backfill(refresh: bool = Query(False)):
 
 
 @router.post("/scan/{domain}", dependencies=[Depends(require_upload_token)])
-def scan(domain: str):
-    """Run a domain's finders on demand. Finance raises items as it categorises, so only Location and Health have a scan."""
+def scan(domain: str, limit: int = Query(category_scan.DEFAULT_LIMIT, ge=1, le=category_scan.MAX_LIMIT)):
+    """Run a domain's finders on demand. Finance raises items as it categorises, so only Location and Health have a scan;
+    ``categories`` tops the category spot check up to ``limit`` open items."""
     if domain == "location":
         return location_scan.scan()
     if domain == "health":
         return health_scan.scan()
-    raise HTTPException(status_code=400, detail="Only the location and health scans exist")
+    if domain == "categories":
+        return category_scan.scan(limit)
+    raise HTTPException(status_code=400, detail="Only the location, health and categories scans exist")
