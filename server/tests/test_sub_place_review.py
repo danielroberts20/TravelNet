@@ -1,0 +1,164 @@
+"""Sub-place and place suggestions in the Location review queue. Invented places and coordinates only."""
+
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import pytest
+
+import database.connection as connection
+from config import general
+from database.location.sub_places.table import SubPlaceRecord, table as subs_table
+from database.location.visit_sub_place_status.table import table as status_table
+from database.location.visit_sub_places.table import table as rows_table
+from database.review import service, sub_place_scan as scan
+from database.review.actions import table as actions_table
+from database.review.queue import table as queue
+from database.review.registry import Conflict
+
+T0 = datetime(2026, 1, 1, 10, tzinfo=timezone.utc)
+M = 1 / 111_320          # one metre of latitude in degrees
+
+
+def at(mins, day=0):
+    return (T0 + timedelta(days=day, minutes=mins)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def points(start, end, metres=0.0, day=0, base=0.0):
+    return [{"timestamp": at(m, day), "latitude": base + metres * M, "longitude": 0.0, "accuracy": 5}
+            for m in range(start, end + 1)]
+
+
+@pytest.fixture
+def db(tmp_path):
+    with patch.object(connection, "DB_FILE", tmp_path / "t.db"), \
+         patch.object(general, "SUB_PLACE_RESCAN_MODE", "live"), \
+         patch.object(general, "SUB_PLACE_SUGGESTIONS", "on"):
+        with connection.get_conn() as conn:
+            conn.executescript("""
+                CREATE TABLE known_places (id INTEGER PRIMARY KEY, label TEXT, latitude REAL, longitude REAL,
+                                           radius_m INTEGER, deleted_at TEXT, merged_into INTEGER);
+                CREATE TABLE place_visits (id INTEGER PRIMARY KEY, known_place_id INTEGER, arrived_at TEXT, departed_at TEXT);
+                CREATE VIEW place_visits_cleaned AS SELECT * FROM place_visits;
+                CREATE TABLE location_unified_clean (timestamp TEXT, latitude REAL, longitude REAL, accuracy REAL);
+                INSERT INTO known_places VALUES (1, 'Park', 0, 0, 500, NULL, NULL);
+            """)
+        for t in (subs_table, rows_table, status_table, queue, actions_table):
+            t.init()
+        yield
+
+
+def visit(visit_id, pts, place=1):
+    with connection.get_conn() as conn:
+        conn.execute("INSERT INTO place_visits VALUES (?, ?, ?, ?)",
+                     (visit_id, place, pts[0]["timestamp"], pts[-1]["timestamp"]))
+        conn.executemany("INSERT INTO location_unified_clean VALUES (:timestamp, :latitude, :longitude, :accuracy)", pts)
+
+
+def items(kind, status="open"):
+    with connection.get_conn() as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM review_queue WHERE kind = ? AND status = ?", (kind, status))]
+
+
+def scalar(sql, *args):
+    with connection.get_conn() as conn:
+        return conn.execute(sql, args).fetchone()[0]
+
+
+def act(item_id, action, params=None):
+    with connection.get_conn() as conn:
+        return service.perform(conn, item_id, action, params or {})
+
+
+def undo(action_id):
+    with connection.get_conn() as conn:
+        return service.undo(conn, action_id)
+
+
+ACTIVE_ROWS = "SELECT COUNT(*) FROM visit_sub_places WHERE removed_at IS NULL"
+
+
+def test_a_stop_needs_time_and_a_spot_needs_two_visits():
+    assert scan.still_stretches(points(0, 9)) == []
+    stop = scan.still_stretches(points(0, 20))[0]
+    assert stop["minutes"] == 20
+    assert scan.cluster_spots([{**stop, "visit_id": 1}], 2, 30) == []
+    spot = scan.cluster_spots([{**stop, "visit_id": 1}, {**stop, "visit_id": 2}], 2, 30)[0]
+    assert (spot["visits"], spot["minutes"], spot["radius_m"]) == (2, 40, 20)
+
+
+def test_naming_a_spot_fills_in_visits_and_undo_takes_them_out(db):
+    visit(1, points(0, 20))
+    visit(2, points(0, 20, day=1))
+    scan.scan()
+    scan.scan()                                     # a second run refreshes, never duplicates
+    (item,) = items("new_spot")
+    with pytest.raises(ValueError):
+        act(item["id"], "name_spot", {"name": " "})
+    done = act(item["id"], "name_spot", {"name": "Bench", "radius_m": "25"})
+    assert scalar("SELECT radius_m FROM sub_places WHERE name = 'Bench'") == 25
+    assert scalar(ACTIVE_ROWS) == 2
+    undo(done["action_id"])
+    assert scalar(ACTIVE_ROWS) == 0
+    assert scalar("SELECT COUNT(*) FROM sub_places WHERE archived_at IS NULL") == 0
+    assert scalar("SELECT COUNT(*) FROM visit_sub_place_status") == 0
+
+
+def test_a_dismissed_spot_is_not_raised_again_and_a_named_one_closes(db):
+    visit(1, points(0, 20))
+    visit(2, points(0, 20, day=1))
+    scan.scan()
+    act(items("new_spot")[0]["id"], "dismiss", {"reason": "not_a_place"})
+    scan.scan()
+    assert items("new_spot") == []
+    visit(3, points(0, 20, metres=200, day=2))
+    visit(4, points(0, 20, metres=200, day=3))
+    scan.scan()
+    assert len(items("new_spot")) == 1
+    subs_table.insert(SubPlaceRecord(known_place_id=1, name="Kiosk", latitude=200 * M, longitude=0.0, radius_m=30))
+    scan.scan()
+    assert items("new_spot") == []
+
+
+def test_a_circle_that_keeps_missing_is_widened_and_restored(db):
+    sub = subs_table.insert(SubPlaceRecord(known_place_id=1, name="Cafe", latitude=0.0, longitude=0.0, radius_m=30))
+    for n in range(3):
+        visit(n + 1, points(0, 20, metres=38, day=n))
+    scan.scan()
+    (item,) = items("spot_fit")
+    assert items("new_spot") == []                  # just outside a circle is that circle's business
+    done = act(item["id"], "widen")
+    assert scalar("SELECT radius_m FROM sub_places WHERE id = ?", sub) == 40
+    assert scalar(ACTIVE_ROWS) == 3
+    undo(done["action_id"])
+    assert scalar("SELECT radius_m FROM sub_places WHERE id = ?", sub) == 30
+    assert scalar(ACTIVE_ROWS) == 0
+    subs_table.update(sub, radius_m=35)
+    with pytest.raises(Conflict):
+        act(item["id"], "widen")
+
+
+def test_time_another_sub_place_already_has_is_not_a_reason_to_widen(db):
+    subs_table.insert(SubPlaceRecord(known_place_id=1, name="Cafe", latitude=0.0, longitude=0.0, radius_m=30))
+    subs_table.insert(SubPlaceRecord(known_place_id=1, name="Bench", latitude=38 * M, longitude=0.0, radius_m=30))
+    for n in range(3):
+        visit(n + 1, points(0, 20, metres=38, day=n))
+    scan.scan()
+    assert items("spot_fit") == []
+
+
+def test_places_you_move_between_are_suggested_until_merged(db):
+    with connection.get_conn() as conn:
+        conn.execute("INSERT INTO known_places VALUES (2, 'Kiosk', ?, 0, 500, NULL, NULL)", (300 * M,))
+    for n, place in enumerate((1, 2, 1, 2)):
+        visit(n + 1, points(n * 15, n * 15 + 10, base=300 * M * (place == 2)), place=place)
+    scan.scan()
+    assert len(items("place_overlap")) == 1
+    with connection.get_conn() as conn:
+        conn.execute("UPDATE known_places SET merged_into = 1 WHERE id = 2")
+    scan.scan()
+    assert items("place_overlap") == []
+
+
+def test_suggestions_can_be_switched_off(db):
+    with patch.object(general, "SUB_PLACE_SUGGESTIONS", "off"):
+        assert scan.scan() == {"mode": "off"}

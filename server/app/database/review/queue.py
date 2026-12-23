@@ -99,6 +99,11 @@ class ReviewQueueTable(BaseTable[ReviewItem]):
     def insert(self, record: ReviewItem) -> None:
         self.add(record.domain, record.kind, record.ref_key, record.title, record.payload)
 
+    def refresh(self, item_id: int, title: str, payload: dict, conn) -> None:
+        """Bring an open item up to date, for a finder whose evidence grows. Closed items are left alone."""
+        conn.execute("UPDATE review_queue SET title = ?, payload = ? WHERE id = ? AND status = 'open'",
+                     (title, json.dumps(payload), item_id))
+
     def add(self, domain: str, kind: str, ref_key: str, title: str, payload: dict | None = None, conn=None) -> int | None:
         """Raise one item. Returns its id, or None if that (domain, kind, ref_key) already exists in any state.
 

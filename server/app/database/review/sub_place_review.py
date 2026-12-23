@@ -1,0 +1,211 @@
+"""
+database/review/sub_place_review.py
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The Location kinds raised by sub_place_scan.py: what each card says and what its buttons do.
+
+    new_spot       "name_spot" creates the sub-place; undo archives it and removes the stays it made
+    spot_fit       "widen" enlarges the sub-place; undo restores the old radius
+    place_overlap  nothing of its own: the card links to the merge dialog, or is dismissed
+
+Anything that changes a sub-place re-runs the rescan for that place once the change is committed, so the effect shows
+at once (it writes stays only while SUB_PLACE_RESCAN_MODE is live).
+"""
+
+import hashlib
+import json
+from datetime import datetime, timezone
+
+from database.connection import to_iso_str
+from database.location.sub_places.table import SubPlaceRecord, table as sub_places_table
+from database.review.registry import Conflict, Kind, register
+
+DOMAIN = "location"
+
+
+def _hash(ex: dict) -> str:
+    keys = ("headline", "reason", "evidence", "actions", "suggestion", "links", "map")
+    return hashlib.sha1(json.dumps({k: ex[k] for k in keys}, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def _generic_actions(reasons: list[str]) -> list[dict]:
+    return [
+        {"id": "dismiss", "label": "Dismiss with a reason", "reversible": True, "needs": ["reason"], "defaults": {},
+         "reasons": reasons, "consequence": "Closes this item and it is never raised again. Nothing else changes. Reversible."},
+        {"id": "snooze", "label": "Snooze", "reversible": True, "needs": ["until"], "defaults": {"until": "7d"},
+         "untils": ["1d", "7d"], "consequence": "Hides it for a day or a week. It returns by itself."},
+        {"id": "ask_later", "label": "Ask me later", "reversible": True, "needs": [], "defaults": {},
+         "consequence": "Moves it to the bottom of the list without deciding."},
+    ]
+
+
+def _explanation(kind: str, headline: str, reason: str, rows: list, actions: list, suggestion: dict,
+                 links: list, map_: dict) -> dict:
+    ex = {"version": 1, "type": kind, "headline": headline, "reason": reason, "cause": None,
+          "evidence": {"table": {"columns": ["", ""], "rows": rows}, "diff": None, "more": {"api": {}, "manual": {}},
+                       "truncated": 0},
+          "context": {}, "account": None, "scope": {"source": "places", "currency": None}, "actions": actions,
+          "suggestion": suggestion, "severity": None, "group_key": kind, "links": links, "map": map_}
+    ex["hash"] = _hash(ex)
+    return ex
+
+
+def _circle(c: dict, label: str, style: str = "current") -> dict:
+    return {"latitude": c["latitude"], "longitude": c["longitude"], "radius_m": c["radius_m"], "label": label, "style": style}
+
+
+def _place_subs(conn, place_id: int) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT id, name, latitude, longitude, radius_m FROM sub_places WHERE known_place_id = ? AND archived_at IS NULL "
+        "AND latitude IS NOT NULL AND radius_m IS NOT NULL", (place_id,))]
+
+
+def _rescan_place(place_id: int):
+    def run():
+        from database.location.sub_places.rescan import rescan
+        rescan(place_id=place_id)
+    return run
+
+
+# --- new_spot --------------------------------------------------------------------------------------------------------
+
+def explain_spot(conn, item: dict) -> dict:
+    p = item["payload"]
+    place_id = p["known_place_id"]
+    if conn.execute("SELECT 1 FROM known_places WHERE id = ?", (place_id,)).fetchone() is None:
+        raise ValueError("the place behind this item is gone")
+    hours = p["minutes"] / 60
+    rows = [["Visits", str(p["visits"])], ["Time at the spot", f"{hours:.1f} h" if hours >= 1 else f"{p['minutes']} min"],
+            ["First seen", str(p["first"])[:10]], ["Last seen", str(p["last"])[:10]]]
+    actions = [{"id": "name_spot", "label": "Name it", "reversible": True, "needs": ["name"],
+                "defaults": {"radius_m": p["radius_m"]},
+                "consequence": "Creates a sub-place here and fills in your past visits. Undo archives it again."}]
+    circles = [_circle(s, s["name"]) for s in _place_subs(conn, place_id)]
+    circles.append(_circle(p, "New spot", "proposed"))
+    return _explanation(
+        "new_spot", f"You keep stopping at one spot inside {p['place']}.",
+        "No sub-place covers it, so these visits only say which place you were at.", rows,
+        actions + _generic_actions(["not_a_place", "other"]),
+        {"action": "name_spot", "confidence": "medium", "code": "repeat_spot", "reason": "Name it if you know what is here.",
+         "params": {}},
+        [{"label": "Open place", "to": f"/location/places?place={place_id}"}],
+        {"circles": circles, "points": p.get("points", [])})
+
+
+def apply_spot(conn, item: dict, action: str, params: dict, ctx: dict) -> dict | None:
+    if action != "name_spot":
+        return None
+    p = item["payload"]
+    name = str(params.get("name") or "").strip()
+    if not name or len(name) > 80:
+        raise ValueError("give the spot a name of up to 80 characters")
+    try:
+        radius = int(params.get("radius_m") or p["radius_m"])
+    except (TypeError, ValueError):
+        raise ValueError("radius must be a whole number of metres")
+    if not 10 <= radius <= 200:
+        raise ValueError("radius must be between 10 and 200 m")
+    type_name = str(params.get("type") or "").strip()
+    type_id = sub_places_table.get_or_create_type(type_name) if type_name else None
+    sub_id = sub_places_table.insert(SubPlaceRecord(
+        known_place_id=p["known_place_id"], name=name, type_id=type_id,
+        latitude=p["latitude"], longitude=p["longitude"], radius_m=radius))
+    return {"close": ("resolved", f"named {name}"), "before": {}, "after": {}, "ledger": {"sub_place_id": sub_id},
+            "after_commit": _rescan_place(p["known_place_id"])}
+
+
+def undo_spot(conn, item: dict, action_row: dict):
+    sub_id = action_row["after"]["ledger"]["sub_place_id"]
+    place_id = item["payload"]["known_place_id"]
+    now = to_iso_str(datetime.now(timezone.utc))
+    conn.execute("UPDATE sub_places SET archived_at = ? WHERE id = ? AND archived_at IS NULL", (now, sub_id))
+    conn.execute("UPDATE visit_sub_places SET removed_at = ?, removed_reason = 'rescan' "
+                 "WHERE sub_place_id = ? AND source = 'auto' AND removed_at IS NULL", (now, sub_id))
+    if not _place_subs(conn, place_id):      # nothing left to be unsure about
+        conn.execute("DELETE FROM visit_sub_place_status WHERE visit_id IN "
+                     "(SELECT id FROM place_visits WHERE known_place_id = ?)", (place_id,))
+    return _rescan_place(place_id)
+
+
+# --- spot_fit --------------------------------------------------------------------------------------------------------
+
+def _current_radius(conn, sub_id: int) -> int:
+    row = conn.execute("SELECT radius_m FROM sub_places WHERE id = ? AND archived_at IS NULL", (sub_id,)).fetchone()
+    if row is None:
+        raise ValueError("the sub-place behind this item is gone")
+    return row["radius_m"]
+
+
+def explain_fit(conn, item: dict) -> dict:
+    p = item["payload"]
+    _current_radius(conn, p["sub_place_id"])
+    old, new = p["radius_m"], p["new_radius_m"]
+    rows = [["Radius now", f"{old} m"], ["Suggested", f"{new} m"], ["Hours counted now", f"{p['hours_now']}"],
+            ["Hours counted then", f"{p['hours_then']}"], ["Visits it would gain", str(p["new_visits"])]]      # time no other sub-place already has
+    actions = [{"id": "widen", "label": f"Widen to {new} m", "reversible": True, "needs": [], "defaults": {"radius_m": new},
+                "consequence": "Changes the radius and works out your past visits again. Undo puts it back."}]
+    circles = [_circle(s, s["name"]) for s in _place_subs(conn, p["known_place_id"])]
+    circles.append(_circle({**p, "radius_m": new}, f"{new} m", "proposed"))
+    return _explanation(
+        "spot_fit", f"{p['name']} may be drawn too small.",
+        f"You are often just outside its circle at {p['place']}.", rows,
+        actions + _generic_actions(["circle_is_right", "other"]),
+        {"action": "widen", "confidence": "medium", "code": "near_misses",
+         "reason": "Check the dots on the map are really this spot.", "params": {"radius_m": new}},
+        [{"label": "Move the pin", "to": f"/location/places?place={p['known_place_id']}"}],
+        {"circles": circles, "points": p.get("points", [])})
+
+
+def apply_fit(conn, item: dict, action: str, params: dict, ctx: dict) -> dict | None:
+    if action != "widen":
+        return None
+    p = item["payload"]
+    old = _current_radius(conn, p["sub_place_id"])
+    new = int(params.get("radius_m") or p["new_radius_m"])
+    if old != p["radius_m"]:
+        raise Conflict("the radius has changed since this was suggested; scan again")
+    if not old < new <= old + 50:
+        raise ValueError("the new radius must be larger, by at most 50 m")
+    conn.execute("UPDATE sub_places SET radius_m = ? WHERE id = ?", (new, p["sub_place_id"]))
+    return {"close": ("resolved", f"widened to {new} m"), "before": {}, "after": {},
+            "ledger": {"sub_place_id": p["sub_place_id"], "old_radius_m": old, "new_radius_m": new},
+            "after_commit": _rescan_place(p["known_place_id"])}
+
+
+def undo_fit(conn, item: dict, action_row: dict):
+    ledger = action_row["after"]["ledger"]
+    if _current_radius(conn, ledger["sub_place_id"]) != ledger["new_radius_m"]:
+        raise Conflict("the radius has changed since; set it on the Places page instead")
+    conn.execute("UPDATE sub_places SET radius_m = ? WHERE id = ?", (ledger["old_radius_m"], ledger["sub_place_id"]))
+    return _rescan_place(item["payload"]["known_place_id"])
+
+
+# --- place_overlap ---------------------------------------------------------------------------------------------------
+
+def explain_overlap(conn, item: dict) -> dict:
+    p = item["payload"]
+    a, b = p["places"]
+    rows = [["Moves between them", str(p["moves"])], ["Distance apart", f"{p['distance_m']} m"],
+            [a["name"], f"radius {a['radius_m']} m"], [b["name"], f"radius {b['radius_m']} m"]]
+    return _explanation(
+        "place_overlap", f"{a['name']} and {b['name']} may be one place.",
+        "Their circles overlap and you move back and forth between them.", rows,
+        _generic_actions(["separate_places", "other"]),
+        {"action": "ask_later", "confidence": "low", "code": "overlap",
+         "reason": "Use Merge if they are one place.", "params": {}},
+        [{"label": "Merge…", "to": f"/location/places?merge={a['id']},{b['id']}"},
+         {"label": f"Open {a['name']}", "to": f"/location/places?place={a['id']}"},
+         {"label": f"Open {b['name']}", "to": f"/location/places?place={b['id']}"}],
+        {"circles": [_circle(a, a["name"]), _circle(b, b["name"])], "points": []})
+
+
+def _no_apply(conn, item, action, params, ctx):
+    return None
+
+
+def _no_undo(conn, item, action_row):
+    return None
+
+
+register(DOMAIN, "new_spot", Kind(explain=explain_spot, apply=apply_spot, undo=undo_spot))
+register(DOMAIN, "spot_fit", Kind(explain=explain_fit, apply=apply_fit, undo=undo_fit))
+register(DOMAIN, "place_overlap", Kind(explain=explain_overlap, apply=_no_apply, undo=_no_undo))

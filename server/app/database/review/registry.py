@@ -8,8 +8,11 @@ Each review kind registers how it explains itself and what its own actions do, s
     apply(conn, item, action, params, ctx) -> dict | None
                                      run a kind-specific action ("accept_api", "edit", ...). Returns
                                      {"close": (status, resolution) | None, "before": {...}, "after": {...},
-                                      "ledger": {...} | None}. Returns None for an action the kind does not own.
-    undo(conn, item, action_row)     reverse any money-row change the action made (queue state is restored by the
+                                     
+                                      "ledger": {...} | None, "after_commit": callable (optional)}. Returns None
+                                      for an action the kind does not own.
+    undo(conn, item, action_row)     reverse any change the action made, only called when it returned a ledger; may
+                                     return a callable to run after the commit (queue state is restored by the
                                      service). Raise ``Conflict`` if the data changed since and a clean undo is unsafe.
 
 The generic actions (dismiss, snooze, ask_later) are handled by database/review/service.py for every kind.
@@ -50,4 +53,4 @@ def _load() -> None:
     global _loaded
     if not _loaded:
         _loaded = True
-        from database.review import category_check, location_review, sleep_overlap, txn_mismatch  # noqa: F401  (each registers itself)
+        from database.review import category_check, location_review, sleep_overlap, sub_place_review, txn_mismatch  # noqa: F401  (each registers itself)

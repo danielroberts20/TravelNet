@@ -88,10 +88,13 @@ def stay_confidence(points: list[dict], sub_place: dict, rivals: list[dict]) -> 
 
 
 def scored_stays(subs: list[dict], points: list[dict], min_dwell_mins: float,
-                 exit_tolerance_mins: float) -> list[tuple[int, str, str, float]]:
-    """Every qualifying stay as (sub_place_id, arrived_at, departed_at, confidence)."""
+                 exit_tolerance_mins: float, only: set | None = None) -> list[tuple[int, str, str, float]]:
+    """Every qualifying stay as (sub_place_id, arrived_at, departed_at, confidence). ``only`` limits which sub-places
+    are looked for; the rest still count as rivals."""
     out = []
     for sp in subs:
+        if only is not None and sp["id"] not in only:
+            continue
         # A sub-place much wider than this one is an area holding it, not a rival for the same spot.
         rivals = [o for o in subs if o["id"] != sp["id"] and o["radius_m"]
                   and max(o["radius_m"], sp["radius_m"]) < AREA_RADIUS_RATIO * min(o["radius_m"], sp["radius_m"])]

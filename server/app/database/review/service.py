@@ -9,6 +9,7 @@ an action changes the item's queue state (and, for ``edit`` only, one money row,
 """
 
 import json
+import logging
 from datetime import date, datetime, timedelta, timezone
 
 from database.review import registry
@@ -16,12 +17,22 @@ from database.review.actions import table as actions
 from database.review.queue import _row, table as queue
 from database.review.registry import Conflict
 
-DISMISS_REASONS = ("fee_folded", "bank_rounding", "known_quirk", "before_link_date", "zero_amount", "bad_fix", "real_travel", "not_a_place", "not_sure", "other")
+DISMISS_REASONS = ("fee_folded", "bank_rounding", "known_quirk", "before_link_date", "zero_amount", "bad_fix", "real_travel", "not_a_place", "separate_places", "circle_is_right", "not_sure", "other")
+logger = logging.getLogger(__name__)
 STATE_COLS = ("status", "resolution", "resolved_at", "resolved_by", "snoozed_until", "deferred_at")
 
 
 class NotFound(Exception):
     pass
+
+
+def _run_after(after_commit) -> None:
+    """Run a kind's follow-up once its change is committed. A failure is logged: the change itself has happened."""
+    if callable(after_commit):
+        try:
+            after_commit()
+        except Exception:
+            logger.warning("Follow-up after a review action failed", exc_info=True)
 
 
 def _now() -> str:
@@ -149,7 +160,7 @@ def perform(conn, item_id: int, action: str, params: dict | None = None, note: s
         raise ValueError(f"{action!r} is not offered for this item (offered: {', '.join(sorted(offered))})")
     before = _state(item)
     new = dict(before)
-    ledger, snap = None, None
+    ledger, snap, after_commit = None, None, None
     if action == "dismiss":
         reason = params.get("reason")
         if reason not in DISMISS_REASONS:
@@ -168,11 +179,12 @@ def perform(conn, item_id: int, action: str, params: dict | None = None, note: s
             raise ValueError(f"unknown action {action!r}")
         status, resolution = out["close"]
         new.update(status=status, resolution=resolution, resolved_at=_now(), resolved_by=actor, snoozed_until=None)
-        ledger, snap = out.get("ledger"), out.get("snapshot")
+        ledger, snap, after_commit = out.get("ledger"), out.get("snapshot"), out.get("after_commit")
     _set_state(conn, item_id, new)
     after = {**new, **({"ledger": ledger} if ledger else {})}
     action_id = actions.log(conn, item_id, action, actor, params, note, before, after, snap, batch_id=batch_id)
     conn.commit()
+    _run_after(after_commit)
     return {"action_id": action_id, "item": _load(conn, item_id)}
 
 
@@ -188,13 +200,15 @@ def undo(conn, action_id: int, actor: str = "manual") -> dict:
         raise ValueError(f"undo the newer action ({latest['id']}: {latest['action']}) first")
     item = _load(conn, row["item_id"])
     kind = registry.get(item["domain"], item["kind"])
+    after_commit = None
     if kind and (row.get("after") or {}).get("ledger"):
-        kind.undo(conn, item, row)              # raises Conflict before anything is changed
+        after_commit = kind.undo(conn, item, row)              # raises Conflict before anything is changed
     cur = _state(item)
     _set_state(conn, item["id"], {c: (row["before"] or {}).get(c) for c in STATE_COLS})
     undo_id = actions.log(conn, item["id"], "undo", actor, before=cur, after=_state(_load(conn, item["id"])), undoes=action_id)
     actions.mark_undone(conn, action_id, undo_id)
     conn.commit()
+    _run_after(after_commit)
     return {"undo_id": undo_id, "item": _load(conn, item["id"])}
 
 
