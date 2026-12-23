@@ -31,7 +31,7 @@ from scheduled_tasks.categorise_transactions import (
 )
 
 MODEL_NAME = "categoriser_eval"
-VERSION = "2"
+VERSION = "3"
 HOLDOUT_UNTIL = "2026-12-23"   # the test set is drawn from transactions dated before this
 HOLDOUT_FRACTION = 0.2
 
@@ -65,18 +65,19 @@ def llm_signature(llm, model: str, block: str) -> str:
     return hashlib.sha256(f"{model}\n{llm.build_transaction_prompt(block)}".encode()).hexdigest()[:16]
 
 
-async def ask_llm(llm, rows: list[dict], block: str, logger=None) -> dict[str, list]:
+async def ask_llm(llm, rows: list[dict], block, logger=None) -> dict[str, list]:
     """{row key: [category, sub_category, confidence]} for the rows the model answered.
 
-    The same short form, batch size and pair validation as the live flow. Stand-in ids are sent, because a bank id
-    is not unique across accounts.
+    The same short form, batch size and pair validation as the live flow. ``block`` is the examples text, or a function
+    that builds it from the rows in one batch. Stand-in ids are sent, because a bank id is not unique across accounts.
     """
+    block_for = block if callable(block) else lambda _rows: block
     by_id = {f"e{i:04d}": row for i, row in enumerate(rows)}
     payload = [prepare_for_llm({**row, "id": short, "is_internal": 0}) for short, row in by_id.items()]
     answers: dict[str, list] = {}
     for number, batch in enumerate(get_batches(payload, BATCH_SIZE), start=1):
         try:
-            response = await llm.classify_transactions(batch, block)
+            response = await llm.classify_transactions(batch, block_for([by_id[i["id"]] for i in batch]))
             if logger and "error" in response:
                 logger.warning(f"Evaluation batch {number} could not be read: {response['error']}")
             items = [i for i in response.get("contents", []) if i.get("id") in by_id]
@@ -107,7 +108,10 @@ def _sure(predictions: list) -> list:
     return [(p[0], 1.0) if p else None for p in predictions]
 
 
-def build_report(train: list[dict], test: list[dict], answers: dict | None, *, reviewed: int) -> dict:
+def build_report(train: list[dict], test: list[dict], answers: dict | None, *, reviewed: int,
+                 similar: dict | None = None) -> dict:
+    """``answers`` are OpenAI's with the live flow's examples. ``similar`` are its answers with the most similar past
+    transactions, for the rows the new design would send; they are asked in the batches live mode would send."""
     truth = [label(r) for r in test]
     known = {name_key(r) for r in train}
     unseen = [i for i, r in enumerate(test) if name_key(r) not in known]
@@ -129,8 +133,12 @@ def build_report(train: list[dict], test: list[dict], answers: dict | None, *, r
         add("live", "What the live flow does today", [m or p for m, p in zip(live_memory, llm)],
             openai_rows=live_memory.count(None))
         add("llm", "OpenAI prompt alone", llm, openai_rows=len(llm))
+        # Every row the new design sends must have an answer with similar examples, else the current prompt's are used.
+        complete = similar is not None and all(row_key(r) in similar for r, a in zip(test, on_pi) if not a)
+        rest = _llm_predictions(test, similar) if complete else llm
         add("layered", f"New design: memory, then the local model when at least {local.MIN_CONFIDENCE:.0%} sure, "
-            "then OpenAI", [a or b for a, b in zip(on_pi, llm)], openai_rows=on_pi.count(None))
+            "then OpenAI" + (" with similar past transactions" if complete else ""),
+            [a or b for a, b in zip(on_pi, rest)], openai_rows=on_pi.count(None))
     add("first_guess", "Stored first guesses (older prompts and category list)", [
         ((r["original_category"], r["original_sub_category"]), r["original_confidence"])
         if r["original_category"] else None for r in test])
@@ -183,27 +191,42 @@ async def evaluate(rows: list[dict], previous: dict, *, llm, llm_model: str, run
     if not test:
         return None, previous
     block = examples_block(train)
-    signature = llm_signature(llm, llm_model, block)
-    cache = previous.get("llm") or {}
-    asked = 0
-    if run_llm:
+
+    def similar_block(batch: list[dict]) -> str:
+        return format_examples_block(local.similar_examples(train, batch), "OWNER'S SIMILAR PAST TRANSACTIONS")
+
+    async def answers_for(cache: dict, signature: str, examples, wanted: list[dict]) -> tuple[dict, int]:
+        """The cached answers for one way of picking examples, asking OpenAI for the missing ones on a paid run."""
+        if not run_llm:
+            return cache, 0
         kept = dict(cache.get("answers") or {}) if cache.get("signature") == signature else {}
-        missing = [r for r in test if row_key(r) not in kept]
-        new = await ask_llm(llm, missing, block, logger) if missing else {}
-        asked = len(new)
+        missing = [r for r in wanted if row_key(r) not in kept]
+        new = await ask_llm(llm, missing, examples, logger) if missing else {}
         if new:   # a run that got nothing back leaves the earlier answers alone
             cache = {"signature": signature, "model": llm_model, "answers": {**kept, **new},
                      "asked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-    answers = cache.get("answers") or {}
-    answered = sum(row_key(r) in answers for r in test)
+        return cache, len(new)
 
-    report = build_report(train, test, answers if answered else None, reviewed=len(rows))
-    report["llm"] = {"model": cache.get("model", llm_model), "answered": answered, "asked_this_run": asked,
-                     "asked_at": cache.get("asked_at")}
-    if answered and cache.get("signature") != signature:
+    hard = [r for r, a in zip(test, local.answers(train, test)) if not a]   # what the new design sends to OpenAI
+    signature = llm_signature(llm, llm_model, block)
+    similar_signature = llm_signature(llm, llm_model, "".join(map(similar_block, get_batches(hard, BATCH_SIZE))))
+    cache, asked = await answers_for(previous.get("llm") or {}, signature, block, test)
+    similar, asked_similar = await answers_for(previous.get("similar") or {}, similar_signature, similar_block, hard)
+
+    answers, closest = cache.get("answers") or {}, similar.get("answers") or {}
+    answered = sum(row_key(r) in answers for r in test)
+    answered_similar = sum(row_key(r) in closest for r in hard)
+
+    report = build_report(train, test, answers if answered else None, reviewed=len(rows),
+                          similar=closest or None)
+    report["llm"] = {"model": cache.get("model", llm_model), "answered": answered, "asked_this_run": asked + asked_similar,
+                     "answered_similar": answered_similar, "sent_similar": len(hard), "asked_at": cache.get("asked_at")}
+    if (answered and cache.get("signature") != signature) or (answered_similar and similar.get("signature") != similar_signature):
         report["llm"]["note"] = ("The model, prompt or examples have changed since OpenAI was last asked. "
                                  "Run the flow with run_llm to measure the current ones.")
     params = {"holdout": frozen}
     if cache:
         params["llm"] = cache
+    if similar:
+        params["similar"] = similar
     return report, params

@@ -90,6 +90,27 @@ def _matrix(rows: list[dict]) -> np.ndarray:
     return matrix / np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1)
 
 
+def nearest(train: list[dict], rows: list[dict], *, per_row: int, limit: int) -> list[dict]:
+    """The reviewed transactions most like any of ``rows``, at most ``limit``, closest first.
+
+    Every row gets its nearest one before any row gets a second. Two examples with the same name, direction and
+    answer say the same thing, so only one is kept.
+    """
+    if not train or not rows:
+        return []
+    similarity = _matrix(rows) @ _matrix(train).T
+    order = np.argsort(-similarity, axis=1, kind="stable")[:, :per_row]
+    picked, seen = [], set()
+    for rank in range(order.shape[1]):
+        for i in order[:, rank]:
+            example = train[int(i)]
+            key = (name_key(example), example["amount"] < 0, label(example))
+            if key not in seen and len(picked) < limit:
+                seen.add(key)
+                picked.append(example)
+    return picked
+
+
 def _softmax(z: np.ndarray) -> np.ndarray:
     exp = np.exp(z - z.max(axis=1, keepdims=True))
     return exp / exp.sum(axis=1, keepdims=True)

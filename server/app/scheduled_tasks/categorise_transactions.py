@@ -8,6 +8,7 @@ from config import general
 from config.editable import load_overrides
 from config.general import TRANSACTION_SUBCATEGORIES
 from database.connection import get_conn
+from database.review import category_scan
 from database.transaction.aliases import table as aliases_table
 from database.transaction.decisions import DecisionRecord, table as decisions_table
 from database.transaction.feedback import table as feedback_table, normalise_merchant
@@ -67,8 +68,8 @@ def validate_classifications(classified_data: list[dict]) -> tuple[list, list]:
     return valid, rejected
 
 
-def format_examples_block(examples: list[dict]) -> str:
-    """The owner's past corrections as a prompt section, or "" when there are none.
+def format_examples_block(examples: list[dict], title: str = "OWNER'S PAST CORRECTIONS") -> str:
+    """The owner's past answers as a prompt section, or "" when there are none.
 
     Each example is shown in the same short keys the model sees for real transactions, so it can match them up.
     Only the sign of the amount is given: the direction matters (Friends & Family sent vs received), the size does not.
@@ -88,7 +89,7 @@ def format_examples_block(examples: list[dict]) -> str:
         })
         lines.append(f'{shown} -> category: {ex["category"]}, sub_category: {ex["sub_category"]}')
     return (
-        "### OWNER'S PAST CORRECTIONS\n"
+        f"### {title}\n"
         "These are real transactions the owner has already checked, and the answer they chose. "
         "Treat them as authoritative: when a transaction below is the same merchant or the same kind of purchase, "
         "give the same category and sub_category. (`amt` is only -1 for money out and 1 for money in here.)\n\n"
@@ -116,6 +117,15 @@ def split_known_merchants(transactions: list[dict], known: dict) -> tuple[list[d
         else:
             remaining.append(tx)
     return answered, remaining
+
+def examples_for(train: list[dict], batch: list[dict], fallback: str, logger) -> str:
+    """The examples section for one batch: the reviewed transactions most like it, or ``fallback`` if that fails."""
+    try:
+        return format_examples_block(local.similar_examples(train, batch), "OWNER'S SIMILAR PAST TRANSACTIONS") or fallback
+    except Exception as e:
+        logger.warning(f"Similar examples could not be picked, using the latest corrections: {e}")
+        return fallback
+
 
 def local_proposals(transactions: list[dict], logger) -> dict[tuple, tuple]:
     """{(id, source, currency): (step, (category, sub_category), confidence)} from the steps that run on the Pi.
@@ -234,24 +244,27 @@ async def categorise_transactions_flow():
     # Rows that can be answered without the model are answered first; the rest of the batch sees the owner's recent
     # corrections as examples. Only in live mode do the local steps decide anything; in shadow they are just recorded.
     known_txns = 0
+    written: list[dict] = []
     if mode == "live" and proposals:
         answered, transactions = split_local(transactions, proposals)
     else:
         answered, transactions = split_known_merchants(transactions, feedback_table.known_merchants())
     if answered:
         known_txns = update_transaction_categories(answered, run_at, mode, proposals)
+        written += answered
         logger.info(f"{known_txns} transactions answered without the model.")
     examples_block = format_examples_block(feedback_table.examples(MAX_EXAMPLES))
+    # In live mode each batch instead sees the reviewed transactions most like it.
+    reviewed = local.load_rows(get_conn(read_only=True)) if mode == "live" and transactions else []
 
-    token_transactions = list(map(prepare_for_llm, transactions))
-
-    batches = get_batches(token_transactions, BATCH_SIZE)
-    total_batches = math.ceil(len(token_transactions) / BATCH_SIZE)
+    total_batches = math.ceil(len(transactions) / BATCH_SIZE)
     valid_txns = 0
     reject_txns = 0
-    for i, batch in enumerate(batches):
+    for i, rows in enumerate(get_batches(transactions, BATCH_SIZE)):
+        batch = list(map(prepare_for_llm, rows))
+        block = examples_for(reviewed, rows, examples_block, logger) if reviewed else examples_block
         try:
-            llm_response = await llm.classify_transactions(batch, examples_block)
+            llm_response = await llm.classify_transactions(batch, block)
             batch_data = llm_response.get("contents", [])
 
             sent_ids = {tx['id'] for tx in batch}
@@ -270,7 +283,9 @@ async def categorise_transactions_flow():
             if rejected:
                 logger.warning(f"Some transactions produced invalid category-subcategory pairs.")
                 reject_txns += update_transaction_categories(rejected, run_at, mode, proposals)
+                written += rejected
             valid_txns += update_transaction_categories(valid, run_at, mode, proposals)
+            written += valid
 
         except Exception as e:
             logger.error(f"Batch {i+1} LLM call failed: {e}")
@@ -283,8 +298,17 @@ async def categorise_transactions_flow():
     except Exception as e:
         logger.warning(f"Name rules could not be applied: {e}")
         named = {"applied": 0, "flagged": 0}
+    # Rows nobody is sure about go to Review. Like the name rules, a failure here must not fail the run.
+    try:
+        with get_conn() as conn:
+            unsure = category_scan.raise_unsure(
+                conn, [(i.get('id'), i.get('src'), i.get('cur')) for i in written], general.CATEGORY_REVIEW_BELOW)
+        logger.info(f"{unsure} unsure transactions sent to Review.")
+    except Exception as e:
+        logger.warning(f"Unsure transactions could not be sent to Review: {e}")
+        unsure = 0
     result = {"categorised": valid_txns, "rejected": reject_txns, "from_known_merchants": known_txns,
               "mode": mode, "local_answers": len(proposals),
-              "named": named["applied"], "flagged": named["flagged"]}
+              "named": named["applied"], "flagged": named["flagged"], "sent_to_review": unsure}
     record_flow_result(result)
     return result

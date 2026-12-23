@@ -368,6 +368,8 @@ RECONCILE_WINDOW_DAYS = editable("RECONCILE_WINDOW_DAYS", "Bank APIs: how many d
 REVIEW_ALERT_GBP = editable("REVIEW_ALERT_GBP", "Review queue: a new finance item with at least this much money at stake (GBP) gets an immediate push when the reconcile run raises it, instead of waiting for the daily digest; 0 turns the immediate push off", group="Financial")(50.0)
 CATEGORISER_MODE = editable("CATEGORISER_MODE", "Spend categorisation: off (merchant memory then OpenAI), shadow (the same, and also record what the local memory and model would have said) or live (the local steps answer first and only the rest go to OpenAI)", group="Finance")("shadow")
 
+CATEGORY_REVIEW_BELOW = editable("CATEGORY_REVIEW_BELOW", "A transaction categorised with less than this confidence (0 to 1) is sent to Review; 0 turns this off", group="Finance")(0.8)
+
 TRANSACTION_CATEGORIES = editable("TRANSACTION_CATEGORIES", "Distinct categories to classify transactions using LLM-based classification", group="Financial")({
     "Housing": "Long-stay rent where the owner lives, home repairs, furnishings and home insurance. Nights booked while travelling belong in Travel & Leisure.",
     "Utilities": "Recurring bills for electricity, gas, water, heating, internet, and mobile phone services.",
