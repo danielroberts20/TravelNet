@@ -366,6 +366,8 @@ BANK_SHADOW_BACKFILL_DAYS = editable("BANK_SHADOW_BACKFILL_DAYS", "Bank APIs: ho
 BANK_DIVERT_MANUAL = editable("BANK_DIVERT_MANUAL", "Bank APIs: keep manual Revolut and Wise rows that a live API account now owns in transactions_manual (for the reconciliation) instead of dropping them", group="Financial")(False)
 RECONCILE_WINDOW_DAYS = editable("RECONCILE_WINDOW_DAYS", "Bank APIs: how many days back the daily reconcile compares API rows with manual uploads (it stops at the newest manual row)", group="Financial")(120)
 REVIEW_ALERT_GBP = editable("REVIEW_ALERT_GBP", "Review queue: a new finance item with at least this much money at stake (GBP) gets an immediate push when the reconcile run raises it, instead of waiting for the daily digest; 0 turns the immediate push off", group="Financial")(50.0)
+CATEGORISER_MODE = editable("CATEGORISER_MODE", "Spend categorisation: off (merchant memory then OpenAI), shadow (the same, and also record what the local memory and model would have said) or live (the local steps answer first and only the rest go to OpenAI)", group="Finance")("shadow")
+
 TRANSACTION_CATEGORIES = editable("TRANSACTION_CATEGORIES", "Distinct categories to classify transactions using LLM-based classification", group="Financial")({
     "Housing": "Long-stay rent where the owner lives, home repairs, furnishings and home insurance. Nights booked while travelling belong in Travel & Leisure.",
     "Utilities": "Recurring bills for electricity, gas, water, heating, internet, and mobile phone services.",
