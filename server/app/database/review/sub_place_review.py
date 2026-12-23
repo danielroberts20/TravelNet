@@ -6,6 +6,7 @@ The Location kinds raised by sub_place_scan.py: what each card says and what its
     new_spot       "name_spot" creates the sub-place; undo archives it and removes the stays it made
     spot_fit       "widen" enlarges the sub-place; undo restores the old radius
     place_overlap  nothing of its own: the card links to the merge dialog, or is dismissed
+    place_radius   "shrink" gives the place a smaller radius; undo restores what it had
 
 Anything that changes a sub-place re-runs the rescan for that place once the change is committed, so the effect shows
 at once (it writes stays only while SUB_PLACE_RESCAN_MODE is live).
@@ -15,6 +16,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
+from config import general
 from database.connection import to_iso_str
 from database.location.sub_places.table import SubPlaceRecord, table as sub_places_table
 from database.review.registry import Conflict, Kind, register
@@ -198,6 +200,61 @@ def explain_overlap(conn, item: dict) -> dict:
         {"circles": [_circle(a, a["name"]), _circle(b, b["name"])], "points": []})
 
 
+# --- place_radius ----------------------------------------------------------------------------------------------------
+
+def _place_radius(conn, place_id: int) -> int | None:
+    row = conn.execute("SELECT radius_m FROM known_places WHERE id = ? AND deleted_at IS NULL AND merged_into IS NULL",
+                       (place_id,)).fetchone()
+    if row is None:
+        raise Conflict("that place no longer exists")
+    return row["radius_m"]
+
+
+def explain_radius(conn, item: dict) -> dict:
+    p = item["payload"]
+    old, new = p["radius_m"], p["new_radius_m"]
+    still = [n["label"] for n in p["neighbours"] if n["still"]]
+    rows = [["Radius now", f"{old} m"], ["Suggested", f"{new} m"], ["Furthest you have stopped", f"{p['furthest_m']} m"],
+            ["Stops counted", str(p["stops"])], ["Overlaps now", ", ".join(n["label"] for n in p["neighbours"])],
+            ["Would still overlap", ", ".join(still) or "nothing"]]
+    actions = [{"id": "shrink", "label": f"Shrink to {new} m", "reversible": True, "needs": [],
+                "defaults": {"radius_m": new},
+                "consequence": "Applies from now on; past visits stay as they are. Undo puts the old radius back."}]
+    circles = [{**_circle(p, f"{old} m"), "frame": True}]
+    circles += [_circle(n, n["label"]) for n in p["neighbours"]]
+    circles.append(_circle({**p, "radius_m": new}, f"{new} m", "proposed"))
+    return _explanation(
+        "place_radius", f"{p['place']} is drawn bigger than you use it.",
+        "Its circle reaches into a neighbouring place, and every stop you have made there is well inside it.", rows,
+        actions + _generic_actions(["circle_is_right", "other"]),
+        {"action": "shrink", "confidence": "medium", "code": "unused_area",
+         "reason": "Check the map: the dashed circle should still cover the whole place.", "params": {"radius_m": new}},
+        [{"label": "Open place", "to": f"/location/places?place={p['known_place_id']}"}],
+        {"circles": circles, "points": p.get("points", [])})
+
+
+def apply_radius(conn, item: dict, action: str, params: dict, ctx: dict) -> dict | None:
+    if action != "shrink":
+        return None
+    p = item["payload"]
+    if _place_radius(conn, p["known_place_id"]) != p["own_radius_m"]:
+        raise Conflict("the radius has changed since this was suggested; scan again")
+    new = int(params.get("radius_m") or p["new_radius_m"])
+    if not general.LOCATION_STATIONARITY_RADIUS_M <= new < p["radius_m"]:
+        raise ValueError(f"the new radius must be smaller, and at least {general.LOCATION_STATIONARITY_RADIUS_M} m")
+    conn.execute("UPDATE known_places SET radius_m = ? WHERE id = ?", (new, p["known_place_id"]))
+    return {"close": ("resolved", f"shrunk to {new} m"), "before": {}, "after": {},
+            "ledger": {"known_place_id": p["known_place_id"], "old_radius_m": p["own_radius_m"], "new_radius_m": new}}
+
+
+def undo_radius(conn, item: dict, action_row: dict):
+    ledger = action_row["after"]["ledger"]
+    if _place_radius(conn, ledger["known_place_id"]) != ledger["new_radius_m"]:
+        raise Conflict("the radius has changed since; set it on the Places page instead")
+    conn.execute("UPDATE known_places SET radius_m = ? WHERE id = ?",
+                 (ledger["old_radius_m"], ledger["known_place_id"]))
+
+
 def _no_apply(conn, item, action, params, ctx):
     return None
 
@@ -208,4 +265,5 @@ def _no_undo(conn, item, action_row):
 
 register(DOMAIN, "new_spot", Kind(explain=explain_spot, apply=apply_spot, undo=undo_spot))
 register(DOMAIN, "spot_fit", Kind(explain=explain_fit, apply=apply_fit, undo=undo_fit))
+register(DOMAIN, "place_radius", Kind(explain=explain_radius, apply=apply_radius, undo=undo_radius))
 register(DOMAIN, "place_overlap", Kind(explain=explain_overlap, apply=_no_apply, undo=_no_undo))

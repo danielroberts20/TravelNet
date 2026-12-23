@@ -159,6 +159,50 @@ def test_places_you_move_between_are_suggested_until_merged(db):
     assert items("place_overlap") == []
 
 
+def neighbour(metres, place_id=2, radius=500):
+    with connection.get_conn() as conn:
+        conn.execute("INSERT INTO known_places VALUES (?, 'Kiosk', ?, 0, ?, NULL, NULL)", (place_id, metres * M, radius))
+
+
+def radius_of(place_id=1):
+    return scalar("SELECT radius_m FROM known_places WHERE id = ?", place_id)
+
+
+def test_an_oversized_place_is_shrunk_and_restored(db):
+    neighbour(600)
+    for n in range(2):
+        visit(n + 1, points(0, 20, metres=40, day=n))
+    scan.scan()
+    (item,) = items("place_radius")
+    done = act(item["id"], "shrink")
+    assert radius_of() == 300          # half of the 600 m between two 500 m circles
+    scan.scan()
+    assert items("place_radius") == []
+    undo(done["action_id"])
+    assert radius_of() == 500
+
+
+def test_a_place_is_never_shrunk_past_where_you_stop(db):
+    neighbour(300)
+    for n in range(2):
+        visit(n + 1, points(0, 20, metres=-330, day=n))      # stops on the far side from the neighbour
+    scan.scan()
+    (item,) = items("place_radius")
+    assert act(item["id"], "shrink") and radius_of() == 375  # 330 + 25 spare, rounded up
+
+
+def test_no_radius_card_without_a_neighbour_or_while_a_merge_is_undecided(db):
+    for n in range(2):
+        visit(n + 1, points(0, 20, day=n))
+    scan.scan()
+    assert items("place_radius") == []
+    neighbour(300)
+    for n, place in enumerate((2, 1, 2, 1)):
+        visit(n + 10, points(n * 15, n * 15 + 10, day=5, base=300 * M * (place == 2)), place=place)
+    scan.scan()
+    assert items("place_overlap") and items("place_radius") == []
+
+
 def test_suggestions_can_be_switched_off(db):
     with patch.object(general, "SUB_PLACE_SUGGESTIONS", "off"):
         assert scan.scan() == {"mode": "off"}
