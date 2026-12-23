@@ -422,9 +422,16 @@ def list_place_visits(place_id: int):
             WHERE known_place_id = ?
             ORDER BY arrived_at DESC
         """, (place_id,)).fetchall()
+        # Visits the rescan could not place, unless a sub-place has been added to them since.
+        unknown = {r[0] for r in conn.execute("""
+            SELECT s.visit_id FROM visit_sub_place_status s
+            JOIN place_visits v ON v.id = s.visit_id AND v.known_place_id = ?
+            WHERE s.status IN ('unsure', 'unknown')
+              AND NOT EXISTS (SELECT 1 FROM visit_sub_places x WHERE x.visit_id = s.visit_id AND x.removed_at IS NULL)
+        """, (place_id,))}
     return {
         "timezone": dict(kp).get("timezone"),
-        "visits": [_visit_row_to_dict(r) for r in rows],
+        "visits": [{**_visit_row_to_dict(r), "sub_place_unknown": r["id"] in unknown} for r in rows],
     }
 
 # ---------------------------------------------------------------------------

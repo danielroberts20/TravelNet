@@ -1,0 +1,384 @@
+"""
+database/review/sub_place_scan.py
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Finders that raise sub-place and place suggestions into the Location review queue.
+
+    new_spot       the owner keeps stopping at one spot inside a place where no sub-place is
+    spot_fit       widening a sub-place a little would pick up visits or hours it now misses
+    place_overlap  two places overlap and the owner moves back and forth between them
+    place_radius   a place's circle reaches into a neighbour's and is bigger than the stops inside it need
+
+Nothing here changes a place or sub-place. The card's own actions do (sub_place_review.py). An item is matched to
+what is already in the queue (in any state), so a dismissed suggestion is not raised again. An open item is refreshed
+as visits build up and closed once it no longer applies.
+
+``still_stretches`` and ``cluster_spots`` are pure (tested directly).
+"""
+
+import json
+import logging
+import math
+from collections import Counter
+from datetime import datetime, timezone
+
+from config import general
+from database.connection import get_conn
+from database.location.sub_places.attribution import AREA_RADIUS_RATIO, _epoch, scored_stays, usable_points
+from database.review.queue import STATUS_OPEN, STATUS_RESOLVED, table as queue
+from util import haversine_m
+
+logger = logging.getLogger(__name__)
+
+DOMAIN = "location"
+STILL_M = 30                 # points this close to where a stretch began count as staying put
+STILL_MINS = 10
+CLUSTER_M = 40               # stretches whose centres are this close are one spot
+SAME_SPOT_M = 50             # a cluster this close to a queued one is the same suggestion
+EDGE_M = 25                  # closer than this to a circle is that sub-place's business, not a new spot
+WIDEN_STEPS = (5, 10, 15, 20, 25)
+FIT_MIN_HOURS = 5.0          # or: at least this many more hours, and a quarter more than now
+OVERLAP_GAP_SECS = 30 * 60
+MAX_POINTS = 150             # per card map
+RADIUS_SPARE_M = 25          # room left beyond the furthest stop when a place is made smaller
+SHRINK_MIN_M = 100           # a smaller saving than this is not worth a card
+SHRINK_MIN_STOPS = 2
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _dist(a, b) -> float:
+    return haversine_m(a["latitude"], a["longitude"], b["latitude"], b["longitude"])
+
+
+def _sample(points: list[dict]) -> list[list[float]]:
+    step = max(1, len(points) // MAX_POINTS)
+    return [[round(p["latitude"], 6), round(p["longitude"], 6)] for p in points[::step][:MAX_POINTS]]
+
+
+def still_stretches(points: list[dict], still_m: float = STILL_M, min_mins: float = STILL_MINS) -> list[dict]:
+    """Stretches spent within ``still_m`` of where they began, lasting at least ``min_mins``."""
+    out, i = [], 0
+    while i < len(points):
+        j = i
+        while j + 1 < len(points) and _dist(points[i], points[j + 1]) <= still_m:
+            j += 1
+        mins = (_epoch(points[j]["timestamp"]) - _epoch(points[i]["timestamp"])) / 60
+        if mins >= min_mins:
+            group = points[i:j + 1]
+            out.append({"latitude": sum(p["latitude"] for p in group) / len(group),
+                        "longitude": sum(p["longitude"] for p in group) / len(group),
+                        "minutes": mins, "points": group,
+                        "from": points[i]["timestamp"], "to": points[j]["timestamp"]})
+            i = j + 1
+        else:
+            i += 1
+    return out
+
+
+def cluster_spots(stretches: list[dict], min_visits: int, min_mins: float) -> list[dict]:
+    """Group stretches (each carrying ``visit_id``) into spots worth naming. The longest stretch seeds a spot."""
+    groups: list[list[dict]] = []
+    for s in sorted(stretches, key=lambda s: -s["minutes"]):
+        for g in groups:
+            if _dist(g[0], s) <= CLUSTER_M:
+                g.append(s)
+                break
+        else:
+            groups.append([s])
+    spots = []
+    for g in groups:
+        visits = len({s["visit_id"] for s in g})
+        minutes = sum(s["minutes"] for s in g)
+        if visits < min_visits or minutes < min_mins:
+            continue
+        weight = sum(s["minutes"] for s in g)
+        centre = {"latitude": sum(s["latitude"] * s["minutes"] for s in g) / weight,
+                  "longitude": sum(s["longitude"] * s["minutes"] for s in g) / weight}
+        points = [p for s in g for p in s["points"]]
+        spread = sorted(_dist(centre, p) for p in points)[int(0.9 * (len(points) - 1))]
+        radius = min(60, max(20, 5 * round((spread + 5) / 5)))
+        spots.append({**centre, "radius_m": radius, "visits": visits, "minutes": round(minutes),
+                      "first": min(s["from"] for s in g), "last": max(s["to"] for s in g), "points": _sample(points)})
+    return spots
+
+
+def _existing(conn, kind: str) -> list[dict]:
+    rows = conn.execute("SELECT id, ref_key, status, payload FROM review_queue WHERE domain = ? AND kind = ?",
+                        (DOMAIN, kind)).fetchall()
+    return [{**dict(r), "payload": json.loads(r["payload"] or "{}")} for r in rows]
+
+
+def _put(conn, kind: str, ref_key: str, title: str, payload: dict, existing: dict | None) -> int:
+    """Raise a new item, or refresh an open one. Returns 1 if a new item was raised."""
+    from database.review import service
+    if existing is None:
+        item_id = queue.add(DOMAIN, kind, ref_key, title, payload, conn=conn)
+    elif existing["status"] == STATUS_OPEN:
+        queue.refresh(existing["id"], title, payload, conn=conn)
+        item_id = existing["id"]
+    else:
+        return 0
+    if item_id is None:
+        return 0
+    try:
+        service.annotate(conn, item_id)
+    except Exception:
+        logger.warning("Could not explain review item %s", item_id, exc_info=True)
+    return int(existing is None)
+
+
+def _close(conn, item_ids: list[int], resolution: str) -> int:
+    for item_id in item_ids:
+        conn.execute("UPDATE review_queue SET status = ?, resolution = ?, resolved_at = ?, resolved_by = 'auto' "
+                     "WHERE id = ? AND status = 'open'", (STATUS_RESOLVED, resolution, _now(), item_id))
+    return len(item_ids)
+
+
+def _spans(stays: list[tuple], ids) -> list[tuple[float, float]]:
+    """The time (epoch seconds) these sub-places keep, merged so nothing is counted twice."""
+    spans = sorted((_epoch(a), _epoch(d)) for sid, a, d, score in stays
+                   if sid in ids and score >= general.SUB_PLACE_MIN_CONFIDENCE)
+    out: list[tuple[float, float]] = []
+    for a, d in spans:
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], d))
+        else:
+            out.append((a, d))
+    return out
+
+
+def _seconds(spans, less=()) -> float:
+    """Length of ``spans``, leaving out whatever ``less`` already covers."""
+    total = 0.0
+    for a, d in spans:
+        total += d - a
+        for x, y in less:
+            total -= max(0.0, min(d, y) - max(a, x))
+    return max(0.0, total)
+
+
+def fit_for(sub: dict, subs: list[dict], visits: list[dict], base: dict[int, list[tuple]]) -> dict | None:
+    """What widening this sub-place would add, or None if it is not worth suggesting. Time another sub-place already
+    has is not a gain: only an area at least twice as wide is left out of that."""
+    others = {s["id"] for s in subs if s["id"] != sub["id"] and s["radius_m"] < AREA_RADIUS_RATIO * sub["radius_m"]}
+
+    def gain(step: int) -> tuple[int, float, float]:
+        wider = [{**s, "radius_m": s["radius_m"] + step} if s["id"] == sub["id"] else s for s in subs]
+        new_visits, before, added = 0, 0.0, 0.0
+        for v in visits:
+            if sub["id"] in v["rejected"]:
+                continue
+            old = _spans(base[v["id"]], {sub["id"]})
+            new = _spans(scored_stays(wider, v["points"], general.SUB_PLACE_MIN_DWELL_MINS,
+                                      general.SUB_PLACE_EXIT_TOLERANCE_MINS, only={sub["id"]}), {sub["id"]})
+            taken = _spans(base[v["id"]], others)
+            fresh = _seconds(new, taken)
+            new_visits += not old and fresh >= general.SUB_PLACE_MIN_DWELL_MINS * 60
+            before += _seconds(old)
+            added += max(0.0, fresh - _seconds(old, taken))
+        return new_visits, before / 3600, (before + added) / 3600
+
+    top_visits, before, top_after = gain(WIDEN_STEPS[-1])
+    top_hours = top_after - before
+    by_visits = top_visits >= general.SUB_PLACE_FIT_MIN_VISITS
+    by_hours = top_hours >= FIT_MIN_HOURS and top_hours >= 0.25 * max(before, 1.0)
+    if not (by_visits or by_hours):
+        return None
+    for step in WIDEN_STEPS:      # the smallest widening that gets nearly all of it
+        visits_gained, before, after = gain(step)
+        if (not by_visits or visits_gained >= 0.9 * top_visits) and (not by_hours or after - before >= 0.9 * top_hours):
+            break
+    outer = sub["radius_m"] + step
+    missed = [p for v in visits for p in v["points"] if sub["radius_m"] < _dist(sub, p) <= outer]
+    return {"radius_m": sub["radius_m"], "new_radius_m": outer, "new_visits": visits_gained,
+            "hours_now": round(before, 1), "hours_then": round(after, 1), "points": _sample(missed)}
+
+
+def _load_place(conn, place_id: int) -> tuple[list[dict], list[dict]]:
+    subs = [dict(r) for r in conn.execute(
+        "SELECT id, name, latitude, longitude, radius_m FROM sub_places WHERE known_place_id = ? AND archived_at IS NULL "
+        "AND latitude IS NOT NULL AND longitude IS NOT NULL AND radius_m IS NOT NULL", (place_id,))]
+    visits = []
+    for r in conn.execute("SELECT id, arrived_at, departed_at FROM place_visits_cleaned WHERE known_place_id = ? "
+                          "AND departed_at IS NOT NULL ORDER BY arrived_at", (place_id,)).fetchall():
+        points = [dict(p) for p in conn.execute(
+            "SELECT timestamp, latitude, longitude, accuracy FROM location_unified_clean "
+            "WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp", (r["arrived_at"], r["departed_at"]))]
+        rejected = {x[0] for x in conn.execute(
+            "SELECT sub_place_id FROM visit_sub_places WHERE visit_id = ? AND removed_at IS NOT NULL "
+            "AND COALESCE(removed_reason, '') != 'rescan'", (r["id"],))}
+        visits.append({"id": r["id"], "rejected": rejected,
+                       "points": usable_points(points, general.SUB_PLACE_MAX_ACCURACY_M)})
+    return subs, visits
+
+
+def scan_places(conn, stops: dict | None = None) -> dict:
+    """The new_spot and spot_fit finders, one place at a time. ``stops`` is filled with each place's stretches."""
+    places = [dict(r) for r in conn.execute(
+        "SELECT id, label FROM known_places WHERE deleted_at IS NULL AND merged_into IS NULL")]
+    spots, fits = _existing(conn, "new_spot"), _existing(conn, "spot_fit")
+    fits_by_key = {f["ref_key"]: f for f in fits}
+    totals: Counter = Counter()
+    wanted_fits: set[str] = set()
+    covered: list[int] = []
+    for place in places:
+        subs, visits = _load_place(conn, place["id"])
+        label = (place["label"] or "").strip() or f"unnamed place {place['id']}"
+
+        outside = []
+        for v in visits:
+            for s in still_stretches(v["points"]):
+                if stops is not None:
+                    stops.setdefault(place["id"], []).append(s)
+                if not any(_dist(sub, s) <= sub["radius_m"] + EDGE_M for sub in subs):
+                    outside.append({**s, "visit_id": v["id"]})
+        mine = [e for e in spots if e["payload"].get("known_place_id") == place["id"]]
+        for spot in cluster_spots(outside, general.SUB_PLACE_SPOT_MIN_VISITS, general.SUB_PLACE_SPOT_MIN_MINS):
+            same = next((e for e in mine if _dist(e["payload"], spot) <= SAME_SPOT_M), None)
+            ref_key = same["ref_key"] if same else f"{place['id']}|{spot['latitude']:.5f},{spot['longitude']:.5f}"
+            totals["new_spot"] += _put(conn, "new_spot", ref_key, f"Unnamed spot at {label}",
+                                       {"known_place_id": place["id"], "place": label, **spot}, same)
+        covered += [e["id"] for e in mine if e["status"] == STATUS_OPEN
+                    and any(_dist(sub, e["payload"]) <= sub["radius_m"] + EDGE_M for sub in subs)]
+
+        if not subs:
+            continue
+        base = {v["id"]: scored_stays(subs, v["points"], general.SUB_PLACE_MIN_DWELL_MINS,
+                                      general.SUB_PLACE_EXIT_TOLERANCE_MINS) for v in visits}
+        for sub in subs:
+            fit = fit_for(sub, subs, visits, base)
+            if fit is None:
+                continue
+            ref_key = f"{sub['id']}|{sub['radius_m']}"
+            wanted_fits.add(ref_key)
+            totals["spot_fit"] += _put(
+                conn, "spot_fit", ref_key, f"{sub['name']} may be too small",
+                {"known_place_id": place["id"], "place": label, "sub_place_id": sub["id"], "name": sub["name"],
+                 "latitude": sub["latitude"], "longitude": sub["longitude"], **fit}, fits_by_key.get(ref_key))
+
+    gone = [e["id"] for e in spots if e["status"] == STATUS_OPEN
+            and e["payload"].get("known_place_id") not in {p["id"] for p in places}]
+    totals["closed"] += _close(conn, covered + gone, "covered or removed")
+    totals["closed"] += _close(conn, [f["id"] for f in fits if f["status"] == STATUS_OPEN and f["ref_key"] not in wanted_fits],
+                               "no longer needed")
+    return {"new_spots": totals["new_spot"], "fits": totals["spot_fit"], "closed": totals["closed"]}
+
+
+def scan_overlaps(conn) -> dict:
+    places = [dict(r) for r in conn.execute(
+        "SELECT id, label, latitude, longitude, radius_m FROM known_places WHERE deleted_at IS NULL AND merged_into IS NULL")]
+    for p in places:
+        p["radius_m"] = p["radius_m"] or general.LOCATION_CHANGE_RADIUS_M
+    visits = conn.execute("SELECT known_place_id AS place, arrived_at, departed_at FROM place_visits_cleaned "
+                          "WHERE departed_at IS NOT NULL ORDER BY arrived_at").fetchall()
+    moves: Counter = Counter()
+    for a, b in zip(visits, visits[1:]):
+        if a["place"] != b["place"] and _epoch(b["arrived_at"]) - _epoch(a["departed_at"]) <= OVERLAP_GAP_SECS:
+            moves[frozenset((a["place"], b["place"]))] += 1
+
+    by_key = {e["ref_key"]: e for e in _existing(conn, "place_overlap")}
+    wanted, raised = set(), 0
+    for i, a in enumerate(places):
+        for b in places[i + 1:]:
+            count = moves[frozenset((a["id"], b["id"]))]
+            distance = _dist(a, b)
+            if count < general.PLACE_OVERLAP_MIN_MOVES or distance >= max(a["radius_m"], b["radius_m"]):
+                continue
+            first, second = sorted((a, b), key=lambda p: p["id"])
+            key = f"{first['id']}|{second['id']}"
+            wanted.add(key)
+            names = [(p["label"] or "").strip() or f"Place {p['id']}" for p in (first, second)]
+            payload = {"places": [{"id": p["id"], "name": n, "latitude": p["latitude"], "longitude": p["longitude"],
+                                   "radius_m": p["radius_m"]} for p, n in zip((first, second), names)],
+                       "moves": count, "distance_m": round(distance)}
+            raised += _put(conn, "place_overlap", key, f"{names[0]} and {names[1]} may be one place", payload,
+                           by_key.get(key))
+    closed = _close(conn, [e["id"] for k, e in by_key.items() if e["status"] == STATUS_OPEN and k not in wanted],
+                    "merged or no longer overlapping")
+    return {"overlaps": raised, "closed": closed}
+
+
+def _open_visit_stops(conn, place_id: int) -> list[dict]:
+    """Stops of a visit still in progress, which the place must go on covering."""
+    out = []
+    for r in conn.execute("SELECT arrived_at FROM place_visits_cleaned WHERE known_place_id = ? AND departed_at IS NULL",
+                          (place_id,)).fetchall():
+        points = [dict(p) for p in conn.execute(
+            "SELECT timestamp, latitude, longitude, accuracy FROM location_unified_clean "
+            "WHERE timestamp >= ? ORDER BY timestamp", (r["arrived_at"],))]
+        out += still_stretches(usable_points(points, general.SUB_PLACE_MAX_ACCURACY_M))
+    return out
+
+
+def shrink_for(place: dict, neighbours: list[dict], stops: list[dict], subs: list[dict]) -> dict | None:
+    """A smaller radius that still covers every stop and sub-place, cutting no further than is needed to stop
+    reaching into the neighbouring circles. None if that would not save enough to be worth suggesting."""
+    overlapping = [n for n in neighbours if _dist(place, n) < place["radius_m"] + n["radius_m"]]
+    if not overlapping or len(stops) < SHRINK_MIN_STOPS:
+        return None
+    furthest = max(_dist(place, s) for s in stops)
+    need = max([general.LOCATION_STATIONARITY_RADIUS_M, furthest + RADIUS_SPARE_M]
+               + [_dist(place, s) + s["radius_m"] for s in subs])
+    # Where the two circles would just touch if both shrank in proportion.
+    share = min(_dist(place, n) * place["radius_m"] / (place["radius_m"] + n["radius_m"]) for n in overlapping)
+    new = max(25 * math.ceil(need / 25), 25 * math.floor(round(share) / 25))
+    if place["radius_m"] - new < SHRINK_MIN_M:
+        return None
+    return {"radius_m": place["radius_m"], "new_radius_m": new, "furthest_m": round(furthest), "stops": len(stops),
+            "neighbours": [{"label": n["name"], "latitude": n["latitude"], "longitude": n["longitude"],
+                            "radius_m": n["radius_m"], "still": _dist(place, n) < new + n["radius_m"]}
+                           for n in overlapping],
+            "points": _sample(stops)}
+
+
+def scan_radii(conn, stops: dict) -> dict:
+    """The place_radius finder. A place waiting on a "may be one place" card is left until that is decided."""
+    places = [dict(r) for r in conn.execute(
+        "SELECT id, label, latitude, longitude, radius_m FROM known_places WHERE deleted_at IS NULL AND merged_into IS NULL")]
+    for p in places:
+        p["own_radius_m"] = p["radius_m"]
+        p["radius_m"] = p["radius_m"] or general.LOCATION_CHANGE_RADIUS_M
+        p["name"] = (p["label"] or "").strip() or f"Place {p['id']}"
+    undecided = {x["id"] for e in _existing(conn, "place_overlap") if e["status"] == STATUS_OPEN
+                 for x in e["payload"].get("places", [])}
+    by_key = {e["ref_key"]: e for e in _existing(conn, "place_radius")}
+    wanted, raised = set(), 0
+    for place in places:
+        if place["id"] in undecided:
+            continue
+        subs = [dict(r) for r in conn.execute(
+            "SELECT latitude, longitude, radius_m FROM sub_places WHERE known_place_id = ? AND archived_at IS NULL "
+            "AND latitude IS NOT NULL AND longitude IS NOT NULL AND radius_m IS NOT NULL", (place["id"],))]
+        fit = shrink_for(place, [n for n in places if n["id"] != place["id"]],
+                         stops.get(place["id"], []) + _open_visit_stops(conn, place["id"]), subs)
+        if fit is None:
+            continue
+        key = f"{place['id']}|{place['radius_m']}"
+        wanted.add(key)
+        raised += _put(conn, "place_radius", key, f"{place['name']} could be a smaller place",
+                       {"known_place_id": place["id"], "place": place["name"], "latitude": place["latitude"],
+                        "longitude": place["longitude"], "own_radius_m": place["own_radius_m"], **fit},
+                       by_key.get(key))
+    closed = _close(conn, [e["id"] for k, e in by_key.items() if e["status"] == STATUS_OPEN and k not in wanted],
+                    "no longer needed")
+    return {"radii": raised, "closed": closed}
+
+
+def scan(conn=None) -> dict:
+    """Run the sub-place and place finders, unless SUB_PLACE_SUGGESTIONS is off."""
+    if general.SUB_PLACE_SUGGESTIONS != "on":
+        return {"mode": "off"}
+
+    def run(c):
+        stops: dict = {}
+        result = {"places": scan_places(c, stops), "overlaps": scan_overlaps(c)}
+        result["radii"] = scan_radii(c, stops)          # after overlaps: it leaves those places alone
+        c.commit()
+        return result
+
+    if conn is not None:
+        return run(conn)
+    with get_conn() as c:
+        return run(c)

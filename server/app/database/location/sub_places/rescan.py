@@ -136,7 +136,7 @@ def _apply(plan: VisitPlan) -> None:
         upsert_with(conn, VisitSubPlaceStatusRecord(plan.visit_id, plan.status, plan.reason))
 
 
-def rescan(mode: str | None = None) -> dict:
+def rescan(mode: str | None = None, place_id: int | None = None) -> dict:
     """Plan every closed visit of a place with sub-places; write the plans only in live mode."""
     mode = mode or general.SUB_PLACE_RESCAN_MODE
     if mode not in ("shadow", "live"):
@@ -160,7 +160,8 @@ def rescan(mode: str | None = None) -> dict:
         visits = [dict(r) for r in conn.execute("""
             SELECT id, known_place_id, arrived_at, departed_at FROM place_visits_cleaned
             WHERE departed_at IS NOT NULL ORDER BY arrived_at
-        """) if r["known_place_id"] in subs]
+        """) if r["known_place_id"] in subs
+                  and place_id in (None, r["known_place_id"])]
 
         for visit in visits:
             points = [dict(r) for r in conn.execute("""

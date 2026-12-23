@@ -163,8 +163,10 @@ def test_scan_route_runs_the_location_finders_and_refuses_other_domains(env):
     app.dependency_overrides[require_upload_token] = lambda: None
     try:
         client = TestClient(app)
-        r = client.post("/upload/review-queue/scan/location")
+        with patch("database.review.sub_place_scan.scan") as suggestions:
+            r = client.post("/upload/review-queue/scan/location")
         assert r.status_code == 200
+        suggestions.assert_called_once()
         assert r.json()["unnamed_places"]["raised"] == 1
         assert client.post("/upload/review-queue/scan/finance").status_code == 400
     finally:
