@@ -91,6 +91,19 @@ def weighted_pick(items: list[dict], limit: int, rng=None) -> list[dict]:
     return keyed[:max(0, limit)]
 
 
+def spread_by_category(rows: list[dict], limit: int) -> list[dict]:
+    """Up to ``limit`` rows, taken round-robin by category so one noisy category cannot fill every slot."""
+    buckets: dict[str, list[dict]] = {}
+    for r in rows:
+        buckets.setdefault(r["category"], []).append(r)
+    picked: list[dict] = []
+    while len(picked) < limit and any(buckets.values()):
+        for cat in list(buckets):
+            if buckets[cat] and len(picked) < limit:
+                picked.append(buckets[cat].pop(0))
+    return picked
+
+
 class CategoryFeedbackTable(BaseTable[FeedbackRecord]):
 
     def init(self) -> None:
@@ -217,15 +230,7 @@ class CategoryFeedbackTable(BaseTable[FeedbackRecord]):
                 """,
                 (VERDICT_CORRECTED,),
             ).fetchall()
-        buckets: dict[str, list[dict]] = {}
-        for r in rows:
-            buckets.setdefault(r["category"], []).append(dict(r))
-        picked: list[dict] = []
-        while len(picked) < limit and any(buckets.values()):
-            for cat in list(buckets):
-                if buckets[cat] and len(picked) < limit:
-                    picked.append(buckets[cat].pop(0))
-        return picked
+        return spread_by_category([dict(r) for r in rows], limit)
 
     def known_merchants(self) -> dict[tuple[str, int], tuple[str, str]]:
         """Merchants the owner has decided, as {(merchant, sign): (category, sub_category)}.
