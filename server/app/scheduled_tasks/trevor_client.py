@@ -7,6 +7,7 @@ import re
 
 import httpx
 
+from config.editable import load_overrides
 from config.settings import settings
 from metadata.trevor_insights import insights_state
 
@@ -15,6 +16,7 @@ _LONG = re.compile(r"\b[A-Za-z0-9_\-]{32,}\b")
 
 
 def feature_on(name: str) -> bool:
+    load_overrides()  # flow processes do not load saved settings by themselves; without this the switch reads as its default, off
     return bool(insights_state()["features"].get(name))
 
 
