@@ -201,6 +201,7 @@ These came from working together and the owner likes them. Keep them.
   `OPENAI_CREDIT_START` minus spend since `OPENAI_CREDIT_SINCE` (a calibration pair the owner re-sets). Private route
   `GET /metadata/openai-budget` (30-minute cache, pages the cost report, never leaks the key), daily flow
   `check-openai-budget` pushes one warning below `OPENAI_CREDIT_LOW`.
+  `check-trevor-answers` (Mondays) calls Trevor's `POST /evals/weekly` and warns on a wrong answer or the eval budget.
 - Photo comments: `photo_comments` table (private by default, per-photo `trevor_visible`), `comment` column on
   `photos_visible`, `POST /upload/photos/{id}/comment` (500 characters).
 - Wise ingest: accounts are named in `WISE_SOURCE_MAP`. A new Wise account should be added there. An unmapped

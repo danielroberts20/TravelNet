@@ -10,6 +10,7 @@ from scheduled_tasks.cloudflare_db_backup import cloudflare_backup_db_flow
 from scheduled_tasks.restore_test import restore_test_flow
 from scheduled_tasks.check_flow_freshness import check_flow_freshness_flow
 from scheduled_tasks.check_openai_budget import check_openai_budget_flow
+from scheduled_tasks.check_trevor_answers import check_trevor_answers_flow
 from scheduled_tasks.daily_heartbeat import daily_heartbeat_flow
 from scheduled_tasks.refresh_trevor_replica import refresh_trevor_replica_flow
 from scheduled_tasks.daily_brief import daily_brief_flow
@@ -108,6 +109,7 @@ FLOW_REGISTRY = {
     "restore-test":                restore_test_flow,
     "check-flow-freshness":        check_flow_freshness_flow,
     "check-openai-budget":         check_openai_budget_flow,
+    "check-trevor-answers":        check_trevor_answers_flow,
     "daily-heartbeat":             daily_heartbeat_flow,
     "refresh-trevor-replica":      refresh_trevor_replica_flow,
     "daily-brief":                 daily_brief_flow,
