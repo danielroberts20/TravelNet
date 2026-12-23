@@ -3,7 +3,8 @@ database/review/sub_place_review.py
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The Location kinds raised by sub_place_scan.py: what each card says and what its buttons do.
 
-    new_spot       "name_spot" creates the sub-place; undo archives it and removes the stays it made
+    new_spot       "name_spot" creates the sub-place, "mark_main" creates one for the place itself (same name, type
+                   "main"); undo archives it and removes the stays it made
     spot_fit       "widen" enlarges the sub-place; undo restores the old radius
     place_overlap  nothing of its own: the card links to the merge dialog, or is dismissed
     place_radius   "shrink" gives the place a smaller radius; undo restores what it had
@@ -73,7 +74,8 @@ def _rescan_place(place_id: int):
 def explain_spot(conn, item: dict) -> dict:
     p = item["payload"]
     place_id = p["known_place_id"]
-    if conn.execute("SELECT 1 FROM known_places WHERE id = ?", (place_id,)).fetchone() is None:
+    place = conn.execute("SELECT label FROM known_places WHERE id = ?", (place_id,)).fetchone()
+    if place is None:
         raise ValueError("the place behind this item is gone")
     hours = p["minutes"] / 60
     rows = [["Visits", str(p["visits"])], ["Time at the spot", f"{hours:.1f} h" if hours >= 1 else f"{p['minutes']} min"],
@@ -81,6 +83,12 @@ def explain_spot(conn, item: dict) -> dict:
     actions = [{"id": "name_spot", "label": "Name it", "reversible": True, "needs": ["name"],
                 "defaults": {"radius_m": p["radius_m"]},
                 "consequence": "Creates a sub-place here and fills in your past visits. Undo archives it again."}]
+    label = (place["label"] or "").strip()
+    if label:
+        actions.append({"id": "mark_main", "label": f"It's {label} itself", "reversible": True, "needs": [],
+                        "defaults": {"radius_m": p["radius_m"]},
+                        "consequence": f"For when the spot is just {label}, not somewhere inside it. Time here then "
+                                       "counts as known. Undo archives it again."})
     circles = [_circle(s, s["name"]) for s in _place_subs(conn, place_id)]
     circles.append(_circle(p, "New spot", "proposed"))
     return _explanation(
@@ -94,9 +102,12 @@ def explain_spot(conn, item: dict) -> dict:
 
 
 def apply_spot(conn, item: dict, action: str, params: dict, ctx: dict) -> dict | None:
-    if action != "name_spot":
+    if action not in ("name_spot", "mark_main"):
         return None
     p = item["payload"]
+    if action == "mark_main":
+        place = conn.execute("SELECT label FROM known_places WHERE id = ?", (p["known_place_id"],)).fetchone()
+        params = {"name": ((place and place["label"]) or "").strip()[:80], "type": "main"}
     name = str(params.get("name") or "").strip()
     if not name or len(name) > 80:
         raise ValueError("give the spot a name of up to 80 characters")

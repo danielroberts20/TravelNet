@@ -1,5 +1,6 @@
 """Sub-place and place suggestions in the Location review queue. Invented places and coordinates only."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -103,6 +104,17 @@ def test_naming_a_spot_fills_in_visits_and_undo_takes_them_out(db):
     assert scalar("SELECT COUNT(*) FROM visit_sub_place_status") == 0
 
 
+def test_a_spot_that_is_the_place_itself_takes_the_place_name_and_undoes(db):
+    for n in range(2):
+        visit(n + 1, points(0, 40, metres=100, day=n))
+    scan.scan()
+    (item,) = items("new_spot")
+    done = act(item["id"], "mark_main")
+    assert scalar("SELECT sp.name || '/' || t.name FROM sub_places sp JOIN sub_place_types t ON t.id = sp.type_id") == "Park/main"
+    undo(done["action_id"])
+    assert scalar("SELECT COUNT(*) FROM sub_places WHERE archived_at IS NULL") == 0
+
+
 def test_a_dismissed_spot_is_not_raised_again_and_a_named_one_closes(db):
     visit(1, points(0, 20))
     visit(2, points(0, 20, day=1))
@@ -201,6 +213,16 @@ def test_no_radius_card_without_a_neighbour_or_while_a_merge_is_undecided(db):
         visit(n + 10, points(n * 15, n * 15 + 10, day=5, base=300 * M * (place == 2)), place=place)
     scan.scan()
     assert items("place_overlap") and items("place_radius") == []
+
+
+def test_two_spots_close_together_each_keep_their_own_card(db):
+    for n in range(2):
+        visit(n * 2 + 1, points(0, 40, metres=100, day=n * 2))
+        visit(n * 2 + 2, points(0, 31, metres=145, day=n * 2 + 1))
+    for _ in range(2):
+        scan.scan()
+        lats = sorted(json.loads(i["payload"])["latitude"] for i in items("new_spot"))
+        assert [round(x / M) for x in lats] == [100, 145]
 
 
 def test_suggestions_can_be_switched_off(db):
