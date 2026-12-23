@@ -8,6 +8,7 @@ A label is a (category, sub_category) pair. A prediction is None when the method
 many that was, so a method cannot look good by answering only the easy rows without it showing.
 """
 
+import math
 from collections import Counter
 
 # Upper bounds of the calibration bins. The first bin holds everything under 0.5.
@@ -26,6 +27,23 @@ def _accuracy(pairs: list[tuple]) -> dict:
         "accuracy_sub": _ratio(sum(p == t for p, t in pairs), len(pairs)),
         "accuracy_cat": _ratio(sum(p[0] == t[0] for p, t in pairs), len(pairs)),
     }
+
+
+def interval(right: int, n: int) -> list[float] | None:
+    """The 95% Wilson interval for an accuracy of ``right`` out of ``n``: how far chance alone could move it."""
+    if not n:
+        return None
+    z = 1.96
+    share = right / n
+    middle = share + z * z / (2 * n)
+    spread = z * math.sqrt(share * (1 - share) / n + z * z / (4 * n * n))
+    return [round((middle - spread) / (1 + z * z / n), 4), round((middle + spread) / (1 + z * z / n), 4)]
+
+
+def accuracy_on(predictions: list, truth: list[tuple], rows: list[int]) -> dict:
+    """Sub-category accuracy over the answered rows among ``rows`` (positions in the test set)."""
+    pairs = [(predictions[i][0], truth[i]) for i in rows if predictions[i] is not None]
+    return {"n": len(pairs), "accuracy_sub": _ratio(sum(p == t for p, t in pairs), len(pairs))}
 
 
 def per_category(pairs: list[tuple]) -> dict:
@@ -79,6 +97,7 @@ def score(predictions: list, truth: list[tuple]) -> dict:
     scored = [(p[1], p[0] == t) for p, t in answered if p[1] is not None]
     return {
         **_accuracy(pairs),
+        "interval_sub": interval(sum(p == t for p, t in pairs), len(pairs)),
         "coverage": _ratio(len(answered), len(truth)),
         "per_category": per_category(pairs),
         "confusion": confusion(pairs),

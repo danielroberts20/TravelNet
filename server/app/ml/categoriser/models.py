@@ -33,6 +33,11 @@ def _any_name(row: dict) -> str:
     return row.get("merchant") or row.get("payee") or row.get("description") or ""
 
 
+def name_key(row: dict) -> str:
+    """The name a transaction is remembered by: merchant, else payee, else description."""
+    return normalise_merchant(_any_name(row))
+
+
 def memory_predict(train: list[dict], test: list[dict], *, merchant_only: bool = False) -> list:
     """Answer a row when every earlier row with the same name and direction had the same label.
 

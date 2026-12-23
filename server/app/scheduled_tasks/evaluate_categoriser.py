@@ -41,6 +41,9 @@ async def evaluate_categoriser_flow(run_llm: bool = False):
                   **{m["key"]: m["accuracy_sub"] for m in report["methods"]}}
     logger.info(f"Categoriser evaluation: {result}")
     record_flow_result(result)
+    if run_llm and report and report["llm"]["answered"] < report["holdout"]["n"]:
+        # The report is saved; fail so a paid run that fell short is not mistaken for a complete one.
+        raise RuntimeError(f"OpenAI answered {report['llm']['answered']} of {report['holdout']['n']} test rows")
     return result
 
 

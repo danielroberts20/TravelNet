@@ -122,13 +122,36 @@ class TestEvaluate:
         assert llm.calls == 1 and again["llm"]["answered"] == 10
 
         changed, kept = _run(_rows(), params2, FakeLLM(prompt="new"))
-        assert changed["llm"]["answered"] == 0 and "changed" in changed["llm"]["note"]
+        assert changed["llm"]["answered"] == 10 and "changed" in changed["llm"]["note"]
         assert kept["llm"] == params2["llm"]
+
+    def test_editing_an_old_review_keeps_the_openai_rows_in_the_report(self):
+        _, params = _run(_rows(), {}, FakeLLM(), run_llm=True)
+        rows = _rows()
+        rows[0]["verdict"], rows[0]["category"], rows[0]["sub_category"] = "corrected", *CAFE
+        report, _ = _run(rows, params, FakeLLM())
+        assert [m["key"] for m in report["methods"]][:3] == ["live", "llm", "layered"]
+        assert "changed" in report["llm"]["note"]
+
+    def test_a_paid_run_that_gets_nothing_keeps_the_earlier_answers(self):
+        _, params = _run(_rows(), {}, FakeLLM(), run_llm=True)
+        ids = {f"e{i:04d}" for i in range(10)}
+        _, after = _run(_rows(), params, FakeLLM(prompt="new", skip=ids), run_llm=True)
+        assert after["llm"] == params["llm"]
+
+    def test_names_never_seen_in_training_are_scored_apart(self):
+        rows = _rows()
+        rows[-1]["merchant"] = "New Kiosk"
+        report, _ = _run(rows, {}, FakeLLM(), run_llm=True)
+        llm = next(m for m in report["methods"] if m["key"] == "llm")
+        assert report["holdout"]["new_names"] == 1 and llm["new_names"]["n"] == 1
+        low, high = llm["interval_sub"]
+        assert low < llm["accuracy_sub"] < high
 
     def test_only_missing_rows_are_asked_again(self):
         _, params = _run(_rows(), {}, FakeLLM(skip={"e0000"}), run_llm=True)
         report, _ = _run(_rows(), params, FakeLLM(), run_llm=True)
-        assert report["llm"] == {"model": "m", "answered": 10, "asked_this_run": 1}
+        assert (report["llm"]["answered"], report["llm"]["asked_this_run"]) == (10, 1)
 
     def test_invalid_pair_counts_as_uncategorised(self):
         report, _ = _run(_rows(), {}, FakeLLM(pair=("Nope", "Nothing")), run_llm=True)

@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from database.transaction.feedback import VERDICT_CORRECTED, spread_by_category
 from database.transaction.states import NOT_SPENT
 from ml.categoriser import metrics
-from ml.categoriser.models import label, memory_predict, model_predict
+from ml.categoriser.models import label, memory_predict, model_predict, name_key
 from scheduled_tasks.categorise_transactions import (
     BATCH_SIZE,
     MAX_EXAMPLES,
@@ -102,6 +102,8 @@ async def ask_llm(llm, rows: list[dict], block: str, logger=None) -> dict[str, l
     for number, batch in enumerate(get_batches(payload, BATCH_SIZE), start=1):
         try:
             response = await llm.classify_transactions(batch, block)
+            if logger and "error" in response:
+                logger.warning(f"Evaluation batch {number} could not be read: {response['error']}")
             items = [i for i in response.get("contents", []) if i.get("id") in by_id]
             valid, rejected = validate_classifications(items)
         except Exception as e:
@@ -132,6 +134,8 @@ def _sure(predictions: list) -> list:
 
 def build_report(train: list[dict], test: list[dict], answers: dict | None, *, reviewed: int) -> dict:
     truth = [label(r) for r in test]
+    known = {name_key(r) for r in train}
+    unseen = [i for i, r in enumerate(test) if name_key(r) not in known]
     live_memory = _sure(memory_predict(train, test, merchant_only=True))
     memory = _sure(memory_predict(train, test))
     model = model_predict(train, test)
@@ -142,7 +146,8 @@ def build_report(train: list[dict], test: list[dict], answers: dict | None, *, r
     def add(key: str, name: str, predictions: list, openai_rows: int = 0):
         """``openai_rows`` is how many of the test rows this method would have sent to OpenAI."""
         methods.append({"key": key, "name": name, "openai_share": round(openai_rows / len(truth), 4),
-                        **metrics.score(predictions, truth)})
+                        **metrics.score(predictions, truth),
+                        "new_names": metrics.accuracy_on(predictions, truth, unseen)})
 
     if llm:
         local = [m or (p if p and p[1] >= HANDOVER else None) for m, p in zip(memory, model)]
@@ -167,6 +172,7 @@ def build_report(train: list[dict], test: list[dict], answers: dict | None, *, r
             "to": max(r["timestamp"] for r in test)[:10],
             "trained_on": len(train),
             "reviewed": reviewed,
+            "new_names": len(unseen),
         },
         "methods": methods,
     }
@@ -194,7 +200,9 @@ async def evaluate(rows: list[dict], previous: dict, *, llm, llm_model: str, run
                    logger=None) -> tuple[dict | None, dict]:
     """(report, params to store). The report is None when there is nothing reviewed to test on.
 
-    OpenAI is only called when ``run_llm`` is set, and only for test rows with no cached answer.
+    OpenAI is only called when ``run_llm`` is set. A run without it reuses the last answers, even if a review, the
+    prompt or the model has changed since (the report then says so): otherwise editing one old review would drop the
+    OpenAI rows from every weekly report until someone paid to ask again.
     """
     train, test, frozen = split(rows, previous.get("holdout"))
     if not test:
@@ -202,18 +210,25 @@ async def evaluate(rows: list[dict], previous: dict, *, llm, llm_model: str, run
     block = examples_block(train)
     signature = llm_signature(llm, llm_model, block)
     cache = previous.get("llm") or {}
-    answers = dict(cache.get("answers") or {}) if cache.get("signature") == signature else {}
-    missing = [r for r in test if row_key(r) not in answers]
     asked = 0
-    if run_llm and missing:
-        new = await ask_llm(llm, missing, block, logger)
+    if run_llm:
+        kept = dict(cache.get("answers") or {}) if cache.get("signature") == signature else {}
+        missing = [r for r in test if row_key(r) not in kept]
+        new = await ask_llm(llm, missing, block, logger) if missing else {}
         asked = len(new)
-        answers.update(new)
+        if new:   # a run that got nothing back leaves the earlier answers alone
+            cache = {"signature": signature, "model": llm_model, "answers": {**kept, **new},
+                     "asked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    answers = cache.get("answers") or {}
+    answered = sum(row_key(r) in answers for r in test)
 
-    report = build_report(train, test, answers or None, reviewed=len(rows))
-    report["llm"] = {"model": llm_model, "answered": len(answers), "asked_this_run": asked}
-    params = {"holdout": frozen, "llm": {"signature": signature, "model": llm_model, "answers": answers}}
-    if not answers and cache:
-        params["llm"] = cache   # keep earlier answers: the examples or prompt may change back
-        report["llm"]["note"] = "The model, prompt or examples changed since the last OpenAI run."
+    report = build_report(train, test, answers if answered else None, reviewed=len(rows))
+    report["llm"] = {"model": cache.get("model", llm_model), "answered": answered, "asked_this_run": asked,
+                     "asked_at": cache.get("asked_at")}
+    if answered and cache.get("signature") != signature:
+        report["llm"]["note"] = ("The model, prompt or examples have changed since OpenAI was last asked. "
+                                 "Run the flow with run_llm to measure the current ones.")
+    params = {"holdout": frozen}
+    if cache:
+        params["llm"] = cache
     return report, params
