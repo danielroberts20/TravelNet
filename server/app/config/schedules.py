@@ -77,6 +77,8 @@ SCHEDULE_CONFIGS = {
 
     "check-openai-budget":              ("10 10 * * *",            "Daily: warn when the estimated OpenAI credit drops below OPENAI_CREDIT_LOW"),
 
+    "check-trevor-answers":             ("30 10 * * 1",            "Weekly: ask Trevor ten fixed questions and warn if any answer is wrong"),
+
     # Reliability
     "daily-heartbeat":                  ("0 8 * * *",               "Daily: one calm push saying whether every source is reporting (red is time-sensitive)"),
     "refresh-trevor-replica":           ("50 6 * * *",              "Daily: copy travel.db to the read replica Trevor's background jobs read (online backup, checked, atomic)"),
