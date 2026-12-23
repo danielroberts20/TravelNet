@@ -126,13 +126,35 @@ _NAIVE_FORMATS = ("%d %b %Y at %H:%M:%S", "%d %b %Y at %H:%M", "%d %B %Y at %H:%
                   "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M")
 
 
+def _trip_transitions() -> list:
+    """The timezone changes of the trip, oldest first."""
+    from database.journal import timing
+    with get_conn(read_only=True) as conn:
+        return timing.load_transitions(conn)
+
+
+def _local_date(taken_at: str) -> str | None:
+    """Calendar day of a UTC 'Z' capture time, in the timezone the trip was in at that moment.
+
+    None if the timezones cannot be read: scripts.backfill_photo_local_date can fill it later.
+    """
+    from datetime import datetime, timezone as dt_timezone
+    from database.journal import timing
+    try:
+        transitions = _trip_transitions()
+    except Exception as exc:
+        logger.warning("No local_date for a photo: could not read timezones: %s", exc)
+        return None
+    when = datetime.strptime(taken_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt_timezone.utc)
+    return timing.to_local(transitions, when).date().isoformat()
+
+
 def _naive_local_to_utc(naive: "datetime") -> str:
     """A wall-clock time with no offset: read it in the timezone the trip was in at that moment."""
     from datetime import timezone as dt_timezone
     from database.journal import timing
     try:
-        with get_conn(read_only=True) as conn:
-            transitions = timing.load_transitions(conn)
+        transitions = _trip_transitions()
     except Exception:
         transitions = []
     tz = timing.tz_at(transitions, naive.replace(tzinfo=dt_timezone.utc))
@@ -220,6 +242,7 @@ def _build_record(item: PhotoItem) -> tuple[PhotoMetadataRecord | None, str | No
     return PhotoMetadataRecord(
         file_path=item.file_path,
         taken_at=taken_at,
+        local_date=_local_date(taken_at),
         is_screenshot=int(item.is_screenshot),
         is_screen_recording=int(item.is_screen_recording),
         is_favourite=int(item.is_favourite),
