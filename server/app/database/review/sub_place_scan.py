@@ -104,6 +104,21 @@ def cluster_spots(stretches: list[dict], min_visits: int, min_mins: float) -> li
     return spots
 
 
+def match_queued(spots: list[dict], keys: list[str], queued: list[dict]) -> dict[int, dict]:
+    """Pair each spot with the queued item about it, one to one: the same key first, then the nearest. Two spots close
+    together must not both refresh one item."""
+    pairs = sorted((e["ref_key"] != key, _dist(e["payload"], spot), i, j)
+                   for i, (spot, key) in enumerate(zip(spots, keys))
+                   for j, e in enumerate(queued)
+                   if e["ref_key"] == key or _dist(e["payload"], spot) <= SAME_SPOT_M)
+    matched, used = {}, set()
+    for _, _, i, j in pairs:
+        if i not in matched and j not in used:
+            matched[i] = queued[j]
+            used.add(j)
+    return matched
+
+
 def _existing(conn, kind: str) -> list[dict]:
     rows = conn.execute("SELECT id, ref_key, status, payload FROM review_queue WHERE domain = ? AND kind = ?",
                         (DOMAIN, kind)).fetchall()
@@ -235,9 +250,12 @@ def scan_places(conn, stops: dict | None = None) -> dict:
                 if not any(_dist(sub, s) <= sub["radius_m"] + EDGE_M for sub in subs):
                     outside.append({**s, "visit_id": v["id"]})
         mine = [e for e in spots if e["payload"].get("known_place_id") == place["id"]]
-        for spot in cluster_spots(outside, general.SUB_PLACE_SPOT_MIN_VISITS, general.SUB_PLACE_SPOT_MIN_MINS):
-            same = next((e for e in mine if _dist(e["payload"], spot) <= SAME_SPOT_M), None)
-            ref_key = same["ref_key"] if same else f"{place['id']}|{spot['latitude']:.5f},{spot['longitude']:.5f}"
+        found = cluster_spots(outside, general.SUB_PLACE_SPOT_MIN_VISITS, general.SUB_PLACE_SPOT_MIN_MINS)
+        keys = [f"{place['id']}|{s['latitude']:.5f},{s['longitude']:.5f}" for s in found]
+        matched = match_queued(found, keys, mine)
+        for i, spot in enumerate(found):
+            same = matched.get(i)
+            ref_key = same["ref_key"] if same else keys[i]
             totals["new_spot"] += _put(conn, "new_spot", ref_key, f"Unnamed spot at {label}",
                                        {"known_place_id": place["id"], "place": label, **spot}, same)
         covered += [e["id"] for e in mine if e["status"] == STATUS_OPEN
