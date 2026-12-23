@@ -104,6 +104,17 @@ def test_naming_a_spot_fills_in_visits_and_undo_takes_them_out(db):
     assert scalar("SELECT COUNT(*) FROM visit_sub_place_status") == 0
 
 
+def test_a_spot_that_is_the_place_itself_takes_the_place_name_and_undoes(db):
+    for n in range(2):
+        visit(n + 1, points(0, 40, metres=100, day=n))
+    scan.scan()
+    (item,) = items("new_spot")
+    done = act(item["id"], "mark_main")
+    assert scalar("SELECT sp.name || '/' || t.name FROM sub_places sp JOIN sub_place_types t ON t.id = sp.type_id") == "Park/main"
+    undo(done["action_id"])
+    assert scalar("SELECT COUNT(*) FROM sub_places WHERE archived_at IS NULL") == 0
+
+
 def test_a_dismissed_spot_is_not_raised_again_and_a_named_one_closes(db):
     visit(1, points(0, 20))
     visit(2, points(0, 20, day=1))
