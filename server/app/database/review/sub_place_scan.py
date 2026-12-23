@@ -5,8 +5,10 @@ Finders that raise sub-place and place suggestions into the Location review queu
 
     new_spot       the owner keeps stopping at one spot inside a place where no sub-place is
     spot_fit       widening a sub-place a little would pick up visits or hours it now misses
-    place_overlap  two places overlap and the owner moves back and forth between them
+    place_overlap  two places still overlap once each is cut down to its stops, and the owner moves between them
     place_radius   a place's circle reaches into a neighbour's and is bigger than the stops inside it need
+
+A stop outside a place's circle never counts for it: a visit can include a trip away.
 
 Nothing here changes a place or sub-place. The card's own actions do (sub_place_review.py). An item is matched to
 what is already in the queue (in any state), so a dismissed suggestion is not raised again. An open item is refreshed
@@ -42,6 +44,7 @@ MAX_POINTS = 150             # per card map
 RADIUS_SPARE_M = 25          # room left beyond the furthest stop when a place is made smaller
 SHRINK_MIN_M = 100           # a smaller saving than this is not worth a card
 SHRINK_MIN_STOPS = 2
+OVERLAP_SLACK_M = 25         # circles that would only just touch are not "one place"
 
 
 def _now() -> str:
@@ -231,8 +234,7 @@ def _load_place(conn, place_id: int) -> tuple[list[dict], list[dict]]:
 
 def scan_places(conn, stops: dict | None = None) -> dict:
     """The new_spot and spot_fit finders, one place at a time. ``stops`` is filled with each place's stretches."""
-    places = [dict(r) for r in conn.execute(
-        "SELECT id, label FROM known_places WHERE deleted_at IS NULL AND merged_into IS NULL")]
+    places = _places(conn)
     spots, fits = _existing(conn, "new_spot"), _existing(conn, "spot_fit")
     fits_by_key = {f["ref_key"]: f for f in fits}
     totals: Counter = Counter()
@@ -247,7 +249,7 @@ def scan_places(conn, stops: dict | None = None) -> dict:
             for s in still_stretches(v["points"]):
                 if stops is not None:
                     stops.setdefault(place["id"], []).append(s)
-                if not any(_dist(sub, s) <= sub["radius_m"] + EDGE_M for sub in subs):
+                if _inside(place, [s]) and not any(_dist(sub, s) <= sub["radius_m"] + EDGE_M for sub in subs):
                     outside.append({**s, "visit_id": v["id"]})
         mine = [e for e in spots if e["payload"].get("known_place_id") == place["id"]]
         found = cluster_spots(outside, general.SUB_PLACE_SPOT_MIN_VISITS, general.SUB_PLACE_SPOT_MIN_MINS)
@@ -259,7 +261,8 @@ def scan_places(conn, stops: dict | None = None) -> dict:
             totals["new_spot"] += _put(conn, "new_spot", ref_key, f"Unnamed spot at {label}",
                                        {"known_place_id": place["id"], "place": label, **spot}, same)
         covered += [e["id"] for e in mine if e["status"] == STATUS_OPEN
-                    and any(_dist(sub, e["payload"]) <= sub["radius_m"] + EDGE_M for sub in subs)]
+                    and (not _inside(place, [e["payload"]])
+                         or any(_dist(sub, e["payload"]) <= sub["radius_m"] + EDGE_M for sub in subs))]
 
         if not subs:
             continue
@@ -284,40 +287,6 @@ def scan_places(conn, stops: dict | None = None) -> dict:
     return {"new_spots": totals["new_spot"], "fits": totals["spot_fit"], "closed": totals["closed"]}
 
 
-def scan_overlaps(conn) -> dict:
-    places = [dict(r) for r in conn.execute(
-        "SELECT id, label, latitude, longitude, radius_m FROM known_places WHERE deleted_at IS NULL AND merged_into IS NULL")]
-    for p in places:
-        p["radius_m"] = p["radius_m"] or general.LOCATION_CHANGE_RADIUS_M
-    visits = conn.execute("SELECT known_place_id AS place, arrived_at, departed_at FROM place_visits_cleaned "
-                          "WHERE departed_at IS NOT NULL ORDER BY arrived_at").fetchall()
-    moves: Counter = Counter()
-    for a, b in zip(visits, visits[1:]):
-        if a["place"] != b["place"] and _epoch(b["arrived_at"]) - _epoch(a["departed_at"]) <= OVERLAP_GAP_SECS:
-            moves[frozenset((a["place"], b["place"]))] += 1
-
-    by_key = {e["ref_key"]: e for e in _existing(conn, "place_overlap")}
-    wanted, raised = set(), 0
-    for i, a in enumerate(places):
-        for b in places[i + 1:]:
-            count = moves[frozenset((a["id"], b["id"]))]
-            distance = _dist(a, b)
-            if count < general.PLACE_OVERLAP_MIN_MOVES or distance >= max(a["radius_m"], b["radius_m"]):
-                continue
-            first, second = sorted((a, b), key=lambda p: p["id"])
-            key = f"{first['id']}|{second['id']}"
-            wanted.add(key)
-            names = [(p["label"] or "").strip() or f"Place {p['id']}" for p in (first, second)]
-            payload = {"places": [{"id": p["id"], "name": n, "latitude": p["latitude"], "longitude": p["longitude"],
-                                   "radius_m": p["radius_m"]} for p, n in zip((first, second), names)],
-                       "moves": count, "distance_m": round(distance)}
-            raised += _put(conn, "place_overlap", key, f"{names[0]} and {names[1]} may be one place", payload,
-                           by_key.get(key))
-    closed = _close(conn, [e["id"] for k, e in by_key.items() if e["status"] == STATUS_OPEN and k not in wanted],
-                    "merged or no longer overlapping")
-    return {"overlaps": raised, "closed": closed}
-
-
 def _open_visit_stops(conn, place_id: int) -> list[dict]:
     """Stops of a visit still in progress, which the place must go on covering."""
     out = []
@@ -330,47 +299,111 @@ def _open_visit_stops(conn, place_id: int) -> list[dict]:
     return out
 
 
-def shrink_for(place: dict, neighbours: list[dict], stops: list[dict], subs: list[dict]) -> dict | None:
-    """A smaller radius that still covers every stop and sub-place, cutting no further than is needed to stop
-    reaching into the neighbouring circles. None if that would not save enough to be worth suggesting."""
-    overlapping = [n for n in neighbours if _dist(place, n) < place["radius_m"] + n["radius_m"]]
-    if not overlapping or len(stops) < SHRINK_MIN_STOPS:
-        return None
-    furthest = max(_dist(place, s) for s in stops)
-    need = max([general.LOCATION_STATIONARITY_RADIUS_M, furthest + RADIUS_SPARE_M]
-               + [_dist(place, s) + s["radius_m"] for s in subs])
-    # Where the two circles would just touch if both shrank in proportion.
-    share = min(_dist(place, n) * place["radius_m"] / (place["radius_m"] + n["radius_m"]) for n in overlapping)
-    new = max(25 * math.ceil(need / 25), 25 * math.floor(round(share) / 25))
-    if place["radius_m"] - new < SHRINK_MIN_M:
-        return None
-    return {"radius_m": place["radius_m"], "new_radius_m": new, "furthest_m": round(furthest), "stops": len(stops),
-            "neighbours": [{"label": n["name"], "latitude": n["latitude"], "longitude": n["longitude"],
-                            "radius_m": n["radius_m"], "still": _dist(place, n) < new + n["radius_m"]}
-                           for n in overlapping],
-            "points": _sample(stops)}
-
-
-def scan_radii(conn, stops: dict) -> dict:
-    """The place_radius finder. A place waiting on a "may be one place" card is left until that is decided."""
+def _places(conn) -> list[dict]:
+    """Live places, each with the radius in force (``own_radius_m`` is what is stored)."""
     places = [dict(r) for r in conn.execute(
         "SELECT id, label, latitude, longitude, radius_m FROM known_places WHERE deleted_at IS NULL AND merged_into IS NULL")]
     for p in places:
         p["own_radius_m"] = p["radius_m"]
         p["radius_m"] = p["radius_m"] or general.LOCATION_CHANGE_RADIUS_M
         p["name"] = (p["label"] or "").strip() or f"Place {p['id']}"
-    undecided = {x["id"] for e in _existing(conn, "place_overlap") if e["status"] == STATUS_OPEN
-                 for x in e["payload"].get("places", [])}
+    return places
+
+
+def _place_circles(conn, place_id: int) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT latitude, longitude, radius_m FROM sub_places WHERE known_place_id = ? AND archived_at IS NULL "
+        "AND latitude IS NOT NULL AND longitude IS NOT NULL AND radius_m IS NOT NULL", (place_id,))]
+
+
+def _inside(place: dict, stops: list[dict]) -> list[dict]:
+    return [s for s in stops if _dist(place, s) <= place["radius_m"]]
+
+
+def needed_m(place: dict, stops: list[dict], subs: list[dict]) -> int:
+    """The smallest circle that still covers every stop and sub-place of this place, to the next 25 m. The radius
+    it has now when there are no stops to judge by."""
+    inside = _inside(place, stops)
+    if not inside:
+        return place["radius_m"]
+    need = max([general.LOCATION_STATIONARITY_RADIUS_M]
+               + [_dist(place, s) + RADIUS_SPARE_M for s in inside]
+               + [_dist(place, s) + s["radius_m"] for s in subs])
+    return min(place["radius_m"], 25 * math.ceil(need / 25))
+
+
+def shrink_for(place: dict, neighbours: list[dict], stops: list[dict], subs: list[dict]) -> dict | None:
+    """A smaller radius that still covers every stop and sub-place, cutting no further than is needed to stop
+    reaching into the neighbouring circles. None if that would not save enough to be worth suggesting."""
+    overlapping = [n for n in neighbours if _dist(place, n) < place["radius_m"] + n["radius_m"]]
+    stops = _inside(place, stops)
+    if not overlapping or len(stops) < SHRINK_MIN_STOPS:
+        return None
+    # Where the two circles would just touch if both shrank in proportion.
+    share = min(_dist(place, n) * place["radius_m"] / (place["radius_m"] + n["radius_m"]) for n in overlapping)
+    new = max(needed_m(place, stops, subs), 25 * math.floor(round(share) / 25))
+    if place["radius_m"] - new < SHRINK_MIN_M:
+        return None
+    return {"radius_m": place["radius_m"], "new_radius_m": new,
+            "furthest_m": round(max(_dist(place, s) for s in stops)), "stops": len(stops),
+            "neighbours": [{"label": n["name"], "latitude": n["latitude"], "longitude": n["longitude"],
+                            "radius_m": n["radius_m"], "still": _dist(place, n) < new + n["radius_m"]}
+                           for n in overlapping],
+            "points": _sample(stops)}
+
+
+def scan_overlaps(conn, stops: dict) -> dict:
+    """The place_overlap finder: judged on the circles each place needs, not the ones it has."""
+    places = _places(conn)
+    visits = conn.execute("SELECT known_place_id AS place, arrived_at, departed_at FROM place_visits_cleaned "
+                          "WHERE departed_at IS NOT NULL ORDER BY arrived_at").fetchall()
+    moves: Counter = Counter()
+    for a, b in zip(visits, visits[1:]):
+        if a["place"] != b["place"] and _epoch(b["arrived_at"]) - _epoch(a["departed_at"]) <= OVERLAP_GAP_SECS:
+            moves[frozenset((a["place"], b["place"]))] += 1
+
+    needs: dict[int, int] = {}
+
+    def need(p):
+        if p["id"] not in needs:
+            needs[p["id"]] = needed_m(p, stops.get(p["id"], []) + _open_visit_stops(conn, p["id"]),
+                                      _place_circles(conn, p["id"]))
+        return needs[p["id"]]
+
+    by_key = {e["ref_key"]: e for e in _existing(conn, "place_overlap")}
+    wanted, raised = set(), 0
+    for i, a in enumerate(places):
+        for b in places[i + 1:]:
+            count = moves[frozenset((a["id"], b["id"]))]
+            distance = _dist(a, b)
+            if count < general.PLACE_OVERLAP_MIN_MOVES or distance >= a["radius_m"] + b["radius_m"]:
+                continue
+            overlap = need(a) + need(b) - distance
+            if overlap <= OVERLAP_SLACK_M:
+                continue
+            first, second = sorted((a, b), key=lambda p: p["id"])
+            key = f"{first['id']}|{second['id']}"
+            wanted.add(key)
+            payload = {"places": [{"id": p["id"], "name": p["name"], "latitude": p["latitude"],
+                                   "longitude": p["longitude"], "radius_m": p["radius_m"], "needed_m": need(p)}
+                                  for p in (first, second)],
+                       "moves": count, "distance_m": round(distance), "overlap_m": round(overlap)}
+            raised += _put(conn, "place_overlap", key, f"{first['name']} and {second['name']} may be one place",
+                           payload, by_key.get(key))
+    closed = _close(conn, [e["id"] for k, e in by_key.items() if e["status"] == STATUS_OPEN and k not in wanted],
+                    "merged, or no longer overlapping once cut to size")
+    return {"overlaps": raised, "closed": closed}
+
+
+def scan_radii(conn, stops: dict) -> dict:
+    """The place_radius finder."""
+    places = _places(conn)
     by_key = {e["ref_key"]: e for e in _existing(conn, "place_radius")}
     wanted, raised = set(), 0
     for place in places:
-        if place["id"] in undecided:
-            continue
-        subs = [dict(r) for r in conn.execute(
-            "SELECT latitude, longitude, radius_m FROM sub_places WHERE known_place_id = ? AND archived_at IS NULL "
-            "AND latitude IS NOT NULL AND longitude IS NOT NULL AND radius_m IS NOT NULL", (place["id"],))]
         fit = shrink_for(place, [n for n in places if n["id"] != place["id"]],
-                         stops.get(place["id"], []) + _open_visit_stops(conn, place["id"]), subs)
+                         stops.get(place["id"], []) + _open_visit_stops(conn, place["id"]),
+                         _place_circles(conn, place["id"]))
         if fit is None:
             continue
         key = f"{place['id']}|{place['radius_m']}"
@@ -391,8 +424,9 @@ def scan(conn=None) -> dict:
 
     def run(c):
         stops: dict = {}
-        result = {"places": scan_places(c, stops), "overlaps": scan_overlaps(c)}
-        result["radii"] = scan_radii(c, stops)          # after overlaps: it leaves those places alone
+        result = {"places": scan_places(c, stops)}
+        result["overlaps"] = scan_overlaps(c, stops)
+        result["radii"] = scan_radii(c, stops)
         c.commit()
         return result
 

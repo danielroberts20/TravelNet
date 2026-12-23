@@ -199,9 +199,12 @@ def explain_overlap(conn, item: dict) -> dict:
     a, b = p["places"]
     rows = [["Moves between them", str(p["moves"])], ["Distance apart", f"{p['distance_m']} m"],
             [a["name"], f"radius {a['radius_m']} m"], [b["name"], f"radius {b['radius_m']} m"]]
+    if "overlap_m" in p:
+        rows += [[f"{x['name']} needs", f"{x['needed_m']} m"] for x in (a, b)]
+        rows.append(["Still overlapping at those sizes", f"{p['overlap_m']} m"])
     return _explanation(
         "place_overlap", f"{a['name']} and {b['name']} may be one place.",
-        "Their circles overlap and you move back and forth between them.", rows,
+        "They still overlap with each cut down to where you stop, and you move back and forth between them.", rows,
         _generic_actions(["separate_places", "other"]),
         {"action": "ask_later", "confidence": "low", "code": "overlap",
          "reason": "Use Merge if they are one place.", "params": {}},

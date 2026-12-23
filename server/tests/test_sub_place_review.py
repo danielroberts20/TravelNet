@@ -158,11 +158,17 @@ def test_time_another_sub_place_already_has_is_not_a_reason_to_widen(db):
     assert items("spot_fit") == []
 
 
+def move_between(metres_towards):
+    """Back and forth between Park (at 0) and Kiosk (at 300 m), stopping ``metres_towards`` the other one."""
+    for n, place in enumerate((1, 2, 1, 2)):
+        at_m = metres_towards if place == 1 else 300 - metres_towards
+        visit(n + 10, points(n * 15, n * 15 + 10, metres=at_m), place=place)
+
+
 def test_places_you_move_between_are_suggested_until_merged(db):
     with connection.get_conn() as conn:
         conn.execute("INSERT INTO known_places VALUES (2, 'Kiosk', ?, 0, 500, NULL, NULL)", (300 * M,))
-    for n, place in enumerate((1, 2, 1, 2)):
-        visit(n + 1, points(n * 15, n * 15 + 10, base=300 * M * (place == 2)), place=place)
+    move_between(metres_towards=200)
     scan.scan()
     assert len(items("place_overlap")) == 1
     with connection.get_conn() as conn:
@@ -203,16 +209,28 @@ def test_a_place_is_never_shrunk_past_where_you_stop(db):
     assert act(item["id"], "shrink") and radius_of() == 375  # 330 + 25 spare, rounded up
 
 
-def test_no_radius_card_without_a_neighbour_or_while_a_merge_is_undecided(db):
+def test_no_radius_card_without_a_neighbour(db):
     for n in range(2):
         visit(n + 1, points(0, 20, day=n))
     scan.scan()
     assert items("place_radius") == []
+
+
+def test_places_that_shrink_apart_are_shrunk_not_merged(db):
     neighbour(300)
-    for n, place in enumerate((2, 1, 2, 1)):
-        visit(n + 10, points(n * 15, n * 15 + 10, day=5, base=300 * M * (place == 2)), place=place)
+    move_between(metres_towards=0)
     scan.scan()
-    assert items("place_overlap") and items("place_radius") == []
+    assert len(items("place_radius")) == 2 and items("place_overlap") == []
+
+
+def test_stops_outside_the_circle_do_not_count_for_the_place(db):
+    neighbour(600)
+    for n in range(2):
+        visit(n + 1, points(0, 20, metres=40, day=n) + points(30, 70, metres=-900, day=n))
+    scan.scan()
+    assert items("new_spot") and all(json.loads(i["payload"])["latitude"] > -600 * M for i in items("new_spot"))
+    (item,) = items("place_radius")
+    assert act(item["id"], "shrink") and radius_of() == 300
 
 
 def test_two_spots_close_together_each_keep_their_own_card(db):
