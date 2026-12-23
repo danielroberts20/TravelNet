@@ -113,6 +113,24 @@ class TestLocalSteps:
         assert local.answers([], [_row(91, "Zed")]) == [None]
 
 
+class TestSimilarExamples:
+    def test_the_closest_come_first_and_the_same_answer_is_shown_once(self):
+        train = [_row(1, "Bean Hut"), _row(2, "Bean Hut"), _row(3, "Green Basket", pair=SHOP)]
+        picked = local.similar_examples(train, [_row(9, "Green Basket")])
+        assert [r["merchant"] for r in picked][0] == "Green Basket" and len(picked) <= 3
+        assert [r["merchant"] for r in picked].count("Bean Hut") == 1
+
+    def test_transfers_and_income_are_never_examples(self):
+        train = [_row(1, "Own Account", pair=("Transfers", "Internal Transfer")), _row(2, "Bean Hut")]
+        assert [r["merchant"] for r in local.similar_examples(train, [_row(9, "Own Account")])] == ["Bean Hut"]
+
+    def test_an_unsure_transfer_guess_is_kept_rather_than_sent_to_openai(self, monkeypatch):
+        transfer = ("Transfers", "Internal Transfer")
+        monkeypatch.setattr(local, "model_predict", lambda train, rows: [(transfer, 0.4), (CAFE, 0.4)])
+        held, passed = local.answers(_rows(), [_row(90, "Zed"), _row(91, "Yon")])
+        assert held == ("model", transfer, 0.4) and passed is None
+
+
 class TestHoldout:
     def test_newest_fifth_is_frozen_and_training_is_older(self):
         train, test, frozen = ev.split(_rows(50))
@@ -162,6 +180,15 @@ class TestEvaluate:
         ids = {f"e{i:04d}" for i in range(10)}
         _, after = _run(_rows(), params, FakeLLM(prompt="new", skip=ids), run_llm=True)
         assert after["llm"] == params["llm"]
+
+    def test_rows_the_local_steps_pass_on_are_asked_again_with_similar_examples(self, monkeypatch):
+        monkeypatch.setattr(local, "answers", lambda train, rows: [None] * 2 + [("memory", CAFE, 1.0)] * (len(rows) - 2))
+        llm = FakeLLM()
+        report, params = _run(_rows(), {}, llm, run_llm=True)
+        assert llm.calls == 2 and len(params["similar"]["answers"]) == 2
+        assert (report["llm"]["answered_similar"], report["llm"]["sent_similar"]) == (2, 2)
+        layered = next(m for m in report["methods"] if m["key"] == "layered")
+        assert layered["name"].endswith("with similar past transactions") and layered["openai_share"] == 0.2
 
     def test_names_never_seen_in_training_are_scored_apart(self):
         rows = _rows()

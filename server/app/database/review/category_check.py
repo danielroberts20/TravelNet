@@ -3,7 +3,8 @@ database/review/category_check.py
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The ``category_check`` kind (domain ``finance``): a spot check of one transaction the model categorised on its own.
 
-Items are not raised by a finder. ``category_scan.raise_sample`` pulls a weighted random sample (rows the model was unsure
+Items are not raised by a finder. The categorise flow raises one for each row it filed with low confidence
+(``category_scan.raise_unsure``), and ``category_scan.raise_sample`` pulls a weighted random sample (rows the model was unsure
 about come up more often) so the owner can keep a rolling check of the model; the Finance Review tab's "Pull a category
 sample" button calls it. The owner either confirms the pair or sets a different one; both write the same
 ``category_feedback`` row the old Categories page wrote, and set the transaction's category with confidence 1.0.
@@ -100,7 +101,8 @@ def explain(conn, item: dict) -> dict:
     ex = {
         "version": 1, "type": KIND,
         "headline": f"The model filed {who} ({money}, {day}) under {cat} / {sub}. Is that right?",
-        "reason": "A rolling spot check of automatic categories: rows the model was unsure about come up more often.",
+        "reason": ("The categoriser was not sure about this one when it filed it, so it is asking you." if p.get("why") == "unsure"
+                   else "A rolling spot check of automatic categories: rows the model was unsure about come up more often."),
         "cause": cause,
         "evidence": {"table": {"columns": ["", ""], "rows": rows}, "diff": None, "more": {"api": {}, "manual": {}}, "truncated": 0},
         "context": {}, "account": None, "scope": {"source": row["source"], "currency": row["currency"]},

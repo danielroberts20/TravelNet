@@ -139,3 +139,19 @@ def test_not_offered_to_bulk_or_rules_and_dismiss_accepts_not_sure(q):
     service.perform(q, item, "dismiss", {"reason": "not_sure"})
     assert cats(q, "d1") == ("Groceries", "Supermarket", 0.95)                                  # nothing changed on the transaction
     assert category_scan.raise_sample(q, limit=10)["raised"] == 0                        # a dismissed row is not raised again
+
+
+def test_low_confidence_rows_are_sent_to_review_once_and_only_those(q):
+    add_tx(q, "u1", conf=0.55)
+    add_tx(q, "u2", conf=0.93)
+    add_tx(q, "u3", conf=0.3)
+    q.execute("UPDATE transactions SET state = 'REVERTED' WHERE id = 'u3'")
+    add_tx(q, "u4", conf=0.3)
+    q.execute("INSERT INTO category_feedback (id, source, currency, category, sub_category, verdict, reviewed_at) "
+              "VALUES ('u4', 'wise_aud', 'AUD', 'Groceries', 'Supermarket', 'confirmed', '2026-07-02T00:00:00Z')")
+    keys = [(i, "wise_aud", "AUD") for i in ("u1", "u1", "u2", "u3", "u4", "missing")]
+    assert category_scan.raise_unsure(q, keys, 0) == 0
+    assert category_scan.raise_unsure(q, keys, 0.8) == 1
+    assert category_scan.raise_unsure(q, keys, 0.8) == 0
+    item = q.execute("SELECT id FROM review_queue WHERE ref_key = 'wise_aud|AUD|u1'").fetchone()[0]
+    assert "not sure" in service.annotate(q, item)["reason"]

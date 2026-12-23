@@ -9,12 +9,18 @@ what runs.
 import sqlite3
 
 from database.transaction.states import NOT_SPENT
-from ml.categoriser.models import label, memory_predict, model_predict
+from ml.categoriser.models import label, memory_predict, model_predict, nearest
 
 MEMORY = "memory"
 MODEL = "model"
 # The model answers only at or above this calibrated probability. Below it, its answers are not reliable enough.
 MIN_CONFIDENCE = 0.8
+# Transfers and income are never sent to OpenAI. When that is the model's best guess but it is not sure, the guess is
+# kept with its low confidence, which sends the row to Review instead.
+HELD_CATEGORIES = ("Transfers", "Income")
+# Past transactions shown to OpenAI with a batch: the closest ones to the rows in it, not simply the latest.
+EXAMPLES_PER_ROW = 3
+MAX_SIMILAR = 40
 
 _UNUSABLE_STATES = ("PENDING", *NOT_SPENT)
 
@@ -41,10 +47,17 @@ def load_rows(conn: sqlite3.Connection) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def similar_examples(train: list[dict], rows: list[dict]) -> list[dict]:
+    """Reviewed transactions to show OpenAI beside ``rows``. Transfers and income are left out, as they are held."""
+    usable = [r for r in train if r["category"] not in HELD_CATEGORIES]
+    return nearest(usable, rows, per_row=EXAMPLES_PER_ROW, limit=MAX_SIMILAR)
+
+
 def answers(train: list[dict], rows: list[dict]) -> list:
     """For each row, (step, (category, sub_category), confidence), or None to pass it on to OpenAI.
 
-    ``train`` is reviewed rows in time order. A memory answer carries confidence 1.0.
+    ``train`` is reviewed rows in time order. A memory answer carries confidence 1.0. A model answer below
+    ``MIN_CONFIDENCE`` is a held transfer or income row.
     """
     if not train or not rows:
         return [None] * len(rows)
@@ -52,7 +65,7 @@ def answers(train: list[dict], rows: list[dict]) -> list:
     for remembered, guessed in zip(memory_predict(train, rows), model_predict(train, rows)):
         if remembered:
             out.append((MEMORY, remembered[0], 1.0))
-        elif guessed and guessed[1] >= MIN_CONFIDENCE:
+        elif guessed and (guessed[1] >= MIN_CONFIDENCE or guessed[0][0] in HELD_CATEGORIES):
             out.append((MODEL, guessed[0], guessed[1]))
         else:
             out.append(None)

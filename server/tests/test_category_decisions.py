@@ -88,3 +88,13 @@ def test_a_failing_local_step_is_skipped(conn):
     with patch.object(flow.local, "load_rows", side_effect=RuntimeError("boom")):
         assert flow.local_proposals([{"id": "a"}], logger) == {}
     logger.warning.assert_called_once()
+
+
+def test_each_batch_sees_similar_examples_and_falls_back_if_picking_fails():
+    logger = MagicMock()
+    example = {"currency": "GBP", "merchant": "Bean Hut", "amount": -4.0, "category": CAFE[0], "sub_category": CAFE[1]}
+    with patch.object(flow.local, "similar_examples", return_value=[example]):
+        block = flow.examples_for([example], [example], "latest corrections", logger)
+    assert block.startswith("### OWNER'S SIMILAR PAST TRANSACTIONS") and "Bean Hut" in block
+    with patch.object(flow.local, "similar_examples", side_effect=RuntimeError("boom")):
+        assert flow.examples_for([example], [example], "latest corrections", logger) == "latest corrections"
