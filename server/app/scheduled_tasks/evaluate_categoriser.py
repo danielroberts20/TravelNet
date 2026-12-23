@@ -16,6 +16,7 @@ from prefect import flow, get_run_logger
 
 from config.settings import settings
 from database.connection import get_conn
+from database.transaction.decisions import table as decisions_table
 from llm.provider.openai import OpenAIProvider
 from ml.categoriser import evaluate as evaluation
 from notifications import log_on_success, notify_on_completion, record_flow_result
@@ -35,6 +36,7 @@ async def evaluate_categoriser_flow(run_llm: bool = False):
     if report is None:
         result = {"tested": 0}
     else:
+        report["shadow"] = decisions_table.shadow_summary(conn)
         with get_conn() as write:
             evaluation.save_report(write, report, params, started_at)
         result = {"tested": report["holdout"]["n"], "openai_answers": report["llm"]["answered"],

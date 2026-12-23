@@ -15,8 +15,10 @@ except ImportError:
     sys.modules["prompt"] = _stub
 
 from ml.categoriser import evaluate as ev
-from ml.categoriser import metrics
-from ml.categoriser.models import memory_predict, model_predict
+from ml.categoriser import local, metrics
+import numpy as np
+
+from ml.categoriser.models import _train, memory_predict, model_predict
 
 CAFE = ("Food & Dining", "Cafe")
 SHOP = ("Groceries", "Supermarket")
@@ -86,7 +88,29 @@ class TestMethods:
         first = model_predict(train, test)
         assert [p[0] for p in first] == [CAFE, SHOP]
         assert all(0.5 < p[1] <= 1 for p in first)
+        assert [p[0] for p in model_predict(train, test, calibrate=False)] == [CAFE, SHOP]
         assert model_predict(train, test) == first
+
+
+class TestLocalSteps:
+    def test_memory_ignores_changing_numbers(self):
+        train = [_row(1, payee="Top up card *1234 ref 99")]
+        assert memory_predict(train, [_row(2, payee="Top up card *8765 ref 3")]) == [(CAFE, None)]
+        assert memory_predict(train, [_row(3, payee="Top up card *8765 ref 3")], merchant_only=True) == [None]
+
+    def test_the_quicker_form_for_few_rows_gives_the_same_model(self):
+        x = np.random.default_rng(1).random((12, 30))
+        y = np.eye(3)[np.arange(12) % 3]
+        quick, plain = _train(x, y, by_row=True), _train(x, y, by_row=False)
+        assert np.allclose(quick[0], plain[0]) and np.allclose(quick[1], plain[1])
+
+    def test_memory_answers_first_and_an_unsure_model_passes_the_row_on(self, monkeypatch):
+        train = _rows(40)
+        remembered, unknown = local.answers(train, [_row(90, "Bean Hut"), _row(91, "Zed", amount=900.0)])
+        assert remembered == ("memory", CAFE, 1.0)
+        monkeypatch.setattr(local, "MIN_CONFIDENCE", 1.01)
+        assert local.answers(train, [_row(91, "Zed", amount=900.0)]) == [None]
+        assert local.answers([], [_row(91, "Zed")]) == [None]
 
 
 class TestHoldout:

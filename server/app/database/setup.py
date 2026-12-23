@@ -36,6 +36,7 @@ from database.journal.table import table as journal_table
 from database.transaction.table import table as transactions_table
 from database.transaction.upload_log import table as upload_log_table
 from database.transaction.feedback import table as category_feedback_table
+from database.transaction.decisions import table as category_decisions_table
 from database.transaction.aliases import table as transaction_aliases_table
 from database.review.queue import table as review_queue_table
 from database.review.actions import table as review_actions_table
@@ -91,6 +92,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     transactions_table,
     upload_log_table,
     category_feedback_table,
+    category_decisions_table,     # what the categorise flow wrote and what was there before (undo, shadow mode)
     transaction_aliases_table,    # friendly names and known places for transactions (side tables, no FKs)
     review_queue_table,           # shared by the Finance, Location and Health hubs
     review_actions_table,         # audit log of every decision on a review item (with before and after values)

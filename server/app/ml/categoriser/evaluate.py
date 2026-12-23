@@ -18,8 +18,8 @@ import sqlite3
 from datetime import datetime, timezone
 
 from database.transaction.feedback import VERDICT_CORRECTED, spread_by_category
-from database.transaction.states import NOT_SPENT
-from ml.categoriser import metrics
+from ml.categoriser import local, metrics
+from ml.categoriser.local import load_rows, row_key
 from ml.categoriser.models import label, memory_predict, model_predict, name_key
 from scheduled_tasks.categorise_transactions import (
     BATCH_SIZE,
@@ -31,34 +31,9 @@ from scheduled_tasks.categorise_transactions import (
 )
 
 MODEL_NAME = "categoriser_eval"
-VERSION = "1"
+VERSION = "2"
 HOLDOUT_UNTIL = "2026-12-23"   # the test set is drawn from transactions dated before this
 HOLDOUT_FRACTION = 0.2
-HANDOVER = 0.5                 # planned design: below this the local model passes a row to OpenAI
-
-_UNUSABLE_STATES = ("PENDING", *NOT_SPENT)
-
-
-def row_key(row: dict) -> str:
-    return f"{row['id']}|{row['source']}|{row['currency']}"
-
-
-def load_rows(conn: sqlite3.Connection) -> list[dict]:
-    """Every reviewed transaction that counts as spend or income, oldest first, with the owner's answer."""
-    marks = ",".join("?" * len(_UNUSABLE_STATES))
-    rows = conn.execute(
-        f"""
-        SELECT t.id, t.source, t.currency, t.timestamp, t.amount, t.merchant, t.payee, t.description,
-               t.transaction_type, t.transaction_detail, f.category, f.sub_category, f.verdict, f.reviewed_at,
-               f.original_category, f.original_sub_category, f.original_confidence
-        FROM category_feedback f
-        JOIN transactions t ON t.id = f.id AND t.source = f.source AND t.currency = f.currency
-        WHERE t.is_internal = 0 AND COALESCE(t.state, '') NOT IN ({marks})
-        ORDER BY t.timestamp, t.id, t.source, t.currency
-        """,
-        _UNUSABLE_STATES,
-    ).fetchall()
-    return [dict(r) for r in rows]
 
 
 def split(rows: list[dict], frozen: list[str] | None = None) -> tuple[list[dict], list[dict], list[str]]:
@@ -150,12 +125,12 @@ def build_report(train: list[dict], test: list[dict], answers: dict | None, *, r
                         "new_names": metrics.accuracy_on(predictions, truth, unseen)})
 
     if llm:
-        local = [m or (p if p and p[1] >= HANDOVER else None) for m, p in zip(memory, model)]
+        on_pi = [(a[1], a[2]) if a else None for a in local.answers(train, test)]
         add("live", "What the live flow does today", [m or p for m, p in zip(live_memory, llm)],
             openai_rows=live_memory.count(None))
         add("llm", "OpenAI prompt alone", llm, openai_rows=len(llm))
-        add("layered", "Planned design: memory, then the local model when at least 50% sure, then OpenAI",
-            [a or b for a, b in zip(local, llm)], openai_rows=local.count(None))
+        add("layered", f"New design: memory, then the local model when at least {local.MIN_CONFIDENCE:.0%} sure, "
+            "then OpenAI", [a or b for a, b in zip(on_pi, llm)], openai_rows=on_pi.count(None))
     add("first_guess", "Stored first guesses (older prompts and category list)", [
         ((r["original_category"], r["original_sub_category"]), r["original_confidence"])
         if r["original_category"] else None for r in test])

@@ -1,13 +1,18 @@
 import asyncio
 import math
+from datetime import datetime, timezone
 
 from prefect import flow, get_run_logger, task
 
+from config import general
+from config.editable import load_overrides
 from config.general import TRANSACTION_SUBCATEGORIES
 from database.connection import get_conn
 from database.transaction.aliases import table as aliases_table
+from database.transaction.decisions import DecisionRecord, table as decisions_table
 from database.transaction.feedback import table as feedback_table, normalise_merchant
 from llm.provider.openai import OpenAIProvider
+from ml.categoriser import local
 from notifications import notify_on_completion, log_on_success, record_flow_result
 
 BATCH_SIZE = 30
@@ -106,11 +111,42 @@ def split_known_merchants(transactions: list[dict], known: dict) -> tuple[list[d
         if pair and pair in VALID_PAIRS:
             answered.append({
                 'id': tx['id'], 'src': tx['source'], 'cur': tx['currency'],
-                'category': pair[0], 'sub_category': pair[1], 'confidence': 1.0,
+                'category': pair[0], 'sub_category': pair[1], 'confidence': 1.0, 'step': local.MEMORY,
             })
         else:
             remaining.append(tx)
     return answered, remaining
+
+def local_proposals(transactions: list[dict], logger) -> dict[tuple, tuple]:
+    """{(id, source, currency): (step, (category, sub_category), confidence)} from the steps that run on the Pi.
+
+    A failure is logged and gives no proposals: categorisation then carries on as it would without them.
+    """
+    try:
+        train = local.load_rows(get_conn(read_only=True))
+        found = local.answers(train, transactions)
+    except Exception as e:
+        logger.warning(f"The local categoriser steps failed and were skipped: {e}")
+        return {}
+    return {
+        (tx['id'], tx['source'], tx['currency']): answer
+        for tx, answer in zip(transactions, found) if answer and answer[1] in VALID_PAIRS
+    }
+
+
+def split_local(transactions: list[dict], proposals: dict) -> tuple[list[dict], list[dict]]:
+    """Answer the rows the local steps are sure of (live mode); return (answered, still_to_ask)."""
+    answered, remaining = [], []
+    for tx in transactions:
+        found = proposals.get((tx['id'], tx['source'], tx['currency']))
+        if found:
+            step, (category, sub_category), confidence = found
+            answered.append({'id': tx['id'], 'src': tx['source'], 'cur': tx['currency'], 'category': category,
+                             'sub_category': sub_category, 'confidence': confidence, 'step': step})
+        else:
+            remaining.append(tx)
+    return answered, remaining
+
 
 @task
 def categorise_internal_transactions():
@@ -144,7 +180,7 @@ def get_uncategorised_transactions():
             currency, description, payee,
             payment_reference, payer, fees, merchant,
             is_internal, is_interest, transaction_type,
-            transaction_detail
+            transaction_detail, timestamp
         FROM transactions
         WHERE is_internal = 0 AND
         COALESCE(state, '') != 'PENDING' AND
@@ -155,55 +191,56 @@ def get_uncategorised_transactions():
     return transactions
 
 @task
-def update_transaction_categories(classified_data):
-    # Prepare the data: we need to flatten the nested dicts into a list of tuples
-    # Format: (category, sub_category, transaction_id)
+def update_transaction_categories(classified_data, run_at: str, mode: str, proposals: dict):
+    """Write the categories, and in the same transaction record what each row held before (for undo)."""
     logger = get_run_logger()
     conn = get_conn()
-    update_payload = [
-        (
-            item.get('category'),
-            item.get('sub_category', None),
-            item.get('confidence'),
-            item.get('id'),
-            item.get('src'),
-            item.get('cur'),
-        )
-        for item in classified_data
-    ]
-
-    sql = """
-        UPDATE transactions
-        SET category = ?,
-        sub_category = ?,
-        confidence = ?
-        WHERE id = ? AND source = ? AND currency = ?
-    """
-
-    # Use executemany to run the entire batch in one go
+    written = 0
     with conn:
-        conn.executemany(sql, update_payload)
+        for item in classified_data:
+            key = (item.get('id'), item.get('src'), item.get('cur'))
+            before = conn.execute(
+                "SELECT category, sub_category, confidence FROM transactions "
+                "WHERE id = ? AND source = ? AND currency = ?", key).fetchone()
+            if before is None:
+                continue
+            answer = (item.get('category'), item.get('sub_category'), item.get('confidence'))
+            conn.execute(
+                "UPDATE transactions SET category = ?, sub_category = ?, confidence = ? "
+                "WHERE id = ? AND source = ? AND currency = ?", (*answer, *key))
+            step, pair, sure = proposals.get(key) or (None, (None, None), None)
+            decisions_table.insert(DecisionRecord(
+                run_at, *key, mode, item.get('step', 'openai'), *answer,
+                before['category'], before['sub_category'], before['confidence'], step, *pair, sure), conn)
+            written += 1
 
-    logger.info(f"Successfully updated {len(update_payload)} transactions.")
-    return len(update_payload)
+    logger.info(f"Successfully updated {written} transactions.")
+    return written
 
 
 @flow(name="Categorise Transactions", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 async def categorise_transactions_flow():
     logger = get_run_logger()
 
+    load_overrides()   # the mode is set from the Dashboard; a flow process only sees it after loading it
+    mode = general.CATEGORISER_MODE if general.CATEGORISER_MODE in ("shadow", "live") else "off"
+    run_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     llm = OpenAIProvider()
 
     categorise_internal_transactions()
     transactions = get_uncategorised_transactions()
+    proposals = local_proposals(transactions, logger) if mode != "off" and transactions else {}
 
-    # Merchants the owner has already decided are answered without asking the model; the rest of the batch sees the
-    # owner's recent corrections as examples.
+    # Rows that can be answered without the model are answered first; the rest of the batch sees the owner's recent
+    # corrections as examples. Only in live mode do the local steps decide anything; in shadow they are just recorded.
     known_txns = 0
-    answered, transactions = split_known_merchants(transactions, feedback_table.known_merchants())
+    if mode == "live" and proposals:
+        answered, transactions = split_local(transactions, proposals)
+    else:
+        answered, transactions = split_known_merchants(transactions, feedback_table.known_merchants())
     if answered:
-        known_txns = update_transaction_categories(answered)
-        logger.info(f"{known_txns} transactions matched a merchant the owner already decided.")
+        known_txns = update_transaction_categories(answered, run_at, mode, proposals)
+        logger.info(f"{known_txns} transactions answered without the model.")
     examples_block = format_examples_block(feedback_table.examples(MAX_EXAMPLES))
 
     token_transactions = list(map(prepare_for_llm, transactions))
@@ -232,8 +269,8 @@ async def categorise_transactions_flow():
             valid, rejected = validate_classifications(batch_data)
             if rejected:
                 logger.warning(f"Some transactions produced invalid category-subcategory pairs.")
-                reject_txns += update_transaction_categories(rejected)
-            valid_txns += update_transaction_categories(valid)
+                reject_txns += update_transaction_categories(rejected, run_at, mode, proposals)
+            valid_txns += update_transaction_categories(valid, run_at, mode, proposals)
 
         except Exception as e:
             logger.error(f"Batch {i+1} LLM call failed: {e}")
@@ -247,6 +284,7 @@ async def categorise_transactions_flow():
         logger.warning(f"Name rules could not be applied: {e}")
         named = {"applied": 0, "flagged": 0}
     result = {"categorised": valid_txns, "rejected": reject_txns, "from_known_merchants": known_txns,
+              "mode": mode, "local_answers": len(proposals),
               "named": named["applied"], "flagged": named["flagged"]}
     record_flow_result(result)
     return result

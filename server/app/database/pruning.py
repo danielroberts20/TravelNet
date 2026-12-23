@@ -43,6 +43,7 @@ EXCLUDE_TABLES: set[str] = {
     "journal_entries",   # the user's own words: irreplaceable, never pruned
     "photo_files",       # stored photo files + tombstones; pruning rows would orphan files on the HDD
     "category_feedback",        # the owner's own category corrections: irreplaceable, no time axis, never pruned
+    "category_decisions",       # the undo record for categorisation and the shadow comparison: never pruned
     "transaction_annotations",  # the owner's own notes on transactions: irreplaceable, never pruned
     "journal_day_locks",        # journal lock bookkeeping; no time axis, never pruned
     "schema_version",           # migration bookkeeping; never pruned
