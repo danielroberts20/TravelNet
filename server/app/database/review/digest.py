@@ -17,12 +17,14 @@ def _iso(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# Unusual-spend items wait on the review card: they never count towards the push.
 def daily(conn, hours: int = 24, now: datetime | None = None) -> dict:
     """The numbers for the daily push. ``new`` counts items raised in the window that are still open (an item a rule
     handled is counted under ``handled``, not as something for the owner to look at)."""
     since = _iso((now or datetime.now(timezone.utc)) - timedelta(hours=hours))
     by_domain = {r["domain"]: r["n"] for r in conn.execute(
-        "SELECT domain, COUNT(*) AS n FROM review_queue WHERE created_at >= ? AND status = 'open' GROUP BY domain ORDER BY n DESC", (since,)).fetchall()}
+        "SELECT domain, COUNT(*) AS n FROM review_queue WHERE created_at >= ? AND status = 'open' AND kind != 'unusual_spend' "
+        "GROUP BY domain ORDER BY n DESC", (since,)).fetchall()}
     new = sum(by_domain.values())
     open_now = conn.execute("SELECT COUNT(*) FROM review_queue WHERE status = 'open' AND snoozed_until IS NULL").fetchone()[0]
     handled = rules.digest(conn, max(1, round(hours / 24)))["total"]
