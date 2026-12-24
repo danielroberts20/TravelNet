@@ -8,6 +8,7 @@ The Location kinds raised by sub_place_scan.py: what each card says and what its
     spot_fit       "widen" enlarges the sub-place; undo restores the old radius
     place_overlap  nothing of its own: the card links to the merge dialog, or is dismissed
     place_radius   "shrink" gives the place a smaller radius; undo restores what it had
+    place_pin      "move_pin" moves the place's pin (widening only if something would fall outside); undo moves it back
 
 Anything that changes a sub-place re-runs the rescan for that place once the change is committed, so the effect shows
 at once (it writes stays only while SUB_PLACE_RESCAN_MODE is live).
@@ -216,12 +217,17 @@ def explain_overlap(conn, item: dict) -> dict:
 
 # --- place_radius ----------------------------------------------------------------------------------------------------
 
-def _place_radius(conn, place_id: int) -> int | None:
-    row = conn.execute("SELECT radius_m FROM known_places WHERE id = ? AND deleted_at IS NULL AND merged_into IS NULL",
-                       (place_id,)).fetchone()
+def _place_now(conn, place_id: int) -> dict:
+    """The place's pin and stored radius as they are now."""
+    row = conn.execute("SELECT latitude, longitude, radius_m FROM known_places "
+                       "WHERE id = ? AND deleted_at IS NULL AND merged_into IS NULL", (place_id,)).fetchone()
     if row is None:
         raise Conflict("that place no longer exists")
-    return row["radius_m"]
+    return dict(row)
+
+
+def _as_suggested(now: dict, p: dict) -> bool:
+    return (now["radius_m"], now["latitude"], now["longitude"]) == (p["own_radius_m"], p["latitude"], p["longitude"])
 
 
 def explain_radius(conn, item: dict) -> dict:
@@ -251,8 +257,8 @@ def apply_radius(conn, item: dict, action: str, params: dict, ctx: dict) -> dict
     if action != "shrink":
         return None
     p = item["payload"]
-    if _place_radius(conn, p["known_place_id"]) != p["own_radius_m"]:
-        raise Conflict("the radius has changed since this was suggested; scan again")
+    if not _as_suggested(_place_now(conn, p["known_place_id"]), p):
+        raise Conflict("the place has changed since this was suggested; scan again")
     new = int(params.get("radius_m") or p["new_radius_m"])
     if not general.LOCATION_STATIONARITY_RADIUS_M <= new < p["radius_m"]:
         raise ValueError(f"the new radius must be smaller, and at least {general.LOCATION_STATIONARITY_RADIUS_M} m")
@@ -263,10 +269,56 @@ def apply_radius(conn, item: dict, action: str, params: dict, ctx: dict) -> dict
 
 def undo_radius(conn, item: dict, action_row: dict):
     ledger = action_row["after"]["ledger"]
-    if _place_radius(conn, ledger["known_place_id"]) != ledger["new_radius_m"]:
+    if _place_now(conn, ledger["known_place_id"])["radius_m"] != ledger["new_radius_m"]:
         raise Conflict("the radius has changed since; set it on the Places page instead")
     conn.execute("UPDATE known_places SET radius_m = ? WHERE id = ?",
                  (ledger["old_radius_m"], ledger["known_place_id"]))
+
+
+# --- place_pin -------------------------------------------------------------------------------------------------------
+
+def explain_pin(conn, item: dict) -> dict:
+    p = item["payload"]
+    old, new = p["radius_m"], p["new_radius_m"]
+    rows = [["Pin would move", f"{p['move_m']} m"], ["Your time there", f"{p['share']}% of your stops at this place"],
+            ["Radius", f"{old} m" if new == old else f"{old} m, widened to {new} m to keep everything inside"]]
+    actions = [{"id": "move_pin", "label": "Move pin", "reversible": True, "needs": [], "defaults": {},
+                "consequence": "Applies from now on; past visits stay as they are. Undo moves it back."}]
+    there = {"latitude": p["new_latitude"], "longitude": p["new_longitude"], "radius_m": new}
+    circles = [{**_circle(p, "Circle now"), "frame": True}, _circle({**p, "radius_m": 10}, "Pin now"),
+               _circle(there, "New pin", "proposed")]
+    return _explanation(
+        "place_pin", f"{p['place']}'s pin is not where you spend your time.",
+        "Most of your stops at this place are in one spot away from the pin.", rows,
+        actions + _generic_actions(["pin_is_right", "other"]),
+        {"action": "move_pin", "confidence": "medium", "code": "off_centre",
+         "reason": "Check the map: the dots should be the place itself.", "params": {}},
+        [{"label": "Open place", "to": f"/location/places?place={p['known_place_id']}"}],
+        {"circles": circles, "points": p.get("points", [])})
+
+
+def apply_pin(conn, item: dict, action: str, params: dict, ctx: dict) -> dict | None:
+    if action != "move_pin":
+        return None
+    p = item["payload"]
+    if not _as_suggested(_place_now(conn, p["known_place_id"]), p):
+        raise Conflict("the place has changed since this was suggested; scan again")
+    radius = p["own_radius_m"] if p["new_radius_m"] == p["radius_m"] else p["new_radius_m"]
+    conn.execute("UPDATE known_places SET latitude = ?, longitude = ?, radius_m = ? WHERE id = ?",
+                 (p["new_latitude"], p["new_longitude"], radius, p["known_place_id"]))
+    return {"close": ("resolved", f"pin moved {p['move_m']} m"), "before": {}, "after": {},
+            "ledger": {"known_place_id": p["known_place_id"],
+                       "old": [p["latitude"], p["longitude"], p["own_radius_m"]],
+                       "new": [p["new_latitude"], p["new_longitude"], radius]}}
+
+
+def undo_pin(conn, item: dict, action_row: dict):
+    ledger = action_row["after"]["ledger"]
+    now = _place_now(conn, ledger["known_place_id"])
+    if [now["latitude"], now["longitude"], now["radius_m"]] != ledger["new"]:
+        raise Conflict("the place has changed since; set it on the Places page instead")
+    conn.execute("UPDATE known_places SET latitude = ?, longitude = ?, radius_m = ? WHERE id = ?",
+                 (*ledger["old"], ledger["known_place_id"]))
 
 
 def _no_apply(conn, item, action, params, ctx):
@@ -280,4 +332,5 @@ def _no_undo(conn, item, action_row):
 register(DOMAIN, "new_spot", Kind(explain=explain_spot, apply=apply_spot, undo=undo_spot))
 register(DOMAIN, "spot_fit", Kind(explain=explain_fit, apply=apply_fit, undo=undo_fit))
 register(DOMAIN, "place_radius", Kind(explain=explain_radius, apply=apply_radius, undo=undo_radius))
+register(DOMAIN, "place_pin", Kind(explain=explain_pin, apply=apply_pin, undo=undo_pin))
 register(DOMAIN, "place_overlap", Kind(explain=explain_overlap, apply=_no_apply, undo=_no_undo))

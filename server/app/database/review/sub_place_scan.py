@@ -7,6 +7,7 @@ Finders that raise sub-place and place suggestions into the Location review queu
     spot_fit       widening a sub-place a little would pick up visits or hours it now misses
     place_overlap  two places still overlap once each is cut down to its stops, and the owner moves between them
     place_radius   a place's circle reaches into a neighbour's and is bigger than the stops inside it need
+    place_pin      most of the time at a place is spent well away from its pin
 
 A stop outside a place's circle never counts for it: a visit can include a trip away.
 
@@ -44,6 +45,9 @@ MAX_POINTS = 150             # per card map
 RADIUS_SPARE_M = 25          # room left beyond the furthest stop when a place is made smaller
 SHRINK_MIN_M = 100           # a smaller saving than this is not worth a card
 SHRINK_MIN_STOPS = 2
+PIN_MIN_MOVE_M = 50          # a pin this close to where the time is spent is left alone
+PIN_MIN_SHARE = 0.6          # that spot must hold this much of the time, or the place has no one centre
+PIN_NEIGHBOUR_M = 75         # a spot this near another pin is that place's business
 OVERLAP_SLACK_M = 25         # circles that would only just touch are not "one place"
 
 
@@ -417,6 +421,47 @@ def scan_radii(conn, stops: dict) -> dict:
     return {"radii": raised, "closed": closed}
 
 
+def pin_for(place: dict, neighbours: list[dict], stops: list[dict], subs: list[dict]) -> dict | None:
+    """Where the pin belongs, if that is clearly somewhere else: the one spot holding most of the time here. The radius
+    stays unless a stop or sub-place would fall outside the moved circle."""
+    stops = _inside(place, stops)
+    if not stops:
+        return None
+    spots = cluster_spots([{**s, "visit_id": 0} for s in stops], 1, 0)
+    main = max(spots, key=lambda s: s["minutes"])
+    share = sum(s["minutes"] for s in stops if _dist(main, s) <= CLUSTER_M) / sum(s["minutes"] for s in stops)
+    move = _dist(place, main)
+    if (move <= PIN_MIN_MOVE_M or share < PIN_MIN_SHARE or sum(_dist(main, s) <= CLUSTER_M for s in stops) < 2
+            or any(_dist(main, n) <= PIN_NEIGHBOUR_M for n in neighbours)):
+        return None
+    need = max([_dist(main, s) + RADIUS_SPARE_M for s in stops] + [_dist(main, s) + s["radius_m"] for s in subs])
+    return {"new_latitude": round(main["latitude"], 6), "new_longitude": round(main["longitude"], 6),
+            "move_m": round(move), "share": min(100, round(share * 100)), "radius_m": place["radius_m"],
+            "new_radius_m": max(place["radius_m"], 25 * math.ceil(need / 25)), "points": _sample(stops)}
+
+
+def scan_pins(conn, stops: dict) -> dict:
+    """The place_pin finder. A dismissed pin is not raised again until the pin itself moves."""
+    places = _places(conn)
+    by_key = {e["ref_key"]: e for e in _existing(conn, "place_pin")}
+    wanted, raised = set(), 0
+    for place in places:
+        fit = pin_for(place, [n for n in places if n["id"] != place["id"]],
+                      stops.get(place["id"], []) + _open_visit_stops(conn, place["id"]),
+                      _place_circles(conn, place["id"]))
+        if fit is None:
+            continue
+        key = f"{place['id']}|{place['latitude']:.5f},{place['longitude']:.5f}"
+        wanted.add(key)
+        raised += _put(conn, "place_pin", key, f"{place['name']} may have its pin in the wrong spot",
+                       {"known_place_id": place["id"], "place": place["name"], "latitude": place["latitude"],
+                        "longitude": place["longitude"], "own_radius_m": place["own_radius_m"], **fit},
+                       by_key.get(key))
+    closed = _close(conn, [e["id"] for k, e in by_key.items() if e["status"] == STATUS_OPEN and k not in wanted],
+                    "no longer needed")
+    return {"pins": raised, "closed": closed}
+
+
 def scan(conn=None) -> dict:
     """Run the sub-place and place finders, unless SUB_PLACE_SUGGESTIONS is off."""
     if general.SUB_PLACE_SUGGESTIONS != "on":
@@ -427,6 +472,7 @@ def scan(conn=None) -> dict:
         result = {"places": scan_places(c, stops)}
         result["overlaps"] = scan_overlaps(c, stops)
         result["radii"] = scan_radii(c, stops)
+        result["pins"] = scan_pins(c, stops)
         c.commit()
         return result
 

@@ -243,6 +243,49 @@ def test_two_spots_close_together_each_keep_their_own_card(db):
         assert [round(x / M) for x in lats] == [100, 145]
 
 
+def pin():
+    return round(scalar("SELECT latitude FROM known_places WHERE id = 1") / M)
+
+
+def test_a_pin_away_from_where_the_time_goes_is_moved_and_put_back(db):
+    for n in range(2):
+        visit(n + 1, points(0, 40, metres=200, day=n))
+    scan.scan()
+    (item,) = items("place_pin")
+    done = act(item["id"], "move_pin")
+    assert (pin(), radius_of()) == (200, 500)
+    scan.scan()
+    assert items("place_pin") == []
+    undo(done["action_id"])
+    assert (pin(), radius_of()) == (0, 500)
+
+
+def test_a_moved_pin_widens_only_to_keep_every_stop_and_stales_the_shrink_card(db):
+    neighbour(600)
+    for n in range(2):
+        visit(n + 1, points(0, 60, metres=150, day=n) + points(70, 85, metres=-220, day=n))
+    scan.scan()
+    (move,), (shrink,) = items("place_pin"), items("place_radius")
+    act(move["id"], "move_pin")
+    assert (pin(), radius_of()) == (150, 500)
+    with pytest.raises(Conflict):
+        act(shrink["id"], "shrink")
+
+
+@pytest.mark.parametrize("first, second, other", [
+    (30, 30, None),        # the pin is near enough
+    (200, -200, None),     # time split between two spots
+    (400, 400, 430),       # the spot belongs to the neighbouring pin
+])
+def test_pins_that_are_left_alone(db, first, second, other):
+    if other:
+        neighbour(other)
+    visit(1, points(0, 40, metres=first))
+    visit(2, points(0, 40, metres=second, day=1))
+    scan.scan()
+    assert items("place_pin") == []
+
+
 def test_suggestions_can_be_switched_off(db):
     with patch.object(general, "SUB_PLACE_SUGGESTIONS", "off"):
         assert scan.scan() == {"mode": "off"}
