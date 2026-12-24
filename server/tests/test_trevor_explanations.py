@@ -2,7 +2,6 @@ import sqlite3
 from datetime import datetime, timezone
 from unittest import mock
 
-from scheduled_tasks import anomaly_explainer as an
 from scheduled_tasks import triage_failures as tr
 from scheduled_tasks import trevor_client as tc
 
@@ -13,46 +12,6 @@ def test_scrub_removes_credentials_and_caps_length():
     t = tc.scrub("401 for https://x/api?token=abc123 and Authorization: Bearer zzz plus " + "A" * 40 + " end")
     assert "abc123" not in t and "zzz" not in t and "A" * 40 not in t and "[redacted]" in t
     assert len(tc.scrub("word " * 1000)) == 600
-
-
-def anomaly_db(tmp_path):
-    c = sqlite3.connect(tmp_path / "t.db"); c.row_factory = sqlite3.Row
-    c.executescript("""
-      CREATE TABLE ml_anomalies (id INTEGER PRIMARY KEY, detected_at TEXT, domain TEXT, anomaly_type TEXT, severity REAL,
-                                 context_json TEXT, explained INTEGER DEFAULT 0, place_id INTEGER, created_at TEXT);
-      CREATE TABLE daily_summary (date TEXT, steps INTEGER, spend_gbp REAL, city TEXT);
-      INSERT INTO daily_summary VALUES ('2026-12-15', 9000, 20.0, 'Melbourne'), ('2026-12-16', 9100, 190.0, 'Melbourne');
-      INSERT INTO ml_anomalies VALUES (1, '2026-12-16T10:00:00Z', 'finance', 'spend', 0.9, '{"z": 4.2}', 0, NULL, 'x');
-      INSERT INTO ml_anomalies VALUES (2, '2026-12-10T10:00:00Z', 'finance', 'spend', 0.5, '{}', 1, NULL, 'x');
-      INSERT INTO ml_anomalies VALUES (3, '2026-10-01T10:00:00Z', 'finance', 'spend', 0.5, '{}', 0, NULL, 'x');
-    """)
-    return c
-
-
-class Ctx:
-    def __init__(self, c): self.c = c
-    def __enter__(self): return self.c
-    def __exit__(self, *a): return False
-
-
-def test_anomaly_facts_include_nearby_days(tmp_path):
-    c = anomaly_db(tmp_path)
-    f = an.build_facts(c, c.execute("SELECT * FROM ml_anomalies WHERE id=1").fetchone())
-    assert f["anomaly"]["type"] == "spend" and '"z": 4.2' in f["anomaly"]["context"]
-    assert [d["spend_gbp"] for d in f["nearby_days"]] == [20.0, 190.0]
-
-
-def test_only_recent_unexplained_anomalies_are_sent(tmp_path):
-    c = anomaly_db(tmp_path); sent = []
-    with mock.patch.object(an, "feature_on", return_value=True), mock.patch.object(an, "get_conn", return_value=Ctx(c)):
-        out = an.run_anomaly_explainer(now=NOW, post=lambda f, s, facts: sent.append((f, s)) or {"status": "ok"})
-    assert sent == [("anomaly", "ml_anomaly:1")] and out["explained"] == 1
-
-
-def test_anomaly_flow_is_free_when_off():
-    with mock.patch.object(an, "feature_on", return_value=False), mock.patch.object(an, "get_conn") as g:
-        assert an.run_anomaly_explainer()["status"] == "skipped"
-    g.assert_not_called()
 
 
 def test_triage_builds_scrubbed_facts():
@@ -84,10 +43,10 @@ def test_registered_and_scheduled():
     from pathlib import Path
     from config.schedules import SCHEDULE_CONFIGS
     src = (Path(__file__).parent.parent / "app" / "deployments.py").read_text()
-    for imp in ("from scheduled_tasks.anomaly_explainer import anomaly_explainer_flow",
+    for imp in ("from scheduled_tasks.detect_spend_anomalies import detect_spend_anomalies_flow",
                 "from scheduled_tasks.triage_failures import triage_failures_flow"):
         assert imp in src
-    assert SCHEDULE_CONFIGS["anomaly-explainer"][0] == "25 8 * * *" and SCHEDULE_CONFIGS["triage-failures"][0] == "*/30 * * * *"
+    assert SCHEDULE_CONFIGS["detect-spend-anomalies"][0] == "25 8 * * *" and SCHEDULE_CONFIGS["triage-failures"][0] == "*/30 * * * *"
 
 
 def test_recent_runs_filter_matches_prefects_schema():

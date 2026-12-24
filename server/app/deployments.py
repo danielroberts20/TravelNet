@@ -14,7 +14,7 @@ from scheduled_tasks.check_trevor_answers import check_trevor_answers_flow
 from scheduled_tasks.daily_heartbeat import daily_heartbeat_flow
 from scheduled_tasks.refresh_trevor_replica import refresh_trevor_replica_flow
 from scheduled_tasks.daily_brief import daily_brief_flow
-from scheduled_tasks.anomaly_explainer import anomaly_explainer_flow
+from scheduled_tasks.detect_spend_anomalies import detect_spend_anomalies_flow
 from scheduled_tasks.triage_failures import triage_failures_flow
 from scheduled_tasks.weekly_spend_story import weekly_spend_story_flow
 from scheduled_tasks.review_digest import review_digest_flow
@@ -114,7 +114,7 @@ FLOW_REGISTRY = {
     "daily-heartbeat":             daily_heartbeat_flow,
     "refresh-trevor-replica":      refresh_trevor_replica_flow,
     "daily-brief":                 daily_brief_flow,
-    "anomaly-explainer":           anomaly_explainer_flow,
+    "detect-spend-anomalies":      detect_spend_anomalies_flow,
     "triage-failures":             triage_failures_flow,
     "weekly-spend-story":          weekly_spend_story_flow,
     "review-digest":               review_digest_flow,
