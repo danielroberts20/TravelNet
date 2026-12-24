@@ -42,6 +42,7 @@ RESET_EXCLUDE: set[str] = {
     "ml_day_embeddings",       # expensive to regenerate; cleared by model rerun only
     "ml_destination_profiles",
     "ml_causal_graph",
+    "ml_labels",               # the owner's answers; no way to re-create them
 }
 
 RESETTABLE_TABLES: list[str] = sorted(

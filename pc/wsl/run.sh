@@ -74,5 +74,5 @@ display remote
 
 # Ollama (the GPU containers). No rebuild here: run rebuild.sh after changing the wrapper.
 act docker compose --project-directory "$SERVICES_DIR/ollama" up -d
-# MLflow runs as the systemd unit mlflow.service when it is enabled (sudo systemctl enable --now mlflow).
+# MLflow needs nothing at boot: jobs write its store directly (mlflow_runs.py), and mlflow-ui.sh browses it.
 echo "Done."
