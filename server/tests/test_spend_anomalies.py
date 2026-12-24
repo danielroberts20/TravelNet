@@ -125,7 +125,7 @@ def test_an_item_whose_payment_is_reversed_is_closed(db):
 def evidence_tables(c):
     c.executescript("""
         CREATE TABLE spend_notes (noted_at TEXT, merchant TEXT, description TEXT);
-        CREATE TABLE place_visits_cleaned (known_place_id INTEGER, arrived_at TEXT, duration_mins INTEGER);
+        CREATE TABLE place_visits_cleaned (known_place_id INTEGER, arrived_at TEXT, departed_at TEXT, duration_mins INTEGER);
         CREATE TABLE known_places (id INTEGER, label TEXT);
         CREATE TABLE photos_visible (local_date TEXT, taken_at TEXT, description TEXT, description_occasion TEXT, comment TEXT);
         CREATE TABLE journal_visible (local_date TEXT, text TEXT);
@@ -189,3 +189,37 @@ def test_a_rejected_answer_is_tried_three_times_only(db):
     for _ in range(3):
         assert draft_open(db, lambda *a: {"status": "unverified"}, NOW)["failed"] == 1
     assert draft_open(db, lambda *a: answer("x"), NOW)["asked"] == 0 and explanation(db)["draft"] is None
+
+
+def visit(c, place, offset, start="18:00:00", end="20:00:00"):
+    c.execute("INSERT INTO place_visits_cleaned VALUES (?, ?, ?, 120)", (place, f"{day(offset)}T{start}Z", f"{day(offset)}T{end}Z"))
+
+
+def facts_of(db):
+    return build_facts(db, json.loads(db.execute("SELECT payload FROM review_queue").fetchone()["payload"]))["evidence"]
+
+
+def test_a_spend_note_says_where_it_was_typed(db):
+    card(db)
+    db.execute("INSERT INTO known_places VALUES (1, 'Copper Kettle')")
+    visit(db, 1, 45)
+    db.execute("INSERT INTO spend_notes VALUES (?, 'Gilded Heron', 'dinner')", (f"{day(45)}T19:05:00Z",))
+    db.execute("INSERT INTO spend_notes VALUES (?, 'Gilded Heron', 'later')", (f"{day(45)}T23:00:00Z",))
+    facts = facts_of(db)
+    assert facts["N1"].endswith("typed while at Copper Kettle") and "typed while at" not in facts["N2"]
+
+
+def test_places_say_how_familiar_they_were(db):
+    card(db)
+    db.executemany("INSERT INTO known_places VALUES (?, ?)", [(1, "Copper Kettle"), (2, "Lantern Hall"), (3, "Fern Gym")])
+    for offset in (30, 31, 45):
+        visit(db, 1, offset)
+    visit(db, 2, 45)
+    visit(db, 3, 40)
+    visit(db, 3, 45)
+    for offset in (20, 21):
+        visit(db, 1, offset)
+    lines = " | ".join(v for k, v in facts_of(db).items() if k.startswith("V"))
+    assert "Copper Kettle, 120 minutes, a regular place, visited on 4 earlier days" in lines
+    assert "Lantern Hall, 120 minutes, first recorded visit" in lines
+    assert "Fern Gym, 120 minutes, visited on 1 earlier day" in lines

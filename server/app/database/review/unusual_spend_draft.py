@@ -6,7 +6,8 @@ records around the day and Trevor's hosted model (``/insights/explain``, feature
 audit) writes a short suggestion. It is only a suggestion: the card shows it as one, and it becomes the owner's note
 only if they save it.
 
-Sent: the payments around the date, spend notes, names of places visited, photo description text, journal entries and
+Sent: the payments around the date, spend notes (with the named place the owner was at when each was typed), names of
+places visited and how often each had been visited before, photo description text, journal entries and
 photo comments the owner lets Trevor see, and flights. Never raw locations, photos or documents, and never the owner's
 own notes on cards.
 """
@@ -29,6 +30,7 @@ MAX_DRAFT_CHARS = 300     # the card's note limit, since a saved suggestion beco
 NONE_FOUND = "no explanation found"
 BASIS_WORDS = {"P": ("payment", "payments"), "N": ("spend note", "spend notes"), "V": ("place", "places"),
                "F": ("photo", "photos"), "J": ("journal entry", "journal entries"), "T": ("flight", "flights")}
+REGULAR_AFTER = 3          # earlier days at a place before it counts as a regular one
 _LONG_DIGITS = re.compile(r"\d{6,}")      # account and reference numbers in statement text
 
 
@@ -38,6 +40,24 @@ def _shift(day: str, n: int) -> str:
 
 def _clip(text, limit: int) -> str:
     return _LONG_DIGITS.sub("#", " ".join(str(text or "").split()))[:limit]
+
+
+def _place_at(conn, timestamp: str) -> str | None:
+    """The named place the owner was at at this moment, or None."""
+    row = conn.execute("""SELECT k.label FROM place_visits_cleaned v JOIN known_places k ON k.id = v.known_place_id
+                          WHERE v.arrived_at <= ? AND v.departed_at >= ? AND k.label IS NOT NULL
+                          ORDER BY v.arrived_at DESC LIMIT 1""", (timestamp, timestamp)).fetchone()
+    return row["label"] if row else None
+
+
+def _history(conn, place_id: int, day: str) -> str:
+    """How familiar a place was on that day, from the visits recorded before it."""
+    n = conn.execute("SELECT COUNT(DISTINCT substr(arrived_at, 1, 10)) AS n FROM place_visits_cleaned "
+                     "WHERE known_place_id = ? AND substr(arrived_at, 1, 10) < ?", (place_id, day)).fetchone()["n"]
+    if not n:
+        return "first recorded visit"
+    seen = f"visited on {n} earlier day{'' if n == 1 else 's'}"
+    return f"a regular place, {seen}" if n >= REGULAR_AFTER else seen
 
 
 def build_facts(conn, p: dict) -> dict:
@@ -58,14 +78,15 @@ def build_facts(conn, p: dict) -> dict:
                    AND {moved_money()} AND amount_gbp < 0 ORDER BY amount_gbp LIMIT 25""", _shift(day, -1), _shift(day, 1)),
         lambda r: f"payment {r['d']}, {_clip(r['n'], 50)}, {r['category']}, GBP {r['g']:.0f}"
                   + (" [FLAGGED]" if (r["id"], r["source"], r["currency"]) in marked else ""))
-    add("N", q("SELECT substr(noted_at, 1, 10) d, merchant, description FROM spend_notes WHERE substr(noted_at, 1, 10) BETWEEN ? AND ?",
+    add("N", q("SELECT substr(noted_at, 1, 10) d, noted_at, merchant, description FROM spend_notes WHERE substr(noted_at, 1, 10) BETWEEN ? AND ?",
                _shift(day, -1), _shift(day, 1)),
-        lambda r: f"note typed at payment {r['d']}, {_clip(r['merchant'], 50)}, {_clip(r['description'], 200)}")
-    add("V", q("""SELECT substr(v.arrived_at, 1, 10) d, k.label, SUM(v.duration_mins) m FROM place_visits_cleaned v
+        lambda r: f"note typed at payment {r['d']}, {_clip(r['merchant'], 50)}, {_clip(r['description'], 200)}"
+                  + (f", typed while at {_clip(at, 60)}" if (at := _place_at(conn, r["noted_at"])) else ""))
+    add("V", q("""SELECT substr(v.arrived_at, 1, 10) d, k.id place, k.label, SUM(v.duration_mins) m FROM place_visits_cleaned v
                   JOIN known_places k ON k.id = v.known_place_id
                   WHERE substr(v.arrived_at, 1, 10) BETWEEN ? AND ? AND k.label IS NOT NULL
-                  GROUP BY d, k.label ORDER BY d, m DESC LIMIT 15""", _shift(day, -1), _shift(day, 1)),
-        lambda r: f"place {r['d']}, {_clip(r['label'], 60)}, {int(r['m'] or 0)} minutes")
+                  GROUP BY d, k.id ORDER BY d, m DESC LIMIT 15""", _shift(day, -1), _shift(day, 1)),
+        lambda r: f"place {r['d']}, {_clip(r['label'], 60)}, {int(r['m'] or 0)} minutes, {_history(conn, r['place'], r['d'])}")
     photos = []
     for n in (-1, 0, 1, 2, 3):
         photos += q("""SELECT local_date d, description, description_occasion o, comment FROM photos_visible
