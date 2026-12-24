@@ -17,7 +17,7 @@ from database.review.actions import table as actions
 from database.review.queue import _row, table as queue
 from database.review.registry import Conflict
 
-DISMISS_REASONS = ("fee_folded", "bank_rounding", "known_quirk", "before_link_date", "zero_amount", "bad_fix", "real_travel", "not_a_place", "separate_places", "circle_is_right", "normal_for_me", "planned", "data_wrong", "not_sure", "other")
+DISMISS_REASONS = ("fee_folded", "bank_rounding", "known_quirk", "before_link_date", "zero_amount", "bad_fix", "real_travel", "not_a_place", "separate_places", "circle_is_right", "pin_is_right", "normal_for_me", "planned", "data_wrong", "not_sure", "other")
 logger = logging.getLogger(__name__)
 STATE_COLS = ("status", "resolution", "resolved_at", "resolved_by", "snoozed_until", "deferred_at")
 
