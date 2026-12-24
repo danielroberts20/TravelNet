@@ -615,7 +615,7 @@ PHOTO_DESC_WAKE_WAIT_MINUTES = editable("PHOTO_DESC_WAKE_WAIT_MINUTES", "Minutes
 # journal interview are not affected. Off until you turn it on. Trevor also pauses itself at the hard monthly cap.
 TREVOR_INSIGHTS_ENABLED = editable("TREVOR_INSIGHTS_ENABLED", "Master switch for Trevor-powered insights. Off: no background model calls; cards show the last cached insight as paused. Chat and the journal interview stay on.", group="Trevor insights")(False)
 TREVOR_INSIGHT_BRIEF = editable("TREVOR_INSIGHT_BRIEF", "Daily brief on the Overview page (needs the master switch).", group="Trevor insights")(True)
-TREVOR_INSIGHT_ANOMALY = editable("TREVOR_INSIGHT_ANOMALY", "Anomaly explainer (needs the master switch).", group="Trevor insights")(True)
+TREVOR_INSIGHT_ANOMALY = editable("TREVOR_INSIGHT_ANOMALY", "Anomaly explanations (needs the master switch). Not used until explanations are built on the local model.", group="Trevor insights")(True)
 TREVOR_INSIGHT_EXPLAIN = editable("TREVOR_INSIGHT_EXPLAIN", "Explain-this on cards and charts (needs the master switch).", group="Trevor insights")(True)
 TREVOR_INSIGHT_TRIAGE = editable("TREVOR_INSIGHT_TRIAGE", "Failure triage written into alerts (needs the master switch).", group="Trevor insights")(True)
 TREVOR_INSIGHT_FINANCE = editable("TREVOR_INSIGHT_FINANCE", "Finance proposals: names, categories, reconcile explanations (needs the master switch).", group="Trevor insights")(True)
