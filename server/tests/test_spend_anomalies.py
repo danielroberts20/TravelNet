@@ -6,6 +6,7 @@ import pytest
 
 from bank_fixtures import queue_tables
 from database.review import digest, service
+from database.review.unusual_spend_draft import build_facts, draft_open
 from database.review.unusual_spend_scan import scan
 from ml import spend_anomalies as sa
 
@@ -119,3 +120,72 @@ def test_an_item_whose_payment_is_reversed_is_closed(db):
     db.execute("UPDATE transactions SET state = 'REVERTED' WHERE id = ?", (tx,))
     assert scan(db, NOW)["closed"] == 1
     assert db.execute("SELECT status, resolved_by FROM review_queue").fetchone()["resolved_by"] == "auto"
+
+
+def evidence_tables(c):
+    c.executescript("""
+        CREATE TABLE spend_notes (noted_at TEXT, merchant TEXT, description TEXT);
+        CREATE TABLE place_visits_cleaned (known_place_id INTEGER, arrived_at TEXT, duration_mins INTEGER);
+        CREATE TABLE known_places (id INTEGER, label TEXT);
+        CREATE TABLE photos_visible (local_date TEXT, taken_at TEXT, description TEXT, description_occasion TEXT, comment TEXT);
+        CREATE TABLE journal_visible (local_date TEXT, text TEXT);
+        CREATE TABLE flights (departed_at TEXT, origin_city TEXT, destination_city TEXT);
+        ALTER TABLE daily_summary ADD COLUMN city TEXT;
+        ALTER TABLE daily_summary ADD COLUMN country TEXT;
+    """)
+    c.execute("INSERT INTO journal_visible VALUES (?, 'Booked the lantern walk for everyone, ref 123456789')", (day(46),))
+    c.execute("INSERT INTO photos_visible VALUES (?, ?, 'A group holding lanterns', NULL, NULL)", (day(46), day(46)))
+
+
+def card(db):
+    pay(db, 45, 180, "Gilded Heron", "Food & Dining")
+    evidence_tables(db)
+    scan(db, NOW)
+
+
+def answer(summary, facts=("J1", "F1", "J9")):
+    return {"status": "ok", "insight": {"model": "m", "explanation": {"summary": summary, "reasons": [{"text": "t", "fact": f} for f in facts]}}}
+
+
+def explanation(db):
+    return json.loads(db.execute("SELECT explanation FROM review_queue").fetchone()["explanation"])
+
+
+def test_the_facts_hold_the_days_records_and_mask_long_numbers(db):
+    card(db)
+    facts = build_facts(db, json.loads(db.execute("SELECT payload FROM review_queue").fetchone()["payload"]))
+    assert facts["flag"]["amount_gbp"] == 180 and "[FLAGGED]" in facts["evidence"]["P1"]
+    assert "lantern walk" in facts["evidence"]["J1"] and "123456789" not in facts["evidence"]["J1"]
+
+
+def test_a_suggestion_is_stored_once_and_offered_as_the_note(db):
+    card(db)
+    sent = []
+    post = lambda feature, subject, facts: sent.append((feature, subject)) or answer("Probably the group lantern walk.")
+    assert draft_open(db, post, NOW)["drafted"] == 1
+    assert draft_open(db, post, NOW)["asked"] == 0 and len(sent) == 1 and sent[0][0] == "anomaly"
+    ex = explanation(db)
+    assert ex["draft"] == {"text": "Probably the group lantern walk.", "basis": "1 photo, 1 journal entry"}
+    assert ex["actions"][0]["defaults"] == {"note": "Probably the group lantern walk."}
+
+
+def test_no_explanation_is_not_shown_or_asked_again(db):
+    card(db)
+    assert draft_open(db, lambda *a: answer("No explanation found", ()), NOW)["none_found"] == 1
+    assert explanation(db)["draft"] is None and explanation(db)["actions"][0]["defaults"] == {}
+    assert draft_open(db, lambda *a: answer("x"), NOW)["asked"] == 0
+
+
+def test_a_recent_or_paused_card_waits_for_a_later_run(db):
+    card(db)
+    soon = datetime.combine(START + timedelta(days=48), datetime.min.time(), tzinfo=timezone.utc)
+    assert draft_open(db, lambda *a: answer("x"), soon)["asked"] == 0
+    assert draft_open(db, lambda *a: {"status": "paused", "reason": "cap"}, NOW)["paused"] == "cap"
+    assert draft_open(db, lambda *a: answer("Later."), NOW)["drafted"] == 1
+
+
+def test_a_rejected_answer_is_tried_three_times_only(db):
+    card(db)
+    for _ in range(3):
+        assert draft_open(db, lambda *a: {"status": "unverified"}, NOW)["failed"] == 1
+    assert draft_open(db, lambda *a: answer("x"), NOW)["asked"] == 0 and explanation(db)["draft"] is None

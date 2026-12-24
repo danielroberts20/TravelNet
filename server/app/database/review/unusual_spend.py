@@ -4,7 +4,8 @@ database/review/unusual_spend.py
 The finance ``unusual_spend`` kind: one payment, or one day's total, far above what came before it. Raised by
 ``unusual_spend_scan`` from the rule in ml/spend_anomalies.py. The card asks one question, was this unusual, and the
 answer is the label a later version of the detector learns from. Nothing about the money is ever changed.
-``explain`` is deterministic text with no model call.
+``explain`` is deterministic text with no model call; a suggested explanation, when there is one, was stored on the item
+by ``unusual_spend_draft``.
 """
 import hashlib
 import json
@@ -32,9 +33,10 @@ def pounds(value: float) -> str:
     return f"£{value:,.0f}"
 
 
-def _actions() -> list[dict]:
+def _actions(draft: str = "") -> list[dict]:
     return [
-        {"id": "confirm_unusual", "label": "Yes, unusual", "reversible": True, "needs": [], "defaults": {},
+        {"id": "confirm_unusual", "label": "Yes, unusual", "reversible": True, "needs": [],
+         "defaults": {"note": draft} if draft else {},
          "consequence": "Records that this was worth flagging. No transaction is changed. Reversible."},
         {"id": "dismiss", "label": "Not unusual", "reversible": True, "needs": ["reason"], "defaults": {},
          "reasons": ["normal_for_me", "planned", "data_wrong", "not_sure", "other"],
@@ -76,16 +78,18 @@ def explain(conn, item: dict) -> dict:
               f"{pounds(-r['amount_gbp'])}{' (flagged)' if (r['id'], r['source'], r['currency']) in marked else ''}"]
              for r in rows]
     table.sort(key=lambda r: not r[3].endswith("(flagged)"))
+    draft = p.get("draft") or {}
     ex = {
         "version": VERSION, "type": KIND, "headline": headline, "reason": reason, "cause": None,
         "evidence": {"table": {"columns": ["Time (UTC)", "Payment that day", "Category", "GBP"], "rows": table[:MAX_ROWS]},
                      "diff": None, "more": {"api": {}, "manual": {}}, "truncated": max(0, len(table) - MAX_ROWS)},
-        "context": {}, "account": None, "scope": {"source": "transactions", "currency": None}, "actions": _actions(),
+        "context": {}, "account": None, "scope": {"source": "transactions", "currency": None}, "actions": _actions(draft.get("text", "")),
+        "draft": {"text": draft["text"], "basis": draft.get("basis", "")} if draft.get("text") else None,
         "suggestion": {"action": "ask_later", "confidence": "low", "code": "owner_decides",
                        "reason": "Only you know whether this was unusual.", "params": {}},
         "severity": None, "group_key": f"{KIND}|{p['type']}|{p.get('category') or 'day'}",
     }
-    ex["hash"] = hashlib.sha1(json.dumps({k: ex[k] for k in ("headline", "reason", "evidence", "actions", "suggestion")},
+    ex["hash"] = hashlib.sha1(json.dumps({k: ex[k] for k in ("headline", "reason", "evidence", "actions", "suggestion", "draft")},
                                          sort_keys=True, default=str).encode()).hexdigest()[:16]
     return ex
 
