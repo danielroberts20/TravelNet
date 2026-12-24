@@ -24,6 +24,7 @@ SCHEMA_HISTORY = {
     4: "iOS app device events: device_battery_samples, device_heartbeats, device_tokens, derived_watch_status, device_alert_state",
     5: "device_battery_samples and device_heartbeats gain a nullable source column (what woke the app)",
     6: "journal_entries gains trevor_visible (default 1) and the journal_visible view, Trevor's only door to entries",
+    7: "location model framework: ml_model_status, ml_predictions, ml_labels; ml_runs gains run and artefact columns",
 }
 CURRENT_SCHEMA_VERSION = max(SCHEMA_HISTORY)
 SCHEMA_VERSION_NOTE = SCHEMA_HISTORY[CURRENT_SCHEMA_VERSION]

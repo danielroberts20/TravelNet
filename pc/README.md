@@ -14,7 +14,9 @@ nothing here runs on the Pi.
 | `windows/sshd_config.template`, `windows/apply-sshd-config.ps1` | run once | Key-only, one-account Windows OpenSSH; checked with `sshd -t` before the restart |
 | `wsl/run.sh` | `~/services/run.sh` in WSL | Boot script: on a recent TravelNet wake, writes the wake marker and starts Ollama; otherwise logs Windows off |
 | `wsl/rebuild.sh` | `~/services/rebuild.sh` | Rebuilds the Ollama wrapper after a code change |
-| `wsl/mlflow.service` | `/etc/systemd/system/` | MLflow as a service (off until enabled) |
+| `wsl/mlflow_runs.py` | `~/services/mlflow/` | Records jobs in the MLflow store and exports runs for the Pi (MLflow 3.19.0 in `~/services/.venv`) |
+| `wsl/mlflow-ui.sh` | `~/services/mlflow/` | Browses the store on demand, on this machine only |
+| `wsl/mlflow.env` | `~/services/mlflow/` (sourced from `~/.bashrc`) | Points hand-run experiments at the same store |
 | `wsl/env_vars.example` | `~/.env_vars` | `TRAVELNET_URL` and `TRAVELNET_COMPUTE_TOKEN` for `run.sh` |
 | `guard_cases.json` | – | Shared cases for the guard's rule; also tested in TravelNet (`server/tests/test_compute_power.py`) |
 

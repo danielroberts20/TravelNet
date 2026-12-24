@@ -24,6 +24,12 @@ class MlCorrelationRecord:
     pass
 
 
+# Added in schema version 7.
+ML_RUNS_ADDED = (("feature_version", "INTEGER"), ("train_start", "TEXT"), ("train_end", "TEXT"), ("data_hash", "TEXT"),
+                 ("scores_json", "TEXT"), ("artefact_path", "TEXT"), ("artefact_sha256", "TEXT"),
+                 ("serving", "INTEGER DEFAULT 0"), ("mlflow_run_id", "TEXT"))
+
+
 class MlCorrelationTables(BaseTable[MlCorrelationRecord]):
 
     def init(self) -> None:
@@ -60,6 +66,10 @@ class MlCorrelationTables(BaseTable[MlCorrelationRecord]):
             cols = {r[1] for r in conn.execute("PRAGMA table_info(ml_daily_features)")}
             if "period_id" not in cols:         # tables made before schema version 3
                 conn.execute("ALTER TABLE ml_daily_features ADD COLUMN period_id INTEGER")
+            have = {r[1] for r in conn.execute("PRAGMA table_info(ml_runs)")}
+            for name, kind in ML_RUNS_ADDED:    # used by the location models (ml/core/store.py)
+                if name not in have:
+                    conn.execute(f"ALTER TABLE ml_runs ADD COLUMN {name} {kind}")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS ml_baselines (
                     scope       TEXT NOT NULL CHECK (scope IN ('kind', 'country')),

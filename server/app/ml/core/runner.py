@@ -1,0 +1,178 @@
+"""
+ml/core/runner.py
+~~~~~~~~~~~~~~~~~
+Runs the location models: run_daily() predicts, fills in outcomes and applies the fallback; run_train() trains and
+promotes. No model writes its own flow or run bookkeeping, and one model failing does not stop the others.
+
+Training runs in this process for now; L03 moves train() to the compute PC behind the same call.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pandas as pd
+
+import config.general  # registers the models' LOC_*_MODE settings  # noqa: F401
+from config.editable import get_value, load_overrides
+from config.general import DATA_DIR
+from database.connection import get_conn
+from ml.core import evaluate, registry, store
+from ml.core.spec import MODEL_SOURCE, OFF, SHADOW, SIMPLE_SOURCE, ModelSpec
+
+logger = logging.getLogger(__name__)
+FALLBACK_REASON = f"The simple method is serving: the model was worse over the last {evaluate.FALLBACK_DAYS} days."
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _data_hash(frames: dict) -> str:
+    h = hashlib.sha256()
+    for name in sorted(frames):
+        f = frames[name]
+        h.update(f"{name}:{','.join(map(str, f.columns))}".encode())
+        h.update(pd.util.hash_pandas_object(f, index=False).values.tobytes())
+    return h.hexdigest()
+
+
+def _frame_facts(frames: dict) -> dict:
+    """The training window and feature version recorded with a run."""
+    dated = [f for n, f in frames.items() if not n.startswith("static_") and len(f)]
+    versions = [int(f["feature_version"].max()) for f in dated if "feature_version" in f]
+    return {"train_start": min((str(f["date"].min()) for f in dated), default=None),
+            "train_end": max((str(f["date"].max()) for f in dated), default=None),
+            "feature_version": max(versions, default=None),
+            "data_hash": _data_hash(frames)}
+
+
+def _gate(conn, spec: ModelSpec):
+    """Record the model's mode and gate. Returns the gate, or None when the model is switched off."""
+    mode = get_value(spec.mode_setting, SHADOW)
+    if mode == OFF:
+        store.set_status(conn, spec.name, mode=mode, last_error=None)
+        return None
+    gate = spec.gate(conn)
+    store.set_status(conn, spec.name, mode=mode, can_train=int(gate.can_train), can_show=int(gate.can_show),
+                     reason=gate.reason, metric=spec.metric)
+    return gate
+
+
+def _daily(conn, spec: ModelSpec, as_of: datetime) -> str:
+    gate = _gate(conn, spec)
+    if gate is None:
+        return "off"
+    if not (gate.can_train or gate.can_show):
+        return "waiting"
+    frames = spec.build(conn, as_of)
+    serving = store.serving_run(conn, spec) if spec.trains else None
+    run_id, model_rows = None, None
+    if not spec.trains:
+        run_id = store.start_run(conn, spec, **_frame_facts(frames))
+        model_rows = spec.predict(None, frames)
+    elif serving is not None:
+        artefact = Path(serving["artefact_path"]) if serving["artefact_path"] else None
+        if artefact is not None and _sha256(artefact) != serving["artefact_sha256"]:
+            raise RuntimeError(f"Artefact of run {serving['id']} does not match its checksum")
+        run_id, model_rows = serving["id"], spec.predict(artefact, frames)
+    simple_rows = spec.simple(frames)
+    store.record_predictions(conn, spec, run_id, simple_rows, SIMPLE_SOURCE)
+    if model_rows is not None:
+        store.record_predictions(conn, spec, run_id, model_rows, MODEL_SOURCE)
+    store.fill_actuals(conn, spec)
+
+    use_simple, model_score, simple_score = evaluate.fallback(
+        store.scored_pairs(conn, spec.name), spec.score, spec.metric, spec.higher_is_better)
+    if model_score is None and serving is not None:        # nothing scored live yet: show the training scores
+        scores = json.loads(serving["scores_json"])
+        model_score, simple_score = scores["model"].get(spec.metric), scores["simple"].get(spec.metric)
+    by_model = model_rows is not None and not use_simple
+    spec.store(conn, run_id if by_model else None, model_rows if by_model else simple_rows)
+    if not spec.trains:
+        store.finish_run(conn, run_id)
+    reason = FALLBACK_REASON if use_simple and model_rows is not None else gate.reason
+    store.set_status(conn, spec.name, reason=reason, model_score=model_score, simple_score=simple_score,
+                     serving_run_id=run_id if by_model else None, last_run_at=store.now_iso(), last_error=None)
+    return "model" if by_model else "simple"
+
+
+def _train(conn, spec: ModelSpec, as_of: datetime, root: Path) -> str:
+    gate = _gate(conn, spec)
+    if gate is None:
+        return "off"
+    if not spec.trains:
+        return "nothing to train"
+    if not gate.can_train:
+        return "waiting"
+    frames = spec.build(conn, as_of)
+    run_id = store.start_run(conn, spec, **_frame_facts(frames))
+    conn.commit()                                          # a crash leaves a 'running' row to be marked failed
+    try:
+        out_dir = root / spec.name / str(run_id)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        result = spec.train(frames, out_dir)
+        artefact = out_dir / result.artefact if result.artefact else None
+        serving = store.serving_run(conn, spec)
+        promote, why = evaluate.should_promote(
+            spec.metric, spec.higher_is_better, result.scores, result.simple_scores,
+            json.loads(serving["scores_json"])["model"] if serving else None)
+        store.finish_run(
+            conn, run_id, days_used=result.days_used, features_used=result.features_used,
+            params_json=json.dumps(result.params, sort_keys=True),
+            scores_json=json.dumps({"model": result.scores, "simple": result.simple_scores}, sort_keys=True),
+            artefact_path=str(artefact) if artefact else None,
+            artefact_sha256=_sha256(artefact) if artefact else None,
+            mlflow_run_id=result.mlflow_run_id, notes=why)
+    except Exception as exc:
+        conn.rollback()
+        store.fail_run(conn, run_id, str(exc))
+        conn.commit()
+        raise
+    if promote:
+        store.set_serving(conn, spec.name, run_id)
+        store.set_status(conn, spec.name, serving_run_id=run_id, model_score=result.scores.get(spec.metric),
+                         simple_score=result.simple_scores.get(spec.metric))
+    store.set_status(conn, spec.name, last_run_at=store.now_iso(), last_error=None)
+    return "promoted" if promote else "not promoted"
+
+
+def _each(names, conn, models, step) -> dict:
+    load_overrides()                                       # modes are set from the Dashboard
+    specs = registry.select(names, models)
+    own = conn is None
+    conn = get_conn() if own else conn
+    outcomes = {}
+    try:
+        for spec in specs:
+            try:
+                outcomes[spec.name] = step(conn, spec)
+                conn.commit()
+            except Exception as exc:
+                conn.rollback()
+                logger.exception("Location model %s failed", spec.name)
+                store.set_status(conn, spec.name, last_run_at=store.now_iso(),
+                                 last_error=f"{type(exc).__name__}: {exc}"[:500])
+                conn.commit()
+                outcomes[spec.name] = "failed"
+    finally:
+        if own:
+            conn.close()
+    return outcomes
+
+
+def run_daily(names=None, *, conn=None, as_of: datetime | None = None, models=None) -> dict:
+    """Predict with each model. Returns {name: 'model' | 'simple' | 'waiting' | 'off' | 'failed'}."""
+    as_of = as_of or datetime.now(timezone.utc)
+    return _each(names, conn, models, lambda c, s: _daily(c, s, as_of))
+
+
+def run_train(names=None, *, conn=None, as_of: datetime | None = None, models=None,
+              artefact_root: Path | None = None) -> dict:
+    """Train each model that can. Returns {name: 'promoted' | 'not promoted' | 'waiting' | ... | 'failed'}."""
+    as_of = as_of or datetime.now(timezone.utc)
+    root = artefact_root or DATA_DIR / "ml" / "models"
+    return _each(names, conn, models, lambda c, s: _train(c, s, as_of, root))
