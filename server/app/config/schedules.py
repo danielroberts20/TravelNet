@@ -84,7 +84,7 @@ SCHEDULE_CONFIGS = {
     "daily-heartbeat":                  ("0 8 * * *",               "Daily: one calm push saying whether every source is reporting (red is time-sensitive)"),
     "refresh-trevor-replica":           ("50 6 * * *",              "Daily: copy travel.db to the read replica Trevor's background jobs read (online backup, checked, atomic)"),
     "daily-brief":                      ("20 8 * * *",              "Daily: send yesterday's facts to Trevor for the Overview brief (skipped while the Trevor insights switch or the brief toggle is off)"),
-    "detect-spend-anomalies":           ("25 8 * * *",              "Daily: put unusually high payments and days on the Finance review card (a rule, no model call)"),
+    "detect-spend-anomalies":           ("25 8 * * *",              "Daily: put unusually high payments and days on the Finance review card (a rule), then ask Trevor for a suggested explanation on cards a week old (the anomaly toggle)"),
     "triage-failures":                  ("*/30 * * * *",            "Every 30 minutes: ask Trevor for a short note on flow runs that failed in the last 24 hours (skipped while the switch or the triage toggle is off)"),
     "review-digest":                    ("55 5 * * *",              "Daily, after the 05:40 reconcile: one push with what is new in the review queue, what rules handled and how many items are open (nothing sent when there is nothing to say)"),
     "weekly-spend-story":               ("30 8 * * 1",              "Mondays: send the latest week of spending (vs the four before, unusual days, month pace) to Trevor for the Finance overview story (skipped while the switch or the finance toggle is off)"),
