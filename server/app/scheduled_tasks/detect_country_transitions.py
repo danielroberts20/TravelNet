@@ -5,7 +5,8 @@ Walks location_unified (joined to places) in chronological order and records
 country transitions — moments when the user crosses into a new country.
 
 A dwell filter (DWELL_MIN_POINTS consecutive points) prevents brief GPS
-noise or miscoded border points from creating false transitions.
+noise or miscoded border points from creating false transitions. Fixes recorded
+in flight are skipped.
 
 Safe to re-run — INSERT OR IGNORE on (country_code, entered_at). The
 departed_at UPDATE is also idempotent (no-op if already set).
@@ -20,6 +21,8 @@ from config.general import DWELL_MIN_POINTS, PAGE_SIZE
 from database.transition.country.table import table as country_transition_table, CountryTransitionRecord
 from database.connection import get_conn
 from notifications import record_flow_result, notify_on_completion, log_on_success
+
+FLIGHT_SPEED_MS = 100    # a fix this fast is in the air: flying over a country is not entering it
 
 
 def _detect_transitions(conn, logger) -> dict:
@@ -120,9 +123,10 @@ def _detect_transitions(conn, logger) -> dict:
             WHERE p.country_code IS NOT NULL
               AND p.country_code != ''
               AND p.country IS NOT NULL
+              AND (u.speed IS NULL OR u.speed < ?)
             ORDER BY u.timestamp ASC
             LIMIT ? OFFSET ?
-        """, (PAGE_SIZE, offset)).fetchall()
+        """, (FLIGHT_SPEED_MS, PAGE_SIZE, offset)).fetchall()
 
         if not rows:
             break

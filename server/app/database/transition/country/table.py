@@ -62,10 +62,20 @@ class CountryTransitionTable(BaseTable[CountryTransitionRecord]):
     def insert(self, record: CountryTransitionRecord) -> bool:
         """Insert a country transition row.
  
-        Uses INSERT OR IGNORE — safe to re-run. Returns True if a new row
-        was inserted, False if it already existed.
+        Safe to re-run. Returns True if a new row was inserted, False if this
+        crossing is already recorded: the row just before or just after
+        entered_at is for the same country. The detector rewalks all history, so
+        its first point of a crossing moves when a fix is later flagged as noise.
         """
         with get_conn() as conn:
+            neighbours = conn.execute("""
+                SELECT (SELECT country_code FROM country_transitions
+                        WHERE entered_at <= ? ORDER BY entered_at DESC LIMIT 1),
+                       (SELECT country_code FROM country_transitions
+                        WHERE entered_at > ? ORDER BY entered_at LIMIT 1)
+            """, (record.entered_at, record.entered_at)).fetchone()
+            if record.country_code in tuple(neighbours):
+                return False
             conn.execute("""
                 INSERT OR IGNORE INTO country_transitions
                     (country_code, country, entered_at, departed_at,
@@ -95,9 +105,10 @@ class CountryTransitionTable(BaseTable[CountryTransitionRecord]):
                 SET departed_at = ?
                 WHERE country_code = ?
                   AND departed_at IS NULL
+                  AND entered_at < ?
                 ORDER BY entered_at DESC
                 LIMIT 1
-            """, (departed_at, country_code))
+            """, (departed_at, country_code, departed_at))
  
  
 table = CountryTransitionTable()
