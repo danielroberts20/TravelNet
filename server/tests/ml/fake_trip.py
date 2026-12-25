@@ -62,3 +62,32 @@ def load(conn, trip: Trip) -> None:
     conn.executemany("INSERT INTO place_visits (known_place_id, arrived_at, departed_at) "
                      "VALUES (:place_id, :arrived_at, :departed_at)", trip.visits)
     conn.commit()
+
+
+FIX_SECONDS = 10
+
+
+def track(start: datetime, at: tuple[float, float], legs) -> list[dict]:
+    """A dense invented track from ``at``, heading north, one fix every FIX_SECONDS. Legs:
+    ("move", kph, minutes, motion)  steady movement (a negative speed comes back south)
+    ("still", minutes)              fixes that stay put
+    ("silent", minutes, kph)        no fixes while the position moves on at kph
+    """
+    lat, lon = at
+    now, out = start, []
+
+    def fix(speed: float, motion: str | None):
+        out.append({"timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "lat": lat, "lon": lon,
+                    "speed": speed, "altitude": 20.0, "motion": motion})
+
+    for leg in legs:
+        if leg[0] == "silent":
+            now += timedelta(minutes=leg[1])
+            lat += leg[2] / 3.6 * leg[1] * 60 / 111_195
+            continue
+        kph, minutes, motion = (leg[1], leg[2], leg[3]) if leg[0] == "move" else (0, leg[1], '["stationary"]')
+        for _ in range(int(minutes * 60 / FIX_SECONDS)):
+            now += timedelta(seconds=FIX_SECONDS)
+            lat += kph / 3.6 * FIX_SECONDS / 111_195
+            fix(abs(kph) / 3.6, motion)
+    return out

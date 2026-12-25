@@ -1,8 +1,8 @@
 """
 database/ml/location_segments.py
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-ML-derived movement segments (transport mode classification).
-Populated by the location segmentation pipeline post-departure.
+Journeys: built by ml/features/journeys.py with a mode guessed from speed (source 'rule') or given by the owner
+(source 'label'). ``mode`` may be 'unknown'; a model (L11) will write source 'model'.
 """
 from dataclasses import dataclass
 
@@ -38,6 +38,9 @@ class MlLocationSegmentsTable(BaseTable[MlLocationSegmentRecord]):
                 CREATE INDEX IF NOT EXISTS idx_ml_loc_seg_range
                     ON ml_location_segments(start_ts, end_ts)
             """)
+            columns = {r[1] for r in conn.execute("PRAGMA table_info(ml_location_segments)")}
+            if "features_json" not in columns:
+                conn.execute("ALTER TABLE ml_location_segments ADD COLUMN features_json TEXT")
 
     def insert(self, record: MlLocationSegmentRecord) -> None:
         pass

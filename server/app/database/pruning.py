@@ -90,6 +90,7 @@ TS_COLUMN_OVERRIDE: dict[str, str] = {
     "workouts":                    "start_ts",
     "state_of_mind":               "start_ts",
     "ml_segments":                 "start_ts",
+    "ml_location_segments":        "start_ts",
     "place_visits":                "arrived_at",
     "country_transitions":         "entered_at",
     # derived from GPS, so pruned with it (ml_stay_points by start_ts, ml_day_facts by date)
@@ -130,6 +131,7 @@ _FALLBACK_TABLE_CONFIG: dict[str, Optional[str]] = {
     "ml_location_cluster_members": "created_at",
     "ml_location_clusters":        "created_at",
     "ml_segments":                 "start_ts",
+    "ml_location_segments":        "start_ts",
     "ml_anomalies":                "detected_at",
     "watchdog_heartbeat":          "received_at",
     "power_daily":                 "date",
@@ -175,6 +177,7 @@ _FALLBACK_DELETION_ORDER: list[str] = [
     "ml_location_cluster_members",
     "ml_location_clusters",
     "ml_segments",
+    "ml_location_segments",
     "ml_anomalies",
     "watchdog_heartbeat",
     "power_daily",
