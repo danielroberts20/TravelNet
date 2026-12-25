@@ -192,16 +192,33 @@ def test_superseded_visits_are_ignored_and_merged_places_followed(db):
     assert row["left_base_at"] == ts(at(1, 9)) and row["returned_at"] == ts(at(1, 11, 4))
 
 
-def test_an_overnight_flight_gives_no_new_base(db):
+def test_after_an_overnight_flight_the_evening_decides_the_base(db):
     fixes(db, at(1), at(1, 22), HOME)
     fixes(db, at(2, 8), at(2, 23, 56), FAR)        # nothing recorded in the air
     db.execute("INSERT INTO flights (origin_iata, destination_iata, departed_at, arrived_at, source) "
                "VALUES ('AAA', 'BBB', ?, ?, 'manual')", (ts(at(1, 23)), ts(at(2, 7))))
     db.commit()
     build(db, to_day=2)
-    first, second = day(db, 1), day(db, 2)
-    assert second["base_carried"] == 1 and second["base_lat"] == first["base_lat"]
-    assert second["was_in_transit"] == 1 and second["max_km_from_base"] > 100
+    second = day(db, 2)
+    assert second["base_carried"] == 0 and second["base_lat"] == pytest.approx(FAR[0], abs=0.001)
+    assert second["nights_at_base"] == 1 and second["was_in_transit"] == 1 and second["max_km_from_base"] < 1
+
+
+def test_a_day_with_no_night_and_no_evening_carries_the_base(db):
+    fixes(db, at(1), at(1, 22), HOME)
+    fixes(db, at(2, 8), at(2, 12), FAR)
+    build(db, to_day=2)
+    assert day(db, 2)["base_carried"] == 1 and day(db, 2)["base_lat"] == day(db, 1)["base_lat"]
+
+
+def test_a_pin_on_the_spot_beats_the_neighbour_the_visit_recorded(db):
+    place(db, 1, (10.0025, -150.0), radius=350)     # about 280 m away, where the visit was recorded
+    place(db, 2, (10.0003, -150.0))                 # about 30 m away
+    fixes(db, at(1), at(1, 23, 56), HOME)
+    visit(db, 1, at(1), at(1, 23, 56))
+    build(db, to_day=1)
+    assert day(db, 1)["base_place_id"] == 2
+    assert [tuple(r) for r in db.execute("SELECT known_place_id, visit_id FROM ml_stay_points")] == [(2, 1)]
 
 
 def test_a_base_nearby_stays_the_same_base(db):

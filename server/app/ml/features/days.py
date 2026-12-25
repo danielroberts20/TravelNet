@@ -8,22 +8,16 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from ml.features.common import (BASE_RADIUS_M, FEATURE_VERSION, NIGHT_END_HOUR, SAMPLE_GAP_SECS, Days, Places, dist,
-                                iso)
+from ml.features.common import (BASE_RADIUS_M, EVENING_HOUR, FEATURE_VERSION, NIGHT_END_HOUR, SAMPLE_GAP_SECS, Days,
+                                Places, dist, iso)
 from ml.features.hours import clip
 
 
-def base_for(days: Days, day: str, spans: list[dict], places: Places, previous: dict | None) -> tuple[dict | None, bool]:
-    """Where most of 00:00 to 06:00 local was spent, and whether it had to be carried from the day before.
-
-    One spot must hold more than half the night, so a flight or a phone that was off gives no new base. A base within
-    BASE_RADIUS_M of the previous one is the previous one."""
-    tz = ZoneInfo(days.ctx(day)["timezone"])
-    start = days.start(day)
-    end = datetime.fromisoformat(day).replace(hour=NIGHT_END_HOUR, tzinfo=tz).timestamp()
+def _spot(spans: list[dict], start: float, end: float) -> list[tuple[dict, float]] | None:
+    """The (interval, seconds) at the one spot that holds more than half of [start, end), if any."""
     clusters: list[dict] = []
     for span, secs in clip(spans, start, end):
         cluster = next((c for c in clusters if dist(c["anchor"], span) <= BASE_RADIUS_M), None)
@@ -32,16 +26,32 @@ def base_for(days: Days, day: str, spans: list[dict], places: Places, previous: 
             clusters.append(cluster)
         cluster["parts"].append((span, secs))
     best = max(clusters, key=lambda c: sum(s for _, s in c["parts"]), default=None)
-    weight = sum(s for _, s in best["parts"]) if best else 0.0
-    if weight <= (end - start) / 2:
+    if best is None or sum(s for _, s in best["parts"]) <= (end - start) / 2:
+        return None
+    return best["parts"]
+
+
+def base_for(days: Days, day: str, spans: list[dict], places: Places, previous: dict | None) -> tuple[dict | None, bool]:
+    """Where most of 00:00 to 06:00 local was spent, and whether it had to be carried from the day before.
+
+    One spot must hold more than half the night. When none does, as on an overnight journey, the spot holding more than
+    half of 18:00 to midnight is used, and failing that the previous base is carried. A base within BASE_RADIUS_M of the
+    previous one is the previous one."""
+    tz = ZoneInfo(days.ctx(day)["timezone"])
+    midnight = datetime.fromisoformat(day).replace(tzinfo=tz)
+    parts = _spot(spans, days.start(day), midnight.replace(hour=NIGHT_END_HOUR).timestamp())
+    if parts is None:
+        parts = _spot(spans, midnight.replace(hour=EVENING_HOUR).timestamp(), (midnight + timedelta(days=1)).timestamp())
+    if parts is None:
         return previous, previous is not None
-    base = {"latitude": round(sum(p["latitude"] * s for p, s in best["parts"]) / weight, 6),
-            "longitude": round(sum(p["longitude"] * s for p, s in best["parts"]) / weight, 6)}
+    weight = sum(s for _, s in parts)
+    base = {"latitude": round(sum(p["latitude"] * s for p, s in parts) / weight, 6),
+            "longitude": round(sum(p["longitude"] * s for p, s in parts) / weight, 6)}
     by_place: dict[int, float] = defaultdict(float)
-    for span, secs in best["parts"]:
+    for span, secs in parts:
         if span["place_id"] is not None:
             by_place[span["place_id"]] += secs
-    base["place_id"] = max(by_place, key=by_place.get) if by_place else places.nearest(base)
+    base["place_id"] = places.pinned(base) or (max(by_place, key=by_place.get) if by_place else places.nearest(base))
     if previous is not None and dist(previous, base) <= BASE_RADIUS_M:
         return {**previous, "place_id": previous["place_id"] or base["place_id"]}, False
     return base, False

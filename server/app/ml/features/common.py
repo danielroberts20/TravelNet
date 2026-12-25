@@ -11,10 +11,11 @@ from config import general
 from scheduled_tasks.daily_summary.base import get_date_context
 from util import haversine_m
 
-FEATURE_VERSION = 1       # bump when a rule or a column changes, then backfill
+FEATURE_VERSION = 2       # bump when a rule or a column changes, then backfill
 SAMPLE_GAP_SECS = 300     # fixes this close together are ordinary sampling, moving or not
 BASE_RADIUS_M = 500       # two bases, or a fix and its base, this close are the same place
 NIGHT_END_HOUR = 6        # the night that decides the base is 00:00 to 06:00 local
+EVENING_HOUR = 18         # when no spot holds the night, the evening (18:00 to midnight) decides
 
 
 def epoch(ts: str) -> float:
@@ -99,6 +100,17 @@ class Places:
                 return None if place["deleted_at"] else place_id
             place_id = place["merged_into"]
         return None
+
+    def pinned(self, point: dict) -> int | None:
+        """The closest live place pinned on the spot itself (within a stop's radius). It names the spot even where
+        a visit, with its wider radius, was recorded at a neighbour."""
+        best, best_d = None, general.LOC_STAY_RADIUS_M
+        for place in self.rows.values():
+            if not place["deleted_at"]:
+                d = dist(place, point)
+                if d <= best_d:
+                    best, best_d = place["id"], d
+        return best
 
     def nearest(self, point: dict) -> int | None:
         """The closest live place whose radius covers the point."""
