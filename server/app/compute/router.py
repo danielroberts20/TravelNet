@@ -23,7 +23,7 @@ from notifications import send_notification
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-WAKE_SOURCES = {"api", "shortcut", "dashboard", "trevor", "watchdog", "photos"}
+WAKE_SOURCES = {"api", "shortcut", "dashboard", "trevor", "watchdog", "photos", "training"}
 
 
 def _now() -> datetime:

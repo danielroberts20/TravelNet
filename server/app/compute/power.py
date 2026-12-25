@@ -155,6 +155,13 @@ def end_lease(conn: sqlite3.Connection, now: datetime) -> None:
         conn.commit()
 
 
+def restore_lease(conn: sqlite3.Connection, lease: dict, now: datetime) -> None:
+    """Put back a lease (a row read earlier) that a job replaced with its own."""
+    conn.execute("UPDATE compute_power SET lease_until = ?, lease_reason = ?, lease_set_at = ? WHERE id = ?",
+                 (lease["lease_until"], lease["lease_reason"], lease["lease_set_at"], _current_id(conn, now)))
+    conn.commit()
+
+
 def request_shutdown(conn: sqlite3.Connection, now: datetime, source: Optional[str] = None) -> None:
     """Record that someone asked for a shutdown, and who (the source names the push that follows)."""
     conn.execute("UPDATE compute_power SET shutdown_requested_at = ?, shutdown_source = ? WHERE id = ?",

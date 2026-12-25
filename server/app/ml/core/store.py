@@ -13,10 +13,12 @@ from datetime import datetime, timedelta, timezone
 from ml.core.spec import MODEL_SOURCE, SIMPLE_SOURCE, ModelSpec
 
 STALE_RUNNING_HOURS = 24
+KEEP_ARTEFACTS = 5
+SESSION_MODEL = "loc_pc_session"       # ml_runs rows for the PC training sessions themselves
 STATUS_COLUMNS = ("mode", "can_train", "can_show", "reason", "metric", "model_score", "simple_score",
                   "serving_run_id", "last_run_at", "last_error")
 RUN_COLUMNS = ("days_used", "features_used", "params_json", "notes", "feature_version", "train_start", "train_end",
-               "data_hash", "scores_json", "artefact_path", "artefact_sha256", "mlflow_run_id")
+               "data_hash", "scores_json", "artefact_path", "artefact_sha256", "mlflow_run_id", "compute_host")
 
 
 def now_iso() -> str:
@@ -56,8 +58,32 @@ def finish_run(conn, run_id: int, status: str = "success", **fields) -> None:
     conn.execute(f"UPDATE ml_runs SET {', '.join(f'{c} = ?' for c in row)} WHERE id = ?", (*row.values(), run_id))
 
 
-def fail_run(conn, run_id: int, error: str) -> None:
-    finish_run(conn, run_id, "failed", notes=json.dumps({"error": error[:500]}))
+def fail_run(conn, run_id: int, error: str, **fields) -> None:
+    finish_run(conn, run_id, "failed", notes=json.dumps({"error": error[:500]}), **fields)
+
+
+def record_session(conn, status: str, notes: dict) -> int:
+    """One row per PC training session. Returns how many have failed in a row, this one included."""
+    conn.execute("INSERT INTO ml_runs (model, version, status, compute_host, started_at, finished_at, notes) "
+                 "VALUES (?, '1', ?, 'pc', ?, ?, ?)", (SESSION_MODEL, status, now_iso(), now_iso(), json.dumps(notes)))
+    return conn.execute("SELECT COUNT(*) FROM ml_runs WHERE model = ? AND id > COALESCE((SELECT MAX(id) FROM ml_runs "
+                        "WHERE model = ? AND status = 'success'), 0)", (SESSION_MODEL, SESSION_MODEL)).fetchone()[0]
+
+
+def drop_old_artefacts(conn, model: str) -> list[str]:
+    """Forget the model files beyond the newest KEEP_ARTEFACTS and the serving one. Returns the paths to delete."""
+    rows = conn.execute("SELECT id, artefact_path, serving FROM ml_runs WHERE model = ? AND artefact_path IS NOT NULL "
+                        "ORDER BY id DESC", (model,)).fetchall()
+    old = [r for r in rows[KEEP_ARTEFACTS:] if not r["serving"]]
+    conn.executemany("UPDATE ml_runs SET artefact_path = NULL WHERE id = ?", [(r["id"],) for r in old])
+    return [r["artefact_path"] for r in old]
+
+
+def forget(conn, model: str) -> None:
+    """Remove a model's status and predictions and stop it serving. Its runs stay."""
+    conn.execute("DELETE FROM ml_model_status WHERE model = ?", (model,))
+    conn.execute("DELETE FROM ml_predictions WHERE model = ?", (model,))
+    conn.execute("UPDATE ml_runs SET serving = 0, artefact_path = NULL WHERE model = ?", (model,))
 
 
 def serving_run(conn, spec: ModelSpec):

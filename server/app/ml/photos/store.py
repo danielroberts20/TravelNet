@@ -170,3 +170,8 @@ def finish_run(conn: sqlite3.Connection, run_id: int, status: str, notes: dict) 
     conn.execute("UPDATE ml_runs SET status = ?, finished_at = ?, notes = ? WHERE id = ?",
                  (status, _now(), json.dumps(notes, sort_keys=True), run_id))
     conn.commit()
+
+
+def set_mlflow_run(conn: sqlite3.Connection, run_id: int, mlflow_run_id: Optional[str]) -> None:
+    conn.execute("UPDATE ml_runs SET mlflow_run_id = ? WHERE id = ?", (mlflow_run_id, run_id))
+    conn.commit()

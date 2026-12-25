@@ -56,7 +56,7 @@ SCHEDULE_CONFIGS = {
     "sync-journal-to-trevor":           ("30 4 * * *",             "Nightly full reconcile of journal_entries into Trevor's vector store"),
 
     # Photo descriptions (GPU PC)
-    "describe-photos":                  ("5 10 * * 0",             "Weekly (Sunday 10:05 UK time): describe new photos on the GPU PC and push the text to Trevor"),
+    "describe-photos":                  ("5 10 * * 0",             "Weekly (Sunday 10:05 UK time): describe new photos on the GPU PC and push the text to Trevor, then train the location models that are ready"),
     "sync-photo-descriptions-to-trevor": ("40 4 * * *",            "Nightly full reconcile of visible photo descriptions into Trevor's index"),
     "sync-automation-docs":             ("10 5 * * *",             "Nightly: describe the shortcuts, widgets and flows and propose the Automation docs pages (shadow by default)"),
     "index-docs-for-trevor":            ("50 4 * * *",             "Nightly: build the public documentation, scan it, and send it to Trevor's search_docs index"),
@@ -97,6 +97,7 @@ SCHEDULE_CONFIGS = {
 
     # Location models (before the daily summary at 08:00)
     "ml-location-daily":                ("50 7 * * *",              "Daily: rebuild the location feature layer for the last 7 days and run the location models"),
+    "ml-location-train":                (None,                      "Manual: train the location models on the GPU PC (check_only=true sends a made-up model there and back). Weekly training runs inside describe-photos, in the same PC session"),
 
     # Daily summary
     "compute-daily-summary":            ("0 8 * * *",               "Compute health, location and Pi domains for the daily summary"),

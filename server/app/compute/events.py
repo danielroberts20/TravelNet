@@ -22,6 +22,7 @@ SOURCE_LABELS = {
     "trevor": "Trevor",
     "watchdog": "the Watchdog",
     "photos": "the photo description run",
+    "training": "location model training",
     "api": "the API (no source given)",
 }
 

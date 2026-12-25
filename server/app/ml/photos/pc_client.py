@@ -17,41 +17,25 @@ import logging
 import time
 from typing import Optional
 
+from compute.pc_job import PcError, PcShell
+
 logger = logging.getLogger(__name__)
 
 CONTAINER = "ollama-server"
 OLLAMA_PORT = 11434
 
 
-class PcError(RuntimeError):
-    pass
-
-
-class OllamaOverSSH:
+class OllamaOverSSH(PcShell):
     def __init__(self, connect=None):
-        from compute.ssh import get_ssh_client
-        self._connect = connect or get_ssh_client
-        self.client = None
+        super().__init__(connect)
         self.ip: Optional[str] = None
 
     def __enter__(self):
-        self.client = self._connect()
+        super().__enter__()
         self.ip = self.container_ip()
         return self
 
-    def __exit__(self, *exc):
-        if self.client:
-            self.client.close()
-
     # -- shell ---------------------------------------------------------------------------------------------------
-    def run(self, command: str, timeout: float = 120) -> str:
-        _, stdout, stderr = self.client.exec_command(command, timeout=timeout)
-        out = stdout.read().decode(errors="replace")
-        status = stdout.channel.recv_exit_status()
-        if status != 0:
-            raise PcError(f"{command.split()[0:3]} exited {status}: {stderr.read().decode(errors='replace')[:200]}")
-        return out
-
     def container_ip(self) -> str:
         ip = self.run("docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' " + CONTAINER).strip()
         if not ip:
