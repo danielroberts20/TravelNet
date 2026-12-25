@@ -12,13 +12,14 @@ import csv
 import hashlib
 import io
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 from database.cost_of_living.queries import get_col_entry, get_uk_col_index
 from database.location.geocoding import get_place_id
 from notifications import send_notification # required for tests
 from database.exchange.fx import convert_to_gbp
 from database.connection import get_conn, to_iso_str
+from database.transaction.ingest.export_zone import phone_timezone, to_utc
 from database.transaction.ingest.util import get_closest_lat_lon_by_timestamp, maybe_mark_internal, safe_float
 from banking.cutover import LiveCutover
 from config import general
@@ -87,7 +88,8 @@ def _parse_timestamp(dt_str: str) -> str:
 
 def _seen_in_another_timezone(cursor, txn: dict, file_ids: set) -> bool:
     """Revolut writes local time and the id hashes it, so a line exported again after a timezone change gets a new id.
-    The same line keeps its amount, description, state and balance, and moves by a whole number of quarter hours."""
+    The same line keeps its amount, description, state and balance. Converted to UTC it lands on the same moment; a row
+    stored before the conversion is a whole number of quarter hours away."""
     if txn["running_balance"] is None and txn["state"] != "REVERTED":
         return False
     others = cursor.execute(
@@ -98,17 +100,19 @@ def _seen_in_another_timezone(cursor, txn: dict, file_ids: set) -> bool:
     when = datetime.fromisoformat(txn["timestamp"])
     for other_id, other_time in others:
         gap = abs((datetime.fromisoformat(other_time) - when).total_seconds())
-        if other_id not in file_ids and 0 < gap <= 26 * 3600 and gap % 900 == 0:
+        if other_id not in file_ids and 0 <= gap <= 26 * 3600 and gap % 900 == 0:
             return True
     return False
 
 
-def insert(csv_text: str, source: str = "revolut"):
+def insert(csv_text: str, source: str = "revolut", exported_at: datetime | None = None):
     """Parse and upsert all rows from a Revolut CSV export.
 
     Re-uploading the same file is safe — duplicates are silently skipped.
     A pending transaction will be upgraded to COMPLETED if a later export
     contains a completed version of the same composite ID.
+
+    Times are converted to UTC from the timezone the phone was in at ``exported_at`` (now, for a fresh upload).
 
     :returns: (inserted, upgraded, skipped, errors) counts.
     """
@@ -126,6 +130,8 @@ def insert(csv_text: str, source: str = "revolut"):
     with get_conn() as conn:
         cursor = conn.cursor()
         cutover = LiveCutover(conn)   # rows a live bank API account already owns are skipped (banking/cutover.py)
+        zone = phone_timezone(conn, exported_at or datetime.now(timezone.utc))
+        logger.info(f"Statement times are read as {zone.key}")
         for row in rows:
             try:
                 started_str = row.get("Started Date", "").strip()
@@ -135,8 +141,9 @@ def insert(csv_text: str, source: str = "revolut"):
                     continue
 
                 # Use Started Date as canonical timestamp (when the user initiated the transaction)
-                timestamp = to_iso_str(_parse_timestamp(started_str))
-                tx_date = datetime.fromisoformat(timestamp).date()
+                local = _parse_timestamp(started_str)
+                timestamp = to_utc(local, zone)
+                tx_date = datetime.fromisoformat(local).date()      # the date the statement shows, for the exchange rate
 
                 tx_id = _generate_id(row)
 
@@ -147,7 +154,7 @@ def insert(csv_text: str, source: str = "revolut"):
                     continue
 
                 currency = row.get("Currency", "").strip().upper()
-                covered = bool(cutover) and cutover.covers(source, currency, tx_date)
+                covered = bool(cutover) and cutover.covers(source, currency, datetime.fromisoformat(timestamp).date())
                 if covered and not general.BANK_DIVERT_MANUAL:
                     skipped += 1
                     continue
