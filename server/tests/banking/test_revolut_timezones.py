@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from database.migrations.fix_revolut_timezones import plan
+from database.migrations.fix_revolut_timezones import correct, plan
 from database.transaction import manual
 from database.transaction.ingest.export_zone import phone_timezone, to_utc
 from database.transaction.ingest.revolut import _generate_id, insert
@@ -75,3 +75,15 @@ def test_the_correction_plans_only_wrong_rows_and_reads_the_exports_zone(phone, 
     assert used["2026-07-02_13-00-00.csv"] == {"zone": "America/New_York", "rows": 1, "changed": 1}
     phone.execute("UPDATE transactions SET timestamp = '2026-07-02T00:30:00Z'")
     assert plan(phone, tmp_path)[0] == []
+
+
+def test_the_correction_moves_the_place_and_cost_of_living_with_the_time(phone):
+    phone.execute("INSERT INTO transactions (id, source, bank, currency, amount, amount_gbp, timestamp, place_id, col_id, raw) "
+                  "VALUES ('REV-1', 'revolut', 'Revolut', 'USD', -10, -8, '2026-07-01T20:30:00Z', 1, 1, '{}')")
+    base = "database.migrations.fix_revolut_timezones."
+    change = {"table": "transactions", "id": "REV-1", "currency": "USD", "source": "revolut", "new": "2026-07-02T00:30:00Z"}
+    with patch(base + "get_uk_col_index", return_value=60.0), patch(base + "get_closest_lat_lon_by_timestamp", return_value=(1.0, 2.0)), \
+         patch(base + "get_place_id", return_value=7), patch(base + "get_col_entry", return_value={"id": 3, "col_index": 120.0}):
+        correct(phone, [change])
+    row = phone.execute("SELECT timestamp, place_id, col_id, amount_normalised, amount_gbp FROM transactions WHERE id = 'REV-1'").fetchone()
+    assert tuple(row) == ("2026-07-02T00:30:00Z", 7, 3, -4.0, -8)
