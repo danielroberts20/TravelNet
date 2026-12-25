@@ -53,4 +53,4 @@ def _load() -> None:
     global _loaded
     if not _loaded:
         _loaded = True
-        from database.review import category_check, location_review, ml_phase_change, sleep_overlap, sub_place_review, txn_mismatch, unusual_spend  # noqa: F401  (each registers itself)
+        from database.review import category_check, location_review, ml_journey_mode, ml_phase_change, sleep_overlap, sub_place_review, txn_mismatch, unusual_spend  # noqa: F401  (each registers itself)

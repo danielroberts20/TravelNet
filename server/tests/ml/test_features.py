@@ -244,9 +244,11 @@ def test_the_flow_rebuilds_then_runs_the_models():
     from scheduled_tasks import ml_location_daily as flow
     with patch.object(flow, "rebuild_features", return_value={"days": 7}) as features, \
          patch.object(flow, "mark_phases", return_value={"days": 7}), \
+         patch.object(flow, "build_journeys", return_value={"days": 3}) as found, \
          patch.object(flow.runner, "run_daily", return_value={}) as models, \
          patch.object(flow, "record_flow_result"), patch.object(flow, "get_run_logger"):
         assert flow.ml_location_daily_flow.fn("2030-01-01") == {"features": {"days": 7}, "phases": {"days": 7},
-                                                            "models": {}}
+                                                            "models": {}, "journeys": {"days": 3}}
     features.assert_called_once_with("2030-01-01")
+    found.assert_called_once_with("2030-01-01")
     models.assert_called_once()

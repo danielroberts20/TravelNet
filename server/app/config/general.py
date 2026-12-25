@@ -202,6 +202,11 @@ LOC_TRAIN_TIMEOUT_MINUTES = editable("LOC_TRAIN_TIMEOUT_MINUTES", "Most minutes 
 LOC_NOVELTY_MODE = editable("LOC_NOVELTY_MODE", "Movement novelty model: off, shadow (runs, but nothing reads it) or live (fills the daily summary's novelty score)", group="Location models")("shadow")
 LOC_PHASE_MODE = editable("LOC_PHASE_MODE", "Trip phase rule: off, shadow (marks days and raises review cards, but the daily summary stays empty) or live (fills the daily summary's travel phase)", group="Location models")("shadow")
 LOC_PHASE_CARDS_PER_WEEK = editable("LOC_PHASE_CARDS_PER_WEEK", "Most trip phase review cards raised in a week", group="Location models")(3)
+LOC_JOURNEY_CARDS_PER_WEEK = editable("LOC_JOURNEY_CARDS_PER_WEEK", "Most journey review cards raised in a week (0 raises none). The first run raises one larger batch from the last 30 days", group="Location models")(5)
+LOC_JOURNEY_WALK_KPH = editable("LOC_JOURNEY_WALK_KPH", "Journey speed rule: walking up to this fast (90th percentile, km/h)", group="Location models")(7.5)
+LOC_JOURNEY_RUN_KPH = editable("LOC_JOURNEY_RUN_KPH", "Journey speed rule: running up to this fast (km/h)", group="Location models")(15.0)
+LOC_JOURNEY_CYCLE_KPH = editable("LOC_JOURNEY_CYCLE_KPH", "Journey speed rule: cycling up to this fast (km/h)", group="Location models")(30.0)
+LOC_JOURNEY_ROAD_KPH = editable("LOC_JOURNEY_ROAD_KPH", "Journey speed rule: road or rail up to this fast, unknown above it (km/h)", group="Location models")(250.0)
 
 
 # ---------------------------------------------------------------------------
