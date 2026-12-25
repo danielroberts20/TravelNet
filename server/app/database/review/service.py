@@ -90,7 +90,7 @@ def backfill(conn, limit: int = 500, refresh: bool = False) -> dict:
     rewrites only those whose rows or wording changed). Writes only to review_queue."""
     where = "" if refresh else "AND explanation IS NULL"
     ids = [r[0] for r in conn.execute(
-        f"SELECT id FROM review_queue WHERE status = 'open' {where} AND kind IN ('txn_mismatch', 'sleep_overlap', 'suspicious_jump', 'unnamed_place', 'category_check', 'unusual_spend') ORDER BY id LIMIT ?", (limit,))]
+        f"SELECT id FROM review_queue WHERE status = 'open' {where} AND kind IN ('txn_mismatch', 'sleep_overlap', 'suspicious_jump', 'unnamed_place', 'category_check', 'unusual_spend', 'ml_phase_change') ORDER BY id LIMIT ?", (limit,))]
     done, failed = 0, []
     for i in ids:
         try:

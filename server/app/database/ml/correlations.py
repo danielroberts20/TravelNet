@@ -18,6 +18,34 @@ from database.base import BaseTable
 from database.connection import get_conn
 
 
+BASELINES_SQL = """
+    CREATE TABLE IF NOT EXISTS ml_baselines (
+        scope       TEXT NOT NULL CHECK (scope IN ('kind', 'country', 'phase')),
+        scope_key   TEXT NOT NULL,
+        feature     TEXT NOT NULL,
+        window_days INTEGER NOT NULL,
+        median      REAL,
+        spread      REAL,
+        n           INTEGER NOT NULL,
+        first_date  TEXT,
+        last_date   TEXT,
+        computed_at TEXT NOT NULL,
+        PRIMARY KEY (scope, scope_key, feature)
+    )
+"""
+
+
+def _init_baselines(conn) -> None:
+    """Create ml_baselines, or recreate an older one so its scope check allows "phase". The rows are kept."""
+    old = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ml_baselines'").fetchone()
+    if old and "'phase'" not in old[0]:
+        conn.execute("ALTER TABLE ml_baselines RENAME TO ml_baselines_old")
+        conn.execute(BASELINES_SQL)
+        conn.execute("INSERT INTO ml_baselines SELECT * FROM ml_baselines_old")
+        conn.execute("DROP TABLE ml_baselines_old")
+    conn.execute(BASELINES_SQL)
+
+
 @dataclass
 class MlCorrelationRecord:
     """Rows are written in bulk by ml/correlations/store.py, not through insert()."""
@@ -70,21 +98,7 @@ class MlCorrelationTables(BaseTable[MlCorrelationRecord]):
             for name, kind in ML_RUNS_ADDED:    # used by the location models (ml/core/store.py)
                 if name not in have:
                     conn.execute(f"ALTER TABLE ml_runs ADD COLUMN {name} {kind}")
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS ml_baselines (
-                    scope       TEXT NOT NULL CHECK (scope IN ('kind', 'country')),
-                    scope_key   TEXT NOT NULL,
-                    feature     TEXT NOT NULL,
-                    window_days INTEGER NOT NULL,
-                    median      REAL,
-                    spread      REAL,
-                    n           INTEGER NOT NULL,
-                    first_date  TEXT,
-                    last_date   TEXT,
-                    computed_at TEXT NOT NULL,
-                    PRIMARY KEY (scope, scope_key, feature)
-                )
-            """)
+            _init_baselines(conn)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS ml_feature_correlations (
                     run_id        INTEGER NOT NULL REFERENCES ml_runs(id) ON DELETE CASCADE,

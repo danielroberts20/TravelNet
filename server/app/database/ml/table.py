@@ -15,6 +15,15 @@ from database.base import BaseTable
 from database.connection import get_conn
 
 
+SEGMENT_ADDED = (
+    ("source", "TEXT"),          # "rule" (ml/features/phase.py) or "hmm"
+    ("confirmed_at", "TEXT"),    # when the owner confirmed or named the stretch
+    ("base_place_id", "INTEGER"),
+    ("country_code", "TEXT"),
+    ("detail_json", "TEXT"),     # first and last local date, nights, name
+)
+
+
 @dataclass
 class MlRecord:
     """Placeholder record type — ML insert pipeline is TBD post-departure."""
@@ -58,6 +67,12 @@ class MlTable(BaseTable[MlRecord]):
                     created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
                 );
             """)
+
+            # Added for the trip phase rule (ml/features/phase.py).
+            have = {r[1] for r in conn.execute("PRAGMA table_info(ml_segments)").fetchall()}
+            for name, decl in SEGMENT_ADDED:
+                if name not in have:
+                    conn.execute(f"ALTER TABLE ml_segments ADD COLUMN {name} {decl}")
 
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_ml_seg_start
