@@ -21,6 +21,7 @@ from banking.registry import configured_providers
 from banking.sync import sync_provider
 from database.connection import get_conn
 from notifications import log_on_success, notify_on_completion, record_flow_result, send_notification
+from scheduled_tasks import refresh_spend
 
 
 def _failure_push(results) -> None:
@@ -36,11 +37,13 @@ def _failure_push(results) -> None:
 @task
 def sync_one_provider(name: str, provider):
     logger = get_run_logger()
+    before = refresh_spend.mark()
     conn = get_conn()
     try:
         result = sync_provider(conn, provider)
     finally:
         conn.close()
+    refresh_spend.refresh(before)
     logger.info(
         "%s: %d accounts seen (%d new), %d synced, %d failing",
         name, result.accounts_seen, result.accounts_new,
