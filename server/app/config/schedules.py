@@ -95,6 +95,9 @@ SCHEDULE_CONFIGS = {
     # Power
     "poll-shelly":                     (None,              "Manual: poll the Shelly plug for power readings. Runs every 5 minutes from the worker's ticker, not Prefect"),
 
+    # Location models (before the daily summary at 08:00)
+    "ml-location-daily":                ("50 7 * * *",              "Daily: rebuild the location feature layer for the last 7 days and run the location models"),
+
     # Daily summary
     "compute-daily-summary":            ("0 8 * * *",               "Compute health, location and Pi domains for the daily summary"),
     "daily-summary-transactions":       ("30 8 4 * *",              "Compute & backfill transaction domain for the daily summary"),

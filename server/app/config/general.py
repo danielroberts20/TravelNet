@@ -192,6 +192,15 @@ def _refresh_derived():
 
 
 # ---------------------------------------------------------------------------
+# Location models (ml/). Changing a stop or gap setting needs a backfill of ml-location-daily.
+# ---------------------------------------------------------------------------
+
+LOC_STAY_MIN_MINS = editable("LOC_STAY_MIN_MINS", "Minutes spent in one spot that count as a stop", group="Location models")(5)
+LOC_STAY_RADIUS_M = editable("LOC_STAY_RADIUS_M", "Distance in meters from where a stop began that still counts as the same spot", group="Location models")(75)
+LOC_GAP_COVERED_HOURS = editable("LOC_GAP_COVERED_HOURS", "Longest GPS silence, ending where it began, that still counts as recorded time (the phone was still)", group="Location models")(12)
+
+
+# ---------------------------------------------------------------------------
 # Location
 # ---------------------------------------------------------------------------
 

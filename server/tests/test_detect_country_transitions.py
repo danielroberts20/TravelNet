@@ -46,7 +46,8 @@ def db():
             timestamp  TEXT NOT NULL,
             latitude   REAL NOT NULL,
             longitude  REAL NOT NULL,
-            place_id   INTEGER REFERENCES places(id)
+            place_id   INTEGER REFERENCES places(id),
+            speed      REAL
         );
 
         CREATE VIEW location_unified_clean AS
@@ -56,7 +57,8 @@ def db():
             o.timestamp,
             o.latitude,
             o.longitude,
-            o.place_id
+            o.place_id,
+            o.speed
         FROM location_overland o;
 
         CREATE TABLE country_transitions (
@@ -113,6 +115,17 @@ def _run(db):
 # ---------------------------------------------------------------------------
 
 class TestDetectTransitions:
+
+    def test_flying_over_a_country_is_not_entering_it(self, db):
+        home = _add_place(db, "AA", "Aland")
+        under = _add_place(db, "BB", "Beeland")
+        for i in range(DWELL):
+            _add_point(db, f"2030-01-01T0{i}:00:00Z", home)
+        for i in range(DWELL * 2):
+            _add_point(db, f"2030-01-01T10:0{i}:00Z", under)
+        db.execute("UPDATE location_overland SET speed = 240 WHERE place_id = ?", (under,))
+        result, mock_tbl = _run(db)
+        assert mock_tbl.insert.call_count == 1
 
     def test_no_rows_returns_zeros(self, db):
         result, _ = _run(db)

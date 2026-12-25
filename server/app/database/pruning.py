@@ -91,6 +91,8 @@ TS_COLUMN_OVERRIDE: dict[str, str] = {
     "ml_segments":                 "start_ts",
     "place_visits":                "arrived_at",
     "country_transitions":         "entered_at",
+    # derived from GPS, so pruned with it (ml_stay_points by start_ts, ml_day_facts by date)
+    "ml_hour_facts":               "hour_utc",
     "transition_timezone":         "transitioned_at",
     # ml_location_cluster_members has a cascade FK to location_overland but is
     # deleted directly via created_at — the override prevents cascade-only classification.

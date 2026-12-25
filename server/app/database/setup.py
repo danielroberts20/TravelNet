@@ -64,6 +64,7 @@ from database.ml.destination_profiles import table as ml_destination_profiles_ta
 from database.ml.causal_graph import table as ml_causal_graph_table
 from database.ml.correlations import table as ml_correlations_table
 from database.ml.model_store import table as ml_model_store_table
+from database.ml.features import table as ml_features_table
 from database.compute.power import table as compute_power_table
 from database.watchdog.table import table as watchdog_table
 from database.power.table import table as power_table
@@ -119,6 +120,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     ml_causal_graph_table,
     ml_correlations_table,
     ml_model_store_table,   # ml_model_status, ml_predictions, ml_labels
+    ml_features_table,      # ml_stay_points, ml_hour_facts, ml_day_facts (derived from GPS)
     compute_power_table,
     noise_table,
     track_table,
