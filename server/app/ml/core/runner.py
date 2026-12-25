@@ -4,13 +4,14 @@ ml/core/runner.py
 Runs the location models: run_daily() predicts, fills in outcomes and applies the fallback; run_train() trains and
 promotes. No model writes its own flow or run bookkeeping, and one model failing does not stop the others.
 
-Training runs in this process for now; L03 moves train() to the compute PC behind the same call.
+Training runs in this process unless run_train() is given a trainer: ml/core/pc_train.py runs it on the GPU PC.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from ml.core import evaluate, registry, store
 from ml.core.spec import MODEL_SOURCE, OFF, SHADOW, SIMPLE_SOURCE, ModelSpec
 
 logger = logging.getLogger(__name__)
+ARTEFACT_ROOT = DATA_DIR / "ml" / "models"
 FALLBACK_REASON = f"The simple method is serving: the model was worse over the last {evaluate.FALLBACK_DAYS} days."
 
 
@@ -100,7 +102,11 @@ def _daily(conn, spec: ModelSpec, as_of: datetime) -> str:
     return "model" if by_model else "simple"
 
 
-def _train(conn, spec: ModelSpec, as_of: datetime, root: Path) -> str:
+def _train_here(spec: ModelSpec, frames: dict, out_dir: Path, data_hash: str):
+    return spec.train(frames, out_dir)
+
+
+def _train(conn, spec: ModelSpec, as_of: datetime, root: Path, trainer) -> str:
     gate = _gate(conn, spec)
     if gate is None:
         return "off"
@@ -109,12 +115,14 @@ def _train(conn, spec: ModelSpec, as_of: datetime, root: Path) -> str:
     if not gate.can_train:
         return "waiting"
     frames = spec.build(conn, as_of)
-    run_id = store.start_run(conn, spec, **_frame_facts(frames))
+    facts = _frame_facts(frames)
+    host = getattr(trainer, "host", None)
+    run_id = store.start_run(conn, spec, **facts, **({"compute_host": host} if host else {}))
     conn.commit()                                          # a crash leaves a 'running' row to be marked failed
+    out_dir = root / spec.name / str(run_id)
     try:
-        out_dir = root / spec.name / str(run_id)
         out_dir.mkdir(parents=True, exist_ok=True)
-        result = spec.train(frames, out_dir)
+        result = trainer(spec, frames, out_dir, facts["data_hash"])
         artefact = out_dir / result.artefact if result.artefact else None
         serving = store.serving_run(conn, spec)
         promote, why = evaluate.should_promote(
@@ -129,14 +137,19 @@ def _train(conn, spec: ModelSpec, as_of: datetime, root: Path) -> str:
             mlflow_run_id=result.mlflow_run_id, notes=why)
     except Exception as exc:
         conn.rollback()
-        store.fail_run(conn, run_id, str(exc))
+        store.fail_run(conn, run_id, str(exc), mlflow_run_id=getattr(exc, "mlflow_run_id", None))
         conn.commit()
+        shutil.rmtree(out_dir, ignore_errors=True)
         raise
     if promote:
         store.set_serving(conn, spec.name, run_id)
         store.set_status(conn, spec.name, serving_run_id=run_id, model_score=result.scores.get(spec.metric),
                          simple_score=result.simple_scores.get(spec.metric))
     store.set_status(conn, spec.name, last_run_at=store.now_iso(), last_error=None)
+    old = store.drop_old_artefacts(conn, spec.name)
+    conn.commit()
+    for path in old:
+        shutil.rmtree(Path(path).parent, ignore_errors=True)
     return "promoted" if promote else "not promoted"
 
 
@@ -170,9 +183,17 @@ def run_daily(names=None, *, conn=None, as_of: datetime | None = None, models=No
     return _each(names, conn, models, lambda c, s: _daily(c, s, as_of))
 
 
+def due(names=None, *, conn=None, models=None) -> list[str]:
+    """The models run_train() would train now, so the PC is not woken for nothing."""
+    def check(c, spec):
+        gate = _gate(c, spec) if spec.trains else None
+        return gate is not None and gate.can_train
+    return [name for name, ready in _each(names, conn, models, check).items() if ready is True]
+
+
 def run_train(names=None, *, conn=None, as_of: datetime | None = None, models=None,
-              artefact_root: Path | None = None) -> dict:
-    """Train each model that can. Returns {name: 'promoted' | 'not promoted' | 'waiting' | ... | 'failed'}."""
+              artefact_root: Path | None = None, trainer=_train_here) -> dict:
+    """Train each model that can, with trainer(spec, frames, out_dir, data_hash) -> TrainResult. Returns {name: 'promoted' | 'not promoted' | 'waiting' | ... | 'failed'}."""
     as_of = as_of or datetime.now(timezone.utc)
-    root = artefact_root or DATA_DIR / "ml" / "models"
-    return _each(names, conn, models, lambda c, s: _train(c, s, as_of, root))
+    root = artefact_root or ARTEFACT_ROOT
+    return _each(names, conn, models, lambda c, s: _train(c, s, as_of, root, trainer))

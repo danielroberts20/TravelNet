@@ -198,6 +198,7 @@ def _refresh_derived():
 LOC_STAY_MIN_MINS = editable("LOC_STAY_MIN_MINS", "Minutes spent in one spot that count as a stop", group="Location models")(5)
 LOC_STAY_RADIUS_M = editable("LOC_STAY_RADIUS_M", "Distance in meters from where a stop began that still counts as the same spot", group="Location models")(75)
 LOC_GAP_COVERED_HOURS = editable("LOC_GAP_COVERED_HOURS", "Longest GPS silence, ending where it began, that still counts as recorded time (the phone was still)", group="Location models")(12)
+LOC_TRAIN_TIMEOUT_MINUTES = editable("LOC_TRAIN_TIMEOUT_MINUTES", "Most minutes one location model may train on the GPU PC before it is stopped", group="Location models")(30)
 
 
 # ---------------------------------------------------------------------------
@@ -611,7 +612,7 @@ COMPUTE_AWAY_MINUTES = editable("COMPUTE_AWAY_MINUTES", "Minutes a signed-in per
 # Photo descriptions (ml/photos, flow describe-photos; plan: plans/PHOTO_DESCRIPTIONS.md in the docs)
 # ---------------------------------------------------------------------------
 
-PHOTO_DESC_ENABLED = editable("PHOTO_DESC_ENABLED", "Whether the weekly describe-photos run does anything. Off: it exits at once without waking the PC.", group="Photo descriptions")(True)
+PHOTO_DESC_ENABLED = editable("PHOTO_DESC_ENABLED", "Whether the weekly describe-photos run does anything. Off: no photos are described; the run still trains the location models that are ready.", group="Photo descriptions")(True)
 PHOTO_DESC_MODEL = editable("PHOTO_DESC_MODEL", "Ollama vision model on the GPU PC that writes the descriptions.", group="Photo descriptions")("gemma3:12b-it-qat")
 PHOTO_DESC_MAX_PER_RUN = editable("PHOTO_DESC_MAX_PER_RUN", "Most photos described in one run (about 17 s each, so 600 is about 3 hours).", group="Photo descriptions")(600)
 PHOTO_DESC_LEASE_HOURS = editable("PHOTO_DESC_LEASE_HOURS", "Hours of lease the run sets so the power guard keeps the PC on while it works. Ended when the run finishes.", group="Photo descriptions")(4)

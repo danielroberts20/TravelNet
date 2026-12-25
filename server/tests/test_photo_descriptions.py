@@ -301,12 +301,12 @@ def test_image_is_resized_before_it_is_sent(tmp_path):
     (True, "training run", "2099-01-01T00:00:00Z", False),          # someone set their own lease meanwhile
 ])
 def test_finish_power(woke, lease_reason, other_until, expect_shutdown):
-    from scheduled_tasks import describe_photos as dp
+    from compute import pc_job as dp
     row = {"id": 1, "lease_reason": lease_reason, "lease_until": other_until or "2099-01-01T00:00:00Z"}
     with patch.object(dp.power, "latest", return_value=row), patch.object(dp.power, "end_lease") as end, \
          patch.object(dp.power, "request_shutdown") as req, \
          patch("compute.ssh.shutdown_now", return_value={"route": "wsl", "error": None}) as shut:
-        out = dp.finish_power(MagicMock(), woke, LOG)
+        out = dp.finish_power(MagicMock(), woke, LOG, reason="photo descriptions", source="photos")
     assert end.called == (lease_reason == "photo descriptions")
     assert shut.called == expect_shutdown and req.called == expect_shutdown
     assert out["shutdown"] == ("wsl" if expect_shutdown else None)

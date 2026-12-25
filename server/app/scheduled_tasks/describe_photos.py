@@ -6,8 +6,9 @@ Windows active hours so an update restart does not cut a run short. Run by hand 
 
 Steps: wake the PC if it is off (and remember that this run woke it) -> lease -> load the model and check it is on
 the GPU (restart Ollama once if not) -> describe up to PHOTO_DESC_MAX_PER_RUN photos, one row at a time so a stop
-loses at most one -> push the new descriptions to Trevor -> end the lease -> shut the PC down only if this run woke
-it. Photos never leave the Pi and the PC; only text goes to Trevor. Plan: plans/PHOTO_DESCRIPTIONS.md (docs).
+loses at most one -> train the location models that are ready (ml_location_train.py), also when there are no photos ->
+end the lease -> shut the PC down only if this run woke it -> push the new descriptions to Trevor. Photos never leave
+the Pi and the PC; only text goes to Trevor. Plan: plans/PHOTO_DESCRIPTIONS.md (docs).
 """
 
 from __future__ import annotations
@@ -15,7 +16,6 @@ from __future__ import annotations
 import base64
 import io
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 from prefect import flow, get_run_logger
@@ -24,18 +24,17 @@ from config.editable import load_overrides
 load_overrides()
 
 import config.general as cfg
-from compute import power
+from compute import pc_job
+from compute.pc_job import PcError
 from database.connection import get_conn
+from ml.core import pc_runs, runner
 from ml.photos import describe as d
 from ml.photos import store, trevor_sync
-from ml.photos.pc_client import OllamaOverSSH, PcError
+from ml.photos.pc_client import OllamaOverSSH
 from notifications import log_on_success, notify_on_completion, record_flow_result
+from scheduled_tasks import ml_location_train
 
 LEASE_REASON = "photo descriptions"
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def image_b64(path: Path, max_px: int) -> str:
@@ -129,89 +128,78 @@ def describe_batch(conn, pc, *, model: str, prompt_version: str, limit: int, bur
     return {**counts, "ok_ids": ok_ids}
 
 
-def wait_for_ssh(minutes: float, sleep=time.sleep) -> bool:
-    from compute.ssh import get_ssh_client
-    deadline = time.monotonic() + minutes * 60
-    while time.monotonic() < deadline:
-        try:
-            get_ssh_client().close()
-            return True
-        except Exception:
-            sleep(15)
-    return False
-
-
-def pc_is_up() -> bool:
-    from compute.ssh import get_ssh_client
+def describe(conn, redescribe: bool, limit: int, log) -> tuple[dict, list[int]]:
+    """The photo work inside an open pc_session(): check the GPU, describe a batch, record the run here and in MLflow.
+    Returns the counts and the ids to push to Trevor."""
+    model, version = str(cfg.PHOTO_DESC_MODEL), d.PROMPT_VERSION
+    settings = {"model": model, "limit": limit, "redescribe": redescribe}
+    run_id = store.start_run(conn, version, settings)
     try:
-        get_ssh_client().close()
-        return True
-    except Exception:
-        return False
-
-
-def finish_power(conn, woke: bool, log) -> dict:
-    """End our lease; shut the PC down only if this run woke it and nobody else set a lease meanwhile."""
-    row = power.latest(conn) or {}
-    ours = row.get("lease_reason") == LEASE_REASON
-    if ours:
-        power.end_lease(conn, _now())
-    other_lease = bool(row.get("lease_until")) and not ours and power.parse(row["lease_until"]) > _now()
-    if not woke or other_lease:
-        return {"lease_ended": ours, "shutdown": None}
-    from compute.ssh import shutdown_now
-    power.request_shutdown(conn, _now(), "photos")      # the power guard carries it out if no SSH route answers
-    route = shutdown_now()["route"]
-    log.info("Shut the PC down (this run woke it): %s", route or "requested; the power guard will act")
-    return {"lease_ended": ours, "shutdown": route or "requested"}
+        with OllamaOverSSH() as pc:
+            share = check_gpu(pc, model, float(cfg.PHOTO_DESC_MIN_GPU_SHARE), log)
+            result = describe_batch(conn, pc, model=model, prompt_version=version, limit=limit,
+                                    burst_seconds=float(cfg.PHOTO_DESC_BURST_SECONDS),
+                                    image_px=int(cfg.PHOTO_DESC_IMAGE_PX), photos_dir=Path(cfg.PHOTOS_DIR),
+                                    redescribe=redescribe, gpu_share=share, log=log,
+                                    stop_after=float(cfg.PHOTO_DESC_LEASE_HOURS) * 3600 * 0.9)
+            ok_ids = result.pop("ok_ids")
+            result["gpu_share"] = share
+            store.finish_run(conn, run_id, "success", result)
+            mlflow_run_id = pc_runs.record(pc, "photo_descriptions", version, settings, {"counts": result}, log)
+            store.set_mlflow_run(conn, run_id, mlflow_run_id)
+            result["mlflow_run_id"] = mlflow_run_id
+            result["mlflow_runs_copied"] = pc_runs.copy_new(conn, pc, log)
+    except Exception as e:
+        store.finish_run(conn, run_id, "failed", {"error": f"{type(e).__name__}: {e}"[:500]})
+        raise
+    return result, ok_ids
 
 
 @flow(name="Describe Photos", on_failure=[notify_on_completion], on_crashed=[notify_on_completion],
       on_completion=[log_on_success])
 def describe_photos_flow(redescribe: bool = False, limit: int | None = None) -> dict:
     log = get_run_logger()
-    if not cfg.PHOTO_DESC_ENABLED:
-        log.info("PHOTO_DESC_ENABLED is off; nothing to do")
-        return {"enabled": False}
-    model, version = str(cfg.PHOTO_DESC_MODEL), d.PROMPT_VERSION
     limit = int(limit or cfg.PHOTO_DESC_MAX_PER_RUN)
+    result, ok_ids, error = {"selected": 0}, [], None
+    if not cfg.PHOTO_DESC_ENABLED:
+        log.info("PHOTO_DESC_ENABLED is off; no photos will be described")
+        result = {"enabled": False}
 
     with get_conn() as conn:
-        if not store.candidates(conn, 1, version, redescribe=redescribe):
-            log.info("No photos waiting for a description")
-            result = {"selected": 0}
+        photos = bool(cfg.PHOTO_DESC_ENABLED and store.candidates(conn, 1, d.PROMPT_VERSION, redescribe=redescribe))
+        models = runner.due(conn=conn)
+        if not photos and not models:
+            log.info("No photos waiting for a description and no location model ready to train")
             record_flow_result(result)
             return result
-        woke = False
-        if not pc_is_up():
-            from compute.ssh import wake_pc
-            power.record_wake(conn, "photos", _now())
-            wake_pc()
-            woke = True
-            log.info("Woke the PC; waiting for SSH")
-            if not wait_for_ssh(float(cfg.PHOTO_DESC_WAKE_WAIT_MINUTES)):
-                raise PcError("The PC did not answer over SSH after the wake")
-        power.set_lease(conn, float(cfg.PHOTO_DESC_LEASE_HOURS), LEASE_REASON, _now(), float(cfg.COMPUTE_LEASE_MAX_HOURS))
-        run_id = store.start_run(conn, version, {"model": model, "limit": limit, "redescribe": redescribe})
         try:
-            with OllamaOverSSH() as pc:
-                share = check_gpu(pc, model, float(cfg.PHOTO_DESC_MIN_GPU_SHARE), log)
-                result = describe_batch(conn, pc, model=model, prompt_version=version, limit=limit,
-                                        burst_seconds=float(cfg.PHOTO_DESC_BURST_SECONDS),
-                                        image_px=int(cfg.PHOTO_DESC_IMAGE_PX), photos_dir=Path(cfg.PHOTOS_DIR),
-                                        redescribe=redescribe, gpu_share=share, log=log,
-                                        stop_after=float(cfg.PHOTO_DESC_LEASE_HOURS) * 3600 * 0.9)
-            ok_ids = result.pop("ok_ids")
-            result["gpu_share"] = share
-            store.finish_run(conn, run_id, "success", result)
-        except Exception as e:
-            store.finish_run(conn, run_id, "failed", {"error": f"{type(e).__name__}: {e}"[:500]})
-            finish_power(conn, woke, log)
-            raise
-        result["power"] = finish_power(conn, woke, log)
+            with pc_job.pc_session(conn, LEASE_REASON, source="photos", hours=float(cfg.PHOTO_DESC_LEASE_HOURS),
+                                   wait_minutes=float(cfg.PHOTO_DESC_WAKE_WAIT_MINUTES), log=log) as session:
+                # A failure in one half does not cost the other its turn on the PC; it is raised at the end.
+                if photos:
+                    try:
+                        result, ok_ids = describe(conn, redescribe, limit, log)
+                    except Exception as e:
+                        log.error("Describing photos failed: %s", e)
+                        error = e
+                if models:
+                    try:
+                        session.extend(ml_location_train.lease_hours(len(models)))
+                        result["training"] = ml_location_train.train(conn, models, log)
+                    except Exception as e:
+                        log.error("Training failed: %s", e)
+                        error = error or e
+            result["power"] = session.power
+        except pc_job.PcUnavailable as e:
+            if models:
+                result["training"] = ml_location_train.record_miss(conn, e, log)
+            if photos:
+                raise
 
     if cfg.PHOTO_DESC_PUSH_TO_TREVOR and ok_ids:
         result["pushed_to_trevor"] = trevor_sync.push_ids(ok_ids)
+    if error:
+        raise error
     log.info("Describe photos: %s", result)
     record_flow_result(result)
     return result

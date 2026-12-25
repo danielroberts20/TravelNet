@@ -195,6 +195,8 @@ services:
         read_only: true
         bind: {create_host_path: false}   # fail to start if the external drive is not mounted
       - /home/dan/.config/travelnet-compute:/run/secrets/compute:ro
+      # Location model training (compute/pc_job.py): the image definition it sends to the GPU PC.
+      - ../pc/ml:/pc-ml:ro
       # index-docs-for-trevor: the private docs checkout, read-only. Only its public edition is built and sent.
       - /home/dan/services/DOCS/site:/docs-src:ro
       # push-public-stats: the itinerary, read-only (trip status, current leg and day count in the pushed file).

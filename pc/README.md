@@ -17,6 +17,7 @@ nothing here runs on the Pi.
 | `wsl/mlflow_runs.py` | `~/services/mlflow/` | Records jobs in the MLflow store and exports runs for the Pi (MLflow 3.19.0 in `~/services/.venv`) |
 | `wsl/mlflow-ui.sh` | `~/services/mlflow/` | Browses the store on demand, on this machine only |
 | `wsl/mlflow.env` | `~/services/mlflow/` (sourced from `~/.bashrc`) | Points hand-run experiments at the same store |
+| `ml/` | nowhere: sent over SSH | The location models' training image. TravelNet builds it on the PC (`travelnet-ml:<hash>`) when a file here changes and runs it without a network (`server/app/compute/pc_job.py`) |
 | `wsl/env_vars.example` | `~/.env_vars` | `TRAVELNET_URL` and `TRAVELNET_COMPUTE_TOKEN` for `run.sh` |
 | `guard_cases.json` | – | Shared cases for the guard's rule; also tested in TravelNet (`server/tests/test_compute_power.py`) |
 

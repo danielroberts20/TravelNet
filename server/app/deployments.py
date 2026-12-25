@@ -28,6 +28,7 @@ from scheduled_tasks.send_cron_digest import send_cron_digest_flow
 from scheduled_tasks.weekly_location_analysis import weekly_location_analysis_flow
 from scheduled_tasks.detect_country_transitions import detect_country_transitions_flow
 from scheduled_tasks.ml_location_daily import ml_location_daily_flow
+from scheduled_tasks.ml_location_train import ml_location_train_flow
 from scheduled_tasks.detect_timezone_transitions import detect_timezone_transitions_flow
 from scheduled_tasks.detect_flights import detect_flights_flow
 from scheduled_tasks.journal_reminder import (
@@ -126,6 +127,7 @@ FLOW_REGISTRY = {
     "check-watchdog":              check_watchdog_flow,
     "poll-shelly":                 poll_shelly_flow,
     "ml-location-daily":           ml_location_daily_flow,
+    "ml-location-train":           ml_location_train_flow,
     "compute-daily-summary":       compute_daily_summary_flow,
     "daily-summary-health":        compute_health_flow,
     "daily-summary-location":      compute_location_flow,

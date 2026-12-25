@@ -12,6 +12,7 @@ pydantic-settings
 babel
 numpy
 scikit-learn
+onnxruntime==1.32.0  # runs the location models trained on the GPU PC (ml/core/onnx.py)
 slowapi==0.1.9
 pyyaml
 wakeonlan
