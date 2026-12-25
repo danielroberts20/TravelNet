@@ -84,7 +84,7 @@ def _row(stretch: dict, days: Days, places: Places, visits: list[dict]) -> dict:
             "lat": round(stretch["latitude"], 6), "lon": round(stretch["longitude"], 6),
             "spread_m": round(spread[int(0.9 * (len(spread) - 1))], 1), "n_points": len(stretch["points"]),
             "duration_mins": round(stretch["minutes"], 1), "visit_id": visit["id"] if visit else None,
-            "known_place_id": visit["place_id"] if visit else places.nearest(stretch),
+            "known_place_id": places.pinned(stretch) or (visit["place_id"] if visit else places.nearest(stretch)),
             "feature_version": FEATURE_VERSION}
 
 
