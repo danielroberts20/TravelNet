@@ -199,6 +199,7 @@ LOC_STAY_MIN_MINS = editable("LOC_STAY_MIN_MINS", "Minutes spent in one spot tha
 LOC_STAY_RADIUS_M = editable("LOC_STAY_RADIUS_M", "Distance in meters from where a stop began that still counts as the same spot", group="Location models")(75)
 LOC_GAP_COVERED_HOURS = editable("LOC_GAP_COVERED_HOURS", "Longest GPS silence, ending where it began, that still counts as recorded time (the phone was still)", group="Location models")(12)
 LOC_TRAIN_TIMEOUT_MINUTES = editable("LOC_TRAIN_TIMEOUT_MINUTES", "Most minutes one location model may train on the GPU PC before it is stopped", group="Location models")(30)
+LOC_NOVELTY_MODE = editable("LOC_NOVELTY_MODE", "Movement novelty model: off, shadow (runs, but nothing reads it) or live (fills the daily summary's novelty score)", group="Location models")("shadow")
 
 
 # ---------------------------------------------------------------------------

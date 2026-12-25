@@ -54,6 +54,7 @@ EXCLUDE_TABLES: set[str] = {
     "ml_model_status",          # location models (ml/core/): one row per model
     "ml_predictions",           # small, and the record of how each model has done
     "ml_labels",                # the owner's own answers: irreplaceable, never pruned
+    "ml_cell_days",             # where has been visited before; cannot be rebuilt once old GPS is pruned
     "derived_watch_status",     # device-events verdict and alert dedupe state (device_events/derived.py): one row per
     "device_alert_state",       # device, overwritten in place, no time axis, never pruned
     "sqlite_sequence",
