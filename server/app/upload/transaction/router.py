@@ -20,6 +20,7 @@ from database.exchange.fx import convert_to_gbp
 from database.connection import get_conn, to_iso_str
 from database.transaction.upload_log import table as upload_log_table, UploadLogRecord
 from upload.transaction.wise_upload import parse_wise_upload
+from scheduled_tasks import refresh_spend
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -56,24 +57,30 @@ def _record_upload(source: str, period_start: str, period_end: str, row_count: i
 
 
 async def _wise_upload_task(contents: bytes, period_start: str, period_end: str) -> None:
+    before = refresh_spend.mark()
     result = await parse_wise_upload(contents)
     row_count = 0
     if result is not None:
         _received, inserted, skipped, _errors = result
         row_count = inserted + skipped
     _record_upload("wise", period_start, period_end, row_count)
+    await run_in_threadpool(refresh_spend.refresh, before, period_start, period_end)
 
 
 def _revolut_upload_task(decoded: str, period_start: str, period_end: str) -> None:
+    before = refresh_spend.mark()
     inserted, upgraded, skipped, _errors = insert_revolut(decoded)
     row_count = inserted + upgraded + skipped
     _record_upload("revolut", period_start, period_end, row_count)
+    refresh_spend.refresh(before, period_start, period_end)
 
 
 def _commbank_upload_task(txs: list[dict], period_start: str, period_end: str) -> None:
+    before = refresh_spend.mark()
     inserted, skipped, _errors = insert_commbank(txs)
     row_count = inserted + skipped
     _record_upload("commbank", period_start, period_end, row_count)
+    refresh_spend.refresh(before, period_start, period_end)
 
 
 @router.post("/wise", dependencies=[Depends(require_phone_token)])
@@ -222,7 +229,7 @@ class CashTransactionResponse(BaseModel):
 
 
 @router.post("/cash", response_model=CashTransactionResponse, dependencies=[Depends(require_phone_token)])
-async def add_cash_transaction(tx: CashTransactionRequest):
+async def add_cash_transaction(tx: CashTransactionRequest, background_tasks: BackgroundTasks):
     """
     Manually log a cash transaction in any currency.
     Used for cash spend/received that won't appear in any bank export.
@@ -249,6 +256,7 @@ async def add_cash_transaction(tx: CashTransactionRequest):
 
     new_ts = to_iso_str(timestamp)
 
+    before = refresh_spend.mark()
     with get_conn() as conn:
         cursor = conn.cursor()
         try:
@@ -275,6 +283,8 @@ async def add_cash_transaction(tx: CashTransactionRequest):
             raise HTTPException(status_code=500, detail="Could not store the transaction")
 
     currency_symbol = numbers.get_currency_symbol(tx.currency, locale="en_GB")
+    background_tasks.add_task(refresh_spend.refresh, before)
+
     send_notification(
         title="Cash 💸",
         body=f"{"-" if tx.amount < 0 else "+"}{currency_symbol}{abs(tx.amount):.2f} ({tx.currency}) logged",
