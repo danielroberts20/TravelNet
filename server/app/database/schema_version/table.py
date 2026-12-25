@@ -27,6 +27,7 @@ SCHEMA_HISTORY = {
     7: "location model framework: ml_model_status, ml_predictions, ml_labels; ml_runs gains run and artefact columns",
     8: "location feature layer: ml_stay_points, ml_hour_facts, ml_day_facts",
     9: "movement novelty: ml_cell_days",
+    10: "trip phase rule: ml_segments gains source, confirmed_at, base_place_id, country_code, detail_json; ml_baselines gains the phase scope",
 }
 CURRENT_SCHEMA_VERSION = max(SCHEMA_HISTORY)
 SCHEMA_VERSION_NOTE = SCHEMA_HISTORY[CURRENT_SCHEMA_VERSION]

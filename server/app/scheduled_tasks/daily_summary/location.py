@@ -34,7 +34,27 @@ def compute_location_data(conn, ctx: dict) -> dict:
     data.update(_movement_entropy(conn, ctx))
     data.update(_settling_day(conn, ctx))
     data.update(_novelty(conn, ctx))
+    data.update(_travel_phase(conn, ctx))
     return data
+
+
+def _travel_phase(conn, ctx: dict) -> dict:
+    """The day's trip phase (settled, moving or transit), once the phase rule is live."""
+    if get_value("LOC_PHASE_MODE", "shadow") != "live":
+        return {"travel_phase": None}
+    row = conn.execute("SELECT phase FROM ml_day_facts WHERE date = ?", (ctx["date"],)).fetchone()
+    return {"travel_phase": row["phase"] if row else None}
+
+
+def sync_travel_phase(conn) -> int:
+    """Bring older days up to date once the rule is live: it looks back, so a stretch changes days already summarised."""
+    if get_value("LOC_PHASE_MODE", "shadow") != "live":
+        return 0
+    return conn.execute("""
+        UPDATE daily_summary SET travel_phase = (SELECT phase FROM ml_day_facts f WHERE f.date = daily_summary.date)
+        WHERE EXISTS (SELECT 1 FROM ml_day_facts f WHERE f.date = daily_summary.date
+                      AND f.phase IS NOT daily_summary.travel_phase)
+    """).rowcount
 
 
 def _novelty(conn, ctx: dict) -> dict:
@@ -244,7 +264,7 @@ LOCATION_DOMAIN = Domain(
         "dominant_known_place_id", "location_points", "overland_points",
         "overland_coverage_pct", "distinct_places", "new_places_visited",
         "was_in_transit",
-        "movement_entropy", "settling_day", "novelty_score",
+        "movement_entropy", "settling_day", "novelty_score", "travel_phase",
     }),
     completeness_flag="location_complete",
     compute_fn=compute_location_data,

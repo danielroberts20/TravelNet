@@ -12,7 +12,10 @@ or crash alerts through the usual hooks and the run is marked failed.
 
 from __future__ import annotations
 
+import sqlite3
 import time
+
+import pandas as pd
 
 from prefect import flow, get_run_logger
 from config.editable import load_overrides
@@ -43,6 +46,15 @@ def _params() -> dict:
             "exclude_transit": bool(ML_CORR_EXCLUDE_TRANSIT), "keep_daily_runs": int(ML_CORR_KEEP_DAILY_RUNS)}
 
 
+def _phases(conn) -> pd.Series:
+    """Each date's trip phase, from the feature layer. Empty before the location models have run."""
+    try:
+        rows = conn.execute("SELECT date, phase FROM ml_day_facts WHERE phase IS NOT NULL").fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    return pd.Series([r[1] for r in rows], index=pd.to_datetime([r[0] for r in rows]), dtype=object)
+
+
 def run_feature_correlations(conn, params: dict) -> dict:
     """The whole job against an open connection (the flow and the tests both call this)."""
     started = time.monotonic()
@@ -66,7 +78,7 @@ def run_feature_correlations(conn, params: dict) -> dict:
                                      cc if isinstance(cc, str) else None,
                                      int(p) if p is not None and p == p else None))
         kind = pid.map(lambda p: kinds.get(int(p)) if p is not None and p == p else None)
-        baselines = compute_baselines(table.values, table.country, kind)
+        baselines = compute_baselines(table.values, table.country, kind, phase=_phases(conn))
         period_days = {}
         for p in pid.dropna():
             period_days[int(p)] = period_days.get(int(p), 0) + 1

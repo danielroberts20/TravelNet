@@ -200,6 +200,8 @@ LOC_STAY_RADIUS_M = editable("LOC_STAY_RADIUS_M", "Distance in meters from where
 LOC_GAP_COVERED_HOURS = editable("LOC_GAP_COVERED_HOURS", "Longest GPS silence, ending where it began, that still counts as recorded time (the phone was still)", group="Location models")(12)
 LOC_TRAIN_TIMEOUT_MINUTES = editable("LOC_TRAIN_TIMEOUT_MINUTES", "Most minutes one location model may train on the GPU PC before it is stopped", group="Location models")(30)
 LOC_NOVELTY_MODE = editable("LOC_NOVELTY_MODE", "Movement novelty model: off, shadow (runs, but nothing reads it) or live (fills the daily summary's novelty score)", group="Location models")("shadow")
+LOC_PHASE_MODE = editable("LOC_PHASE_MODE", "Trip phase rule: off, shadow (marks days and raises review cards, but the daily summary stays empty) or live (fills the daily summary's travel phase)", group="Location models")("shadow")
+LOC_PHASE_CARDS_PER_WEEK = editable("LOC_PHASE_CARDS_PER_WEEK", "Most trip phase review cards raised in a week", group="Location models")(3)
 
 
 # ---------------------------------------------------------------------------
