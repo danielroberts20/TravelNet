@@ -28,10 +28,18 @@ def db(tmp_path):
     from database.location.overland.table import table as overland
     from database.ml.correlations import table as runs
     from database.ml.model_store import table as framework
+    from database.flights.table import table as flights
+    from database.location.noise.table import table as noise
+    from database.ml.cells import table as cells
+    from database.ml.features import table as features
+    from database.periods.table import table as periods
+    from database.places.table import table as geo
+    from database.transition.timezone.table import table as zones
     path = tmp_path / "t.db"
     with patch("database.connection.DB_FILE", path):
-        for t in (runs, framework, overland, places):
+        for t in (runs, framework, geo, overland, places, noise, periods, flights, zones, features, cells):
             t.init()
+        noise.init_clean_view()
     conn = _connect(path)
     fake_trip.load(conn, fake_trip.make_trip())
     yield conn

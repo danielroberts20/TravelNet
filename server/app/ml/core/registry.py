@@ -6,8 +6,9 @@ Every location model, one line each. A new model is a folder under ml/location/ 
 from __future__ import annotations
 
 from ml.core.spec import ModelSpec
+from ml.location.novelty.spec import SPEC as LOC_NOVELTY
 
-MODELS: tuple[ModelSpec, ...] = ()
+MODELS: tuple[ModelSpec, ...] = (LOC_NOVELTY,)
 
 
 def select(names=None, models=None) -> list[ModelSpec]:

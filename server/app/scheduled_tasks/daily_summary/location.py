@@ -19,6 +19,7 @@ from prefect.logging import get_run_logger
 
 from notifications import record_flow_result, notify_on_completion, log_on_success
 from scheduled_tasks.daily_summary.base import Domain, closed_after
+from config.editable import get_value
 from config.general import WAKING_HOURS
 from database.periods.capture import capture_policy_for
 
@@ -32,8 +33,19 @@ def compute_location_data(conn, ctx: dict) -> dict:
     data.update(_movement(conn, ctx))
     data.update(_movement_entropy(conn, ctx))
     data.update(_settling_day(conn, ctx))
-    data.update({"novelty_score": None})
+    data.update(_novelty(conn, ctx))
     return data
+
+
+def _novelty(conn, ctx: dict) -> dict:
+    """The share of the day's ground that was new, from the movement novelty model once it is live."""
+    if get_value("LOC_NOVELTY_MODE", "shadow") != "live":
+        return {"novelty_score": None}
+    row = conn.execute("""
+        SELECT value FROM ml_predictions
+        WHERE model = 'loc_novelty' AND source = 'model' AND key = 'new' AND ts_key = ?
+    """, (ctx["date"],)).fetchone()
+    return {"novelty_score": row["value"] if row else None}
 
 
 def _dominant_place(conn, ctx: dict) -> dict:
