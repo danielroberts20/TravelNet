@@ -5,8 +5,8 @@ scheduled_tasks/daily_summary/compute.py
 Master daily_summary flow.
 
 For each date that needs (re)computing, calls each daily-cadence subflow
-(health, location, pi). Transaction and weather backfills run on their
-own monthly schedules and are NOT called from here.
+(health, location, pi, journal, transactions). The wider transaction and
+weather backfills run on their own monthly schedules.
 
 Runs daily at 08:00.
 """
@@ -28,6 +28,7 @@ from scheduled_tasks.daily_summary.health   import compute_health_flow
 from scheduled_tasks.daily_summary.location import compute_location_flow
 from scheduled_tasks.daily_summary.pi       import compute_pi_flow
 from scheduled_tasks.daily_summary.journal  import compute_journal_flow
+from scheduled_tasks.daily_summary.transactions import compute_transactions_flow
 
 
 # ---------------------------------------------------------------------------
@@ -105,6 +106,7 @@ def compute_daily_summary_flow():
         ("health",   compute_health_flow),
         ("pi",       compute_pi_flow),
         ("journal",  compute_journal_flow),
+        ("transactions", compute_transactions_flow),   # a new day starts with the payments already entered for it
     ]
 
     results = {name: {"ok": 0, "failed": 0} for name, _ in order}
