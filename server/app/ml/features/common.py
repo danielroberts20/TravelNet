@@ -11,7 +11,7 @@ from config import general
 from scheduled_tasks.daily_summary.base import get_date_context
 from util import haversine_m
 
-FEATURE_VERSION = 2       # bump when a rule or a column changes, then backfill
+FEATURE_VERSION = 3       # bump when a rule or a column changes, then backfill
 SAMPLE_GAP_SECS = 300     # fixes this close together are ordinary sampling, moving or not
 BASE_RADIUS_M = 500       # two bases, or a fix and its base, this close are the same place
 NIGHT_END_HOUR = 6        # the night that decides the base is 00:00 to 06:00 local

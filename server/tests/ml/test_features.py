@@ -121,7 +121,7 @@ def test_rebuilding_twice_or_in_parts_gives_identical_rows(db):
 def test_stops_read_a_day_at_a_time_match_one_scan_of_everything(db):
     fake_trip.load(db, fake_trip.make_trip(12))
     everything = load_fixes(db, "2029-01-01T00:00:00Z", "2031-01-01T00:00:00Z")
-    whole = still_stretches(everything, 75, 5)
+    whole = stay_points.join(still_stretches(everything, 75, 5))
     chunked = stay_points.scan(db, everything[0]["t"], everything[-1]["t"] + 1)
     assert [(s["from"], s["to"]) for s in chunked] == [(s["from"], s["to"]) for s in whole]
 
@@ -140,6 +140,49 @@ def test_a_backfill_also_recounts_movement_novelty():
          patch.object(flow, "recount_from", return_value=4) as recount:
         assert flow.rebuild_features.fn() == {"days": 1} and not recount.called
         assert flow.rebuild_features.fn("2030-01-01") == {"days": 1, "novelty_days": 4}
+
+
+def wander(conn, start, end):
+    """One stay in blocks of 40 minutes, each begun by a fix 45 m to the other side: 90 m from the block before's first."""
+    t, side = start, 1
+    while t < end:
+        fixes(conn, t, t, (HOME[0], HOME[1] + 0.00041 * side))
+        fixes(conn, t + timedelta(minutes=4), min(t + timedelta(minutes=36), end), HOME)
+        t, side = t + timedelta(minutes=40), -side
+
+
+def test_a_stay_cut_up_by_gps_wander_is_one_stop(db):
+    place(db, 1, HOME)
+    wander(db, at(1), at(1, 10))
+    fixes(db, at(1, 10, 10), at(1, 12), CAFE)
+    build(db, to_day=1)
+    stops = db.execute("SELECT * FROM ml_stay_points ORDER BY start_ts").fetchall()
+    raw = still_stretches(load_fixes(db, "2030-01-01T00:00:00Z", "2030-01-02T00:00:00Z"), 75, 5)
+    assert len(raw) > 5 and len(stops) == 2
+    assert stops[0]["start_ts"] == ts(at(1)) and stops[0]["known_place_id"] == 1
+    assert stops[0]["n_points"] == sum(len(s["points"]) for s in raw[:-1])
+
+
+def test_returning_later_or_moving_along_is_not_the_same_stop(db):
+    fixes(db, at(1), at(1, 1), HOME)
+    fixes(db, at(1, 1, 10), at(1, 1, 20), CAFE)
+    fixes(db, at(1, 1, 30), at(1, 2), HOME)
+    for k in range(6):                                        # eight minutes at every 100 m along a road
+        start = at(1, 3) + timedelta(minutes=12 * k)
+        fixes(db, start, start + timedelta(minutes=8), (HOME[0], HOME[1] + 0.02 + 0.00091 * k))
+    build(db, to_day=1)
+    assert len(table(db, "ml_stay_points")) == 9
+
+
+def test_a_joined_stay_across_the_end_of_the_window_is_whole(db):
+    wander(db, at(1, 20), at(2, 9))
+    fixes(db, at(2, 9, 10), at(3, 12), CAFE)
+    build(db, to_day=1)
+    first = table(db, "ml_stay_points")[0]
+    build(db, to_day=3)
+    build(db, 2, 3)
+    assert table(db, "ml_stay_points")[0][:3] == first[:3]
+    assert db.execute("SELECT COUNT(*) FROM ml_stay_points").fetchone()[0] == 2
 
 
 def test_later_data_does_not_change_earlier_days(db):

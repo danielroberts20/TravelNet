@@ -1,7 +1,9 @@
 """
 ml/features/stay_points.py
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
-Clean stops (ml_stay_points): time spent within LOC_STAY_RADIUS_M of where it began for LOC_STAY_MIN_MINS or more.
+Clean stops (ml_stay_points): time spent within LOC_STAY_RADIUS_M of where it began for LOC_STAY_MIN_MINS or more. GPS
+wander cuts one stay into several of these, so a stop that follows on within SAMPLE_GAP_SECS, centred within
+LOC_STAY_RADIUS_M of the stay so far, is joined to it.
 
 The GPS is read a day at a time. The stretch still open at the end of one day is carried into the next, so the result
 is the same as scanning everything at once. A rebuild starts at the last stored stop before its window, where a scan
@@ -11,7 +13,7 @@ from __future__ import annotations
 
 from config import general
 from database.review.sub_place_scan import still_stretches
-from ml.features.common import FEATURE_VERSION, Days, Places, dist, epoch, iso, load_fixes
+from ml.features.common import FEATURE_VERSION, SAMPLE_GAP_SECS, Days, Places, dist, epoch, iso, load_fixes
 
 DAY_SECS = 86400
 COLUMNS = ("start_ts", "end_ts", "local_date", "tz", "lat", "lon", "spread_m", "n_points", "duration_mins",
@@ -36,8 +38,36 @@ def _open_from(points: list[dict], first: int, radius_m: float) -> int:
     return len(points)
 
 
+def _follows(a: dict, b: dict) -> bool:
+    return (epoch(b["from"]) - epoch(a["to"]) <= SAMPLE_GAP_SECS
+            and dist(a, b) <= general.LOC_STAY_RADIUS_M)
+
+
+def join(stretches: list[dict]) -> list[dict]:
+    """The stays: each stretch that follows on from the stay before it, at the same spot, becomes part of it. The spot is
+    the centre of the whole stay so far, so a slow walk does not chain into one stop."""
+    out: list[dict] = []
+    for s in stretches:
+        if out and _follows(out[-1], s):
+            stay = out[-1]
+            n, m = len(stay["points"]), len(s["points"])
+            stay.update(latitude=(stay["latitude"] * n + s["latitude"] * m) / (n + m),
+                        longitude=(stay["longitude"] * n + s["longitude"] * m) / (n + m),
+                        points=stay["points"] + s["points"], to=s["to"],
+                        minutes=(epoch(s["to"]) - epoch(stay["from"])) / 60)
+        else:
+            out.append(dict(s))
+    return out
+
+
+def _settled_by(stays: list[dict], until_t: float, read_to: float) -> bool:
+    """Whether nothing after read_to could still be joined to the last stay that starts before until_t."""
+    before = [s for s in stays if epoch(s["from"]) < until_t]
+    return not before or len(before) < len(stays) or read_to - epoch(before[-1]["to"]) > SAMPLE_GAP_SECS
+
+
 def scan(conn, from_t: float, until_t: float) -> list[dict]:
-    """Stretches starting in [from_t, until_t), read past until_t for as long as one is still open."""
+    """Stays starting in [from_t, until_t), read past until_t for as long as one is still open."""
     radius, min_mins = general.LOC_STAY_RADIUS_M, general.LOC_STAY_MIN_MINS
     last = conn.execute("SELECT MAX(timestamp) FROM location_overland_cleaned").fetchone()[0]
     if last is None:
@@ -62,7 +92,9 @@ def scan(conn, from_t: float, until_t: float) -> list[dict]:
                     done = next(i for i, p in enumerate(part) if p is found[-1]["points"][-1]) + 1
                 carry = part[_open_from(part, done, radius):]
         if final or (chunk_end >= until_t and (not carry or carry[0]["t"] >= until_t)):
-            return [s for s in out if epoch(s["from"]) < until_t]
+            stays = join(out)
+            if final or _settled_by(stays, until_t, carry[0]["t"] if carry else chunk_end):
+                return [s for s in stays if epoch(s["from"]) < until_t]
         chunk = chunk_end
 
 
