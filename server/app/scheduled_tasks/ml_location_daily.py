@@ -15,12 +15,12 @@ from prefect.logging import get_run_logger
 
 from config.editable import get_value
 from database.connection import get_conn
-from database.review import ml_journey_mode, ml_phase_change
+from database.review import ml_journey_mode, ml_phase_change, ml_surprise_day
 from ml.core import runner
 from ml.features import journeys, phase
 from ml.features.build import rebuild
 from notifications import notify_on_completion, log_on_success, record_flow_result
-from scheduled_tasks.daily_summary.location import sync_travel_phase
+from scheduled_tasks.daily_summary.location import sync_anomaly_score, sync_travel_phase
 
 REBUILD_DAYS = 7
 JOURNEY_DAYS = 3
@@ -53,6 +53,21 @@ def mark_phases() -> dict:
 
 
 @task
+def surprising_days() -> dict:
+    """What follows from the routine model's day scores: the daily summary once live, and the review cards."""
+    if get_value("LOC_ROUTINE_MODE", "shadow") == "off":
+        return {"mode": "off"}
+    conn = get_conn()
+    try:
+        out = {"summary_days": sync_anomaly_score(conn)}
+        conn.commit()
+        out["cards"] = ml_surprise_day.raise_cards(conn)
+        return out
+    finally:
+        conn.close()
+
+
+@task
 def build_journeys(since: str | None = None) -> dict:
     """Journeys (the first run covers every day), then their review cards."""
     since = since or (datetime.now(timezone.utc) - timedelta(days=JOURNEY_DAYS)).date().isoformat()
@@ -73,8 +88,10 @@ def ml_location_daily_flow(since: str | None = None):
     phases = mark_phases()
     logger.info("Trip phases: %s", phases)
     models = runner.run_daily()
+    surprise = surprising_days()
+    logger.info("Surprising days: %s", surprise)
     found = build_journeys(since)      # last: nothing above reads journeys, so a failure here holds nothing up
     logger.info("Journeys: %s", found)
-    result = {"features": features, "phases": phases, "models": models, "journeys": found}
+    result = {"features": features, "phases": phases, "models": models, "surprise": surprise, "journeys": found}
     record_flow_result(result)
     return result
