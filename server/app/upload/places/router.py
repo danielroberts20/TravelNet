@@ -16,6 +16,7 @@ from database.location.sub_places.table import (
     DEFAULT_RADIUS_M,
 )
 from database.location.known_places.merge import merge_places, MergeError
+from database.location.sub_places.stops import place_stops
 from database.location.visit_sub_places.table import (
     table as visit_sub_places_table,
     VisitSubPlaceRecord,
@@ -437,6 +438,13 @@ def list_place_visits(place_id: int):
         "timezone": dict(kp).get("timezone"),
         "visits": [{**_visit_row_to_dict(r), "sub_place_unknown": r["id"] in unknown} for r in rows],
     }
+
+@router.get("/{place_id}/stops", dependencies=[Depends(require_upload_token)])
+def list_place_stops(place_id: int):
+    with get_conn(read_only=True) as conn:
+        if not conn.execute("SELECT 1 FROM known_places WHERE id = ? AND deleted_at IS NULL", (place_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Place not found")
+        return {"stops": place_stops(conn, place_id)}
 
 # ---------------------------------------------------------------------------
 # Delete / restore (soft)
