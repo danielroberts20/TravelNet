@@ -24,6 +24,10 @@ SEGMENT_ADDED = (
 )
 
 
+CLUSTER_ADDED = (("known_place_id", "INTEGER"), ("n_stays", "INTEGER"), ("n_days", "INTEGER"),
+                 ("radius_m", "REAL"), ("run_id", "INTEGER"))
+
+
 @dataclass
 class MlRecord:
     """Placeholder record type — ML insert pipeline is TBD post-departure."""
@@ -47,12 +51,20 @@ class MlTable(BaseTable[MlRecord]):
                 );
             """)
 
+            # Added for the place clusters (ml/location/place_clusters/).
+            have = {r[1] for r in conn.execute("PRAGMA table_info(ml_location_clusters)").fetchall()}
+            for name, decl in CLUSTER_ADDED:
+                if name not in have:
+                    conn.execute(f"ALTER TABLE ml_location_clusters ADD COLUMN {name} {decl}")
+
+            # Members were once GPS points. Nothing ever wrote them, so the old table is replaced.
+            if "overland_id" in {r[1] for r in conn.execute("PRAGMA table_info(ml_location_cluster_members)")}:
+                conn.execute("DROP TABLE ml_location_cluster_members")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS ml_location_cluster_members (
-                    overland_id INTEGER NOT NULL REFERENCES location_overland(id) ON DELETE CASCADE,
-                    cluster_id  INTEGER NOT NULL REFERENCES ml_location_clusters(id),
-                    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-                    PRIMARY KEY (overland_id, cluster_id)
+                    cluster_id    INTEGER NOT NULL REFERENCES ml_location_clusters(id),
+                    stay_start_ts TEXT NOT NULL PRIMARY KEY,
+                    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
                 );
             """)
 

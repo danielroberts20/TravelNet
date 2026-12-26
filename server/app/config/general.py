@@ -203,6 +203,8 @@ LOC_NOVELTY_MODE = editable("LOC_NOVELTY_MODE", "Movement novelty model: off, sh
 LOC_ROUTINE_MODE = editable("LOC_ROUTINE_MODE", "Routine and surprise model: off, shadow (predicts, scores and raises review cards, but the daily summary stays empty) or live (fills the daily summary's anomaly score)", group="Location models")("shadow")
 LOC_SURPRISE_TOP_SHARE = editable("LOC_SURPRISE_TOP_SHARE", "Share of the most surprising days that raise a review card (0.05 is the top 5%)", group="Location models")(0.05)
 LOC_SURPRISE_CARDS_PER_WEEK = editable("LOC_SURPRISE_CARDS_PER_WEEK", "Most unusual-day review cards raised in a week (0 raises none)", group="Location models")(2)
+LOC_PLACE_CLUSTERS_MODE = editable("LOC_PLACE_CLUSTERS_MODE", "Place clusters model: off, shadow (groups stops and raises review cards, but nothing else reads the groups) or live", group="Location models")("shadow")
+LOC_CLUSTER_CARDS_PER_WEEK = editable("LOC_CLUSTER_CARDS_PER_WEEK", "Most place cluster review cards raised in a week (0 raises none)", group="Location models")(3)
 LOC_PHASE_MODE = editable("LOC_PHASE_MODE", "Trip phase rule: off, shadow (marks days and raises review cards, but the daily summary stays empty) or live (fills the daily summary's travel phase)", group="Location models")("shadow")
 LOC_PHASE_CARDS_PER_WEEK = editable("LOC_PHASE_CARDS_PER_WEEK", "Most trip phase review cards raised in a week", group="Location models")(3)
 LOC_JOURNEY_CARDS_PER_WEEK = editable("LOC_JOURNEY_CARDS_PER_WEEK", "Most journey review cards raised in a week (0 raises none). The first run raises one larger batch from the last 30 days", group="Location models")(5)
