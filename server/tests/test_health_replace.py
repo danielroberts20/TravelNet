@@ -136,15 +136,6 @@ def test_sleep_removed_by_review_stays_removed(db):
     assert nights(conn) == [("01:00", "03:00", "Core")]
 
 
-def test_another_set_of_tables_can_be_filled(db):
-    conn, refreshed = db
-    conn.execute("CREATE TABLE health_quantity_v2 AS SELECT * FROM health_quantity")
-    upload("step_count", [hour(10, 100)], tables=R.HealthTables(quantity="health_quantity_v2"))
-    assert stored(conn) == []
-    assert conn.execute("SELECT value FROM health_quantity_v2").fetchall() == [(100.0,)]
-    refreshed.assert_not_called()
-
-
 def test_days_to_refresh_includes_the_nights_either_side(tmp_path):
     conn = sqlite3.connect(":memory:")
     conn.execute("CREATE TABLE daily_summary (date TEXT, utc_start TEXT, utc_end TEXT)")

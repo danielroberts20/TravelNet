@@ -11,7 +11,7 @@ import pandas as pd  # type: ignore
 from config.general import DATA_DIR, INTERVAL_MINUTES
 from upload.health.constants import METRIC_AGGREGATION, SNAKE_TO_DISPLAY
 from database.connection import get_conn
-from database.health.replace import (LIVE, Changes, HealthTables, is_hourly, iso, replace_points, replace_sleep,
+from database.health.replace import (Changes, is_hourly, iso, replace_points, replace_sleep,
                                      replaced_spans)
 from scheduled_tasks import refresh_health
 
@@ -83,7 +83,7 @@ def _quantity_rows(display_name: str, units: str, data: list[dict], value_of) ->
     return rows, replaced_spans(list(buckets), is_hourly(data), INTERVAL_MINUTES * 60)
 
 
-def handle_standard_metric(display_name: str, units: str, data: list[dict], tables: HealthTables = LIVE) -> Changes:
+def handle_standard_metric(display_name: str, units: str, data: list[dict]) -> Changes:
     """Handle metrics with a simple `qty` field per data point.
 
     Buckets data points into INTERVAL_MINUTES windows and aggregates
@@ -92,10 +92,10 @@ def handle_standard_metric(display_name: str, units: str, data: list[dict], tabl
     agg_type = _get_agg_type(display_name, display_name)
     rows, spans = _quantity_rows(display_name, units, data, lambda values: _aggregate(values, agg_type))
     with closing(get_conn()) as conn:
-        return Changes(quantity=replace_points(conn, tables.quantity, ("value", "unit"), rows, spans, display_name))
+        return Changes(quantity=replace_points(conn, "health_quantity", ("value", "unit"), rows, spans, display_name))
 
 
-def handle_heart_rate(display_name: str, data: list[dict], tables: HealthTables = LIVE) -> Changes:
+def handle_heart_rate(display_name: str, data: list[dict]) -> Changes:
     """Handle Heart Rate metric which has Min/Avg/Max fields per data point."""
     # bucket_ts -> {"Min": [...], "Avg": [...], "Max": [...]}
     buckets: dict[int, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
@@ -125,10 +125,10 @@ def handle_heart_rate(display_name: str, data: list[dict], tables: HealthTables 
 
     spans = replaced_spans(kept, is_hourly(data), INTERVAL_MINUTES * 60)
     with closing(get_conn()) as conn:
-        return Changes(quantity=replace_points(conn, tables.heart_rate, ("min_bpm", "avg_bpm", "max_bpm"), rows, spans))
+        return Changes(quantity=replace_points(conn, "health_heart_rate", ("min_bpm", "avg_bpm", "max_bpm"), rows, spans))
 
 
-def handle_sleep_analysis(display_name: str, data: list[dict], tables: HealthTables = LIVE) -> Changes:
+def handle_sleep_analysis(display_name: str, data: list[dict]) -> Changes:
     """Handle unaggregated Sleep Analysis segments.
 
     Each data point has startDate/endDate and a sleep stage value.
@@ -150,18 +150,17 @@ def handle_sleep_analysis(display_name: str, data: list[dict], tables: HealthTab
             segments.append((iso(start_unix), iso(end_unix), stage, duration_hr, source))
 
     with closing(get_conn()) as conn:
-        return Changes(sleep=replace_sleep(conn, tables.sleep, segments))
+        return Changes(sleep=replace_sleep(conn, "health_sleep", segments))
 
 
-def handle_special_qty(display_name: str, units: str, data: list[dict], extra_field: str,
-                       tables: HealthTables = LIVE) -> Changes:
+def handle_special_qty(display_name: str, units: str, data: list[dict], extra_field: str) -> Changes:
     """Handle metrics that have a qty value plus one categorical extra field.
 
     Used for: Handwashing (value). One row per bucket; the last event in it wins.
     """
     rows, spans = _quantity_rows(display_name, units, data, lambda values: values[-1])
     with closing(get_conn()) as conn:
-        return Changes(quantity=replace_points(conn, tables.quantity, ("value", "unit"), rows, spans, display_name))
+        return Changes(quantity=replace_points(conn, "health_quantity", ("value", "unit"), rows, spans, display_name))
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +180,7 @@ SNAKE_ALIASES: dict[str, str] = {
 }
 
 
-def _dispatch(snake_name: str, units: str, data: list[dict], tables: HealthTables = LIVE) -> Changes:
+def _dispatch(snake_name: str, units: str, data: list[dict]) -> Changes:
     """Route a single metric to its dedicated handler."""
     snake_name = SNAKE_ALIASES.get(snake_name, snake_name)
     display_name = SNAKE_TO_DISPLAY.get(snake_name)
@@ -190,23 +189,23 @@ def _dispatch(snake_name: str, units: str, data: list[dict], tables: HealthTable
         return Changes()
 
     if snake_name == "heart_rate":
-        return handle_heart_rate(display_name, data, tables)
+        return handle_heart_rate(display_name, data)
     if snake_name == "sleep_analysis":
-        return handle_sleep_analysis(display_name, data, tables)
+        return handle_sleep_analysis(display_name, data)
     if snake_name == "handwashing":
-        return handle_special_qty(display_name, units, data, "value", tables)
-    return handle_standard_metric(display_name, units, data, tables)
+        return handle_special_qty(display_name, units, data, "value")
+    return handle_standard_metric(display_name, units, data)
 
 
 # ---------------------------------------------------------------------------
 # Entry points
 # ---------------------------------------------------------------------------
 
-def handle_health_upload(data: dict[str, Any], tables: HealthTables = LIVE) -> None:
-    """Process a full Health Auto Export payload into ``tables``.
+def handle_health_upload(data: dict[str, Any]) -> None:
+    """Process a full Health Auto Export payload.
 
-    A newer upload replaces what is stored for the same metric and time span (database/health/replace.py). For the
-    live tables, the daily summary of every day that changed is then recalculated.
+    A newer upload replaces what is stored for the same metric and time span (database/health/replace.py). The daily
+    summary of every day that changed is then recalculated.
     """
     logger.info("Processing health data in the background...")
 
@@ -236,7 +235,7 @@ def handle_health_upload(data: dict[str, Any], tables: HealthTables = LIVE) -> N
 
         logger.info("Processing metric '%s' (%d points)...", snake_name, len(points))
         try:
-            changed = _dispatch(snake_name, units, points, tables)
+            changed = _dispatch(snake_name, units, points)
             changes.quantity |= changed.quantity
             changes.sleep |= changed.sleep
             processed += 1
@@ -248,7 +247,7 @@ def handle_health_upload(data: dict[str, Any], tables: HealthTables = LIVE) -> N
         f"Finished processing health data: {processed} metrics processed, {skipped} skipped."
     )
 
-    if tables == LIVE and changes:
+    if changes:
         refresh_health.refresh(changes.quantity, changes.sleep)
 
 

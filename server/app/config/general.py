@@ -36,7 +36,6 @@ READINESS_MIN_FREE_MB = 500
 UPLOADS_BACKUP_DIR = DATA_BACKUP_DIR / "uploads"
 FX_BACKUP_DIR = UPLOADS_BACKUP_DIR / "fx"
 HEALTH_BACKUP_DIR = UPLOADS_BACKUP_DIR / "health"
-HEALTH_REBUILD_BACKUP_DIR = UPLOADS_BACKUP_DIR / "health_rebuild"    # temporary; not pruned
 WORKOUT_BACKUP_DIR = HEALTH_BACKUP_DIR / "workouts"
 MOOD_BACKUP_DIR = HEALTH_BACKUP_DIR / "mood"
 LOCATION_BACKUP_DIR = UPLOADS_BACKUP_DIR / "location"
@@ -148,7 +147,6 @@ PUBLIC_ALLOWED_PREFIXES: list[str] = ["/public/"]
 API_ALLOWED_PATHS: list[str] = [
     "/upload/shortcut", "/upload/location/shortcut", "/upload/location/overland", "/upload/location/discard",
     "/upload/health/data", "/upload/health/mood", "/upload/health/workout",
-    "/upload/health/rebuild",    # temporary: manual monthly exports into the rebuild tables
     "/upload/transaction/cash", "/upload/transaction/commbank", "/upload/transaction/revolut", "/upload/transaction/wise",
     "/upload/journal/quick", "/upload/journal/export",
     "/upload/photos", "/upload/photos/file", "/upload/photos/cursor",
