@@ -6,7 +6,7 @@ The location ``ml_phase_change`` kind: the trip phase rule (ml/features/phase.py
 One card per settled stretch; moving and transit days are not asked about. The owner can confirm it, give it a name, or
 say it was not a change, which turns those days back into ``moving``. Each answer is a row in ``ml_labels``, applied by
 rerunning the rule; Undo supersedes it. A card stays one card however the stretch's dates move: it is matched to a
-stretch by overlapping dates, not by its ref_key (the start date when first raised).
+stretch by overlapping dates at the same base, not by its ref_key (the start date when first raised).
 """
 
 import hashlib
@@ -37,10 +37,6 @@ def _settled(conn) -> list[dict]:
     return out
 
 
-def _overlaps(a: dict, b: dict) -> bool:
-    return a["first"] <= b["last"] and b["first"] <= a["last"]
-
-
 def _day(value: str) -> str:
     return date.fromisoformat(value).strftime("%-d %b %Y")
 
@@ -63,10 +59,10 @@ def raise_cards(conn, now: datetime | None = None) -> int:
     items = [dict(r) for r in conn.execute(
         "SELECT id, status, payload, created_at FROM review_queue WHERE domain = ? AND kind = ?", (DOMAIN, KIND))]
     room = int(get_value("LOC_PHASE_CARDS_PER_WEEK", 3)) - sum(i["created_at"] >= since for i in items)
-    raised, touched = 0, []
+    raised, touched, same = 0, [], phase.matcher(phase.day_rows(conn))
     for stretch in reversed(_settled(conn)):
         payload = {k: stretch[k] for k in ("first", "last", "country_code", "base_place_id")}
-        known = [i for i in items if _overlaps(json.loads(i["payload"]), payload)]
+        known = [i for i in items if same(json.loads(i["payload"]), payload)]
         if known:
             for item in (i for i in known if i["status"] == "open"):
                 queue.refresh(item["id"], _title(conn, stretch), payload, conn)
@@ -83,7 +79,8 @@ def raise_cards(conn, now: datetime | None = None) -> int:
 
 
 def _current(conn, item: dict) -> dict | None:
-    found = [s for s in _settled(conn) if _overlaps(item["payload"], s)]
+    same = phase.matcher(phase.day_rows(conn))
+    found = [s for s in _settled(conn) if same(item["payload"], s)]
     return max(found, key=lambda s: s["nights"], default=None)
 
 
