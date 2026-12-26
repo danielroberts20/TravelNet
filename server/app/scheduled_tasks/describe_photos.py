@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import io
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from prefect import flow, get_run_logger
@@ -128,6 +129,17 @@ def describe_batch(conn, pc, *, model: str, prompt_version: str, limit: int, bur
     return {**counts, "ok_ids": ok_ids}
 
 
+@contextmanager
+def _failure_in_mlflow(conn, pc, run_id: int, version: str, settings: dict, log):
+    """Record the run in MLflow when the block raises, while the connection is still open. The text stays here."""
+    try:
+        yield
+    except Exception:
+        store.set_mlflow_run(conn, run_id, pc_runs.record(pc, "photo_descriptions", version, settings,
+                                                          {"error": True}, log))
+        raise
+
+
 def describe(conn, redescribe: bool, limit: int, log) -> tuple[dict, list[int]]:
     """The photo work inside an open pc_session(): check the GPU, describe a batch, record the run here and in MLflow.
     Returns the counts and the ids to push to Trevor."""
@@ -135,7 +147,7 @@ def describe(conn, redescribe: bool, limit: int, log) -> tuple[dict, list[int]]:
     settings = {"model": model, "limit": limit, "redescribe": redescribe}
     run_id = store.start_run(conn, version, settings)
     try:
-        with OllamaOverSSH() as pc:
+        with OllamaOverSSH() as pc, _failure_in_mlflow(conn, pc, run_id, version, settings, log):
             share = check_gpu(pc, model, float(cfg.PHOTO_DESC_MIN_GPU_SHARE), log)
             result = describe_batch(conn, pc, model=model, prompt_version=version, limit=limit,
                                     burst_seconds=float(cfg.PHOTO_DESC_BURST_SECONDS),
@@ -186,6 +198,7 @@ def describe_photos_flow(redescribe: bool = False, limit: int | None = None) -> 
                     try:
                         session.extend(ml_location_train.lease_hours(len(models)))
                         result["training"] = ml_location_train.train(conn, models, log)
+                        ml_location_train.raise_failures(result["training"]["models"])
                     except Exception as e:
                         log.error("Training failed: %s", e)
                         error = error or e

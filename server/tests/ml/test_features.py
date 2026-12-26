@@ -126,6 +126,22 @@ def test_stops_read_a_day_at_a_time_match_one_scan_of_everything(db):
     assert [(s["from"], s["to"]) for s in chunked] == [(s["from"], s["to"]) for s in whole]
 
 
+def test_a_rebuilt_day_keeps_its_phase_until_the_rule_runs(db):
+    fixes(db, at(1), at(3, 23, 56), HOME, every=30)
+    build(db, to_day=2)
+    db.execute("UPDATE ml_day_facts SET phase = 'settled' WHERE date = '2030-01-01'")
+    build(db, to_day=2)
+    assert [day(db, 1)["phase"], day(db, 2)["phase"]] == ["settled", None]
+
+
+def test_a_backfill_also_recounts_movement_novelty():
+    from scheduled_tasks import ml_location_daily as flow
+    with patch.object(flow, "get_conn"), patch.object(flow, "rebuild", side_effect=lambda conn, since: {"days": 1}), \
+         patch.object(flow, "recount_from", return_value=4) as recount:
+        assert flow.rebuild_features.fn() == {"days": 1} and not recount.called
+        assert flow.rebuild_features.fn("2030-01-01") == {"days": 1, "novelty_days": 4}
+
+
 def test_later_data_does_not_change_earlier_days(db):
     fixes(db, at(1), at(3, 23, 56), HOME, every=30)
     build(db, to_day=2)

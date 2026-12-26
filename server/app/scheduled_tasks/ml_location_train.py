@@ -41,6 +41,12 @@ def train(conn, names: list[str], log) -> dict:
     return {"models": outcomes, "mlflow_runs_copied": copied}
 
 
+def raise_failures(outcomes: dict) -> None:
+    """Fail the flow, once the rest of its work is done, when a model could not be trained."""
+    if failed := runner.failures(outcomes):
+        raise PcError(f"Training failed for {', '.join(failed)}. See ml_model_status.last_error.")
+
+
 def record_miss(conn, error: Exception, log) -> dict:
     """The PC could not be reached: write it down, and push once it has happened three times in a row."""
     misses = store.record_session(conn, "failed", {"missed": str(error)})
@@ -94,4 +100,5 @@ def ml_location_train_flow(models: list[str] | None = None, check_only: bool = F
                 result = record_miss(conn, exc, log)
     log.info("Location training: %s", result)
     record_flow_result(result)
+    raise_failures(result.get("models") or {})
     return result

@@ -161,6 +161,16 @@ def test_not_a_change_turns_the_days_to_moving_and_is_not_asked_again(db):
     assert phases(db) == ["settled"] * 13
 
 
+def test_not_a_change_leaves_the_next_place_alone(db):
+    put(db, [A] * 12 + [B])                        # the night at B is still inside the open stretch at A
+    run(db)
+    service.perform(db, items(db)[0]["id"], "not_a_change")
+    put(db, [B] * 8, start=13)
+    assert run(db) == 1
+    assert phases(db) == ["moving"] * 12 + ["settled"] * 9
+    assert [i["status"] for i in items(db)] == ["resolved", "open"]
+
+
 def test_the_weekly_cap(db):
     put(db, [A] * 10 + [B] * 10)
     with patch.object(cards, "get_value", return_value=1):

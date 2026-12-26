@@ -7,7 +7,8 @@ Conventions every model follows:
 
   frames      what build() returns: name -> DataFrame. Every frame has a `date` column (local day, YYYY-MM-DD) so it
               can be split by time; a frame named `static_*` is reference data and is never split. One named `today` holds
-              the day to predict, which is not training data.
+              the day to predict, which is not training data. One named `window` holds the days a model that trains
+              nothing rewrites: a prediction it no longer makes for them is removed.
   rows        what predict() and simple() return: a list of dicts. A row with `ts_key` (a string starting with its
               date) is recorded in ml_predictions, with optional `key` and `value`. All rows are passed to store().
   actuals     actuals(conn, pending) gets the recorded predictions that have no outcome yet (id, ts_key, key, value,

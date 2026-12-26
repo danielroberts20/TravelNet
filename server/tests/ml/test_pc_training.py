@@ -39,6 +39,12 @@ def db(tmp_path):
     conn.close()
 
 
+@pytest.fixture(autouse=True)
+def lock(tmp_path):
+    with patch.object(pc_job, "LOCK_FILE", tmp_path / "ml" / "pc_session.lock"):
+        yield
+
+
 @pytest.fixture
 def pc(tmp_path):
     return FakePc(tmp_path / "pc")
@@ -232,7 +238,37 @@ def test_a_pc_that_never_answers(db):
     with _power(up=False, wakes=False) as p, pytest.raises(PcUnavailable):
         with _session(db):
             pytest.fail("the body must not run")
-    assert not p.shut.called
+    assert not p.shut.called                                # someone may be at it: only the guard may turn it off
+    row = power.latest(db)
+    assert row["shutdown_requested_at"] and row["shutdown_source"] == "training"
+
+
+def test_a_slow_pc_stays_on_for_someone_elses_lease(db):
+    power.set_lease(db, 10, "gaming", NOW, 168)
+    with _power(up=False, wakes=False), pytest.raises(PcUnavailable), _session(db):
+        pytest.fail("the body must not run")
+    assert power.latest(db)["shutdown_requested_at"] is None
+
+
+def test_two_sessions_do_not_overlap(db):
+    with _power() as p, _session(db):
+        with pytest.raises(PcUnavailable, match="Another job"), _session(db, lock_wait_hours=0):
+            pytest.fail("the body must not run")
+        assert power.latest(db)["lease_reason"] == "ours"
+    with _power(), _session(db, lock_wait_hours=0):         # free again
+        pass
+
+
+def test_a_second_session_waits_for_the_first(tmp_path):
+    waits = []
+    first = pc_job._one_at_a_time(LOG, 1)
+    first.__enter__()
+
+    def sleep(seconds):
+        waits.append(seconds)
+        first.__exit__(None, None, None)
+    with pc_job._one_at_a_time(LOG, 1, sleep):
+        assert waits == [30]
 
 
 # ---- the flows -----------------------------------------------------------------------------------------------
@@ -278,6 +314,37 @@ def test_one_half_failing_does_not_stop_the_other(db):
         with pytest.raises(PcError, match="no image"):
             f.run()
         assert f.push.call_args.args == ([7],)
+
+
+def test_a_model_that_fails_to_train_fails_the_flow(db):
+    from scheduled_tasks import ml_location_train as lt
+    outcomes = {"loc_x": "failed", "loc_y": "promoted"}
+    with _flow(db, photos=[1], models=["loc_x", "loc_y"]) as f:
+        f.train.return_value = {"models": outcomes}
+        with pytest.raises(PcError, match="Training failed for loc_x"):
+            f.run()
+        assert f.push.called                                # the photos were still sent
+    session = MagicMock()
+    session.return_value.__exit__.return_value = False
+    with patch.object(lt, "get_run_logger", return_value=LOG), patch.object(lt, "get_conn", return_value=db), \
+         patch.object(lt.runner, "due", return_value=list(outcomes)), patch.object(lt, "pc_session", session), \
+         patch.object(lt, "train", return_value={"models": outcomes}), patch.object(lt, "record_flow_result") as recorded:
+        with pytest.raises(PcError, match="loc_x"):
+            lt.ml_location_train_flow.fn()
+    assert recorded.called
+
+
+def test_a_failed_photo_run_is_recorded_in_mlflow():
+    from scheduled_tasks import describe_photos as dp
+    pc = MagicMock()
+    pc.return_value.__exit__.return_value = False
+    with patch.object(dp, "OllamaOverSSH", pc), patch.object(dp, "store") as kept, \
+         patch.object(dp, "check_gpu", side_effect=PcError("private words")), \
+         patch.object(dp.pc_runs, "record", return_value="r1") as record:
+        with pytest.raises(PcError):
+            dp.describe(None, False, 5, LOG)
+    assert record.call_args.args[4] == {"error": True} and "private" not in str(record.call_args)
+    assert kept.set_mlflow_run.call_args.args[2] == "r1" and kept.finish_run.call_args.args[2] == "failed"
 
 
 def test_an_unreachable_pc_alerts_after_three_misses(db):

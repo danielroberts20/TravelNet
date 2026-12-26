@@ -68,6 +68,9 @@ def rebuild(conn, from_date: str | None = None, to_date: str | None = None, *, n
         hours = hour_facts.rows(days, day, spans, base)
         record = day_facts.row(conn, days, day, fixes=fixes, stops=stops, visits=visits, spans=spans, hours=hours,
                                base=base, carried=carried, previous_row=previous)
+        # The phase rule runs over every day after a rebuild. Until then a rebuilt day keeps the phase it had.
+        stored = conn.execute("SELECT phase FROM ml_day_facts WHERE date = ?", (day,)).fetchone()
+        record["phase"] = stored[0] if stored else None
         conn.execute("DELETE FROM ml_hour_facts WHERE local_date = ?", (day,))
         for hour in hours:
             _insert(conn, "ml_hour_facts", hour)
