@@ -6,7 +6,8 @@ from typing import Any
 from database.health.mood.table import table as mood_table
 from upload.health.workouts import handle_workout_upload
 from auth import require_health_token
-from config.general import HEALTH_BACKUP_DIR, WORKOUT_BACKUP_DIR, MOOD_BACKUP_DIR
+from config.general import HEALTH_BACKUP_DIR, HEALTH_REBUILD_BACKUP_DIR, WORKOUT_BACKUP_DIR, MOOD_BACKUP_DIR
+from database.health import rebuild as health_rebuild
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends
 from upload.health.processing import handle_health_upload
 
@@ -57,6 +58,27 @@ async def upload_health(
     background_tasks.add_task(handle_health_upload, health_data)
     background_tasks.add_task(_ask_about_short_nights)      # runs after the insert above
     logger.info(f"Successfully received health upload with {metric_count} metrics.")
+    return {"status": "success", "metrics_received": metric_count}
+
+
+@router.post("/rebuild", dependencies=[Depends(require_health_token)])
+async def upload_health_rebuild(
+    data: dict[str, Any],
+    background_tasks: BackgroundTasks,
+):
+    """TEMPORARY: manual month-by-month exports into a second set of health tables (database/health/rebuild.py).
+
+    Same payload as /data. The live tables, daily summaries and review queue are not touched.
+    """
+    _append_backup(HEALTH_REBUILD_BACKUP_DIR, data)
+
+    health_data = data.get("data", {})
+    metric_count = len(health_data.get("metrics", []))
+    if metric_count == 0:
+        raise HTTPException(status_code=422, detail="Empty payload")
+
+    background_tasks.add_task(health_rebuild.load, health_data)
+    logger.info(f"Received a health rebuild upload with {metric_count} metrics.")
     return {"status": "success", "metrics_received": metric_count}
 
 
