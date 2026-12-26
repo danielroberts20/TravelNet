@@ -17,6 +17,8 @@ The review overhaul adds (docs: Review, how it works):
     GET  /{id}                                         the item with its explanation, suggestion, offered actions, history
     POST /{id}/action  body {"action", "params", "note"}  accept_api, accept_statement, edit, dismiss, snooze, ask_later
     POST /actions/{action_id}/undo                     reverse the newest live action on an item
+    GET  /recent?domain=&limit=                        the newest answers on one hub, each with whether it can be undone
+    POST /category-answers/{id}/undo                   reverse one category spot check answer
     POST /explain/backfill                             explain open items that have no explanation yet
 
 Phase 3 adds groups and bulk apply (accept_api, accept_statement, dismiss, snooze, ask_later; never edit):
@@ -42,7 +44,7 @@ import logging
 
 from auth import require_upload_token
 from database.connection import backup_db, get_conn
-from database.review import bulk, category_scan, health_scan, location_scan, place_refresh, rules, service, sub_place_scan
+from database.review import bulk, category_scan, health_scan, history, location_scan, place_refresh, rules, service, sub_place_scan
 from database.review.registry import Conflict
 from database.review.queue import DOMAINS, STATUS_DISMISSED, STATUS_RESOLVED, table as queue
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query  # type: ignore
@@ -175,6 +177,21 @@ def _offer(item_id: int):
     except Exception:
         logger.exception("could not build a rule offer for review item %s", item_id)
         return None
+
+
+@router.get("/recent", dependencies=[Depends(require_upload_token)])
+def recent_actions(domain: str = Query(...), limit: int = Query(20, ge=1, le=5000)):
+    """The newest answers on one hub (finance includes the category spot check), each with whether it can be undone."""
+    if domain not in DOMAINS:
+        raise HTTPException(status_code=400, detail=f"domain must be one of {', '.join(DOMAINS)}")
+    return _run(history.recent, domain, limit)
+
+
+@router.post("/category-answers/{answer_id}/undo", dependencies=[Depends(require_upload_token)])
+def undo_category_answer(answer_id: int):
+    out = _run(history.undo_category_answer, answer_id)
+    logger.info("Category spot check answer %s undone", answer_id)
+    return out
 
 
 @router.get("/rules", dependencies=[Depends(require_upload_token)])
