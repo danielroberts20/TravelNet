@@ -67,8 +67,8 @@ class EventPull:
 def metric_window(event: Event, metric: str, now: datetime, pad_h: float) -> tuple[datetime, datetime]:
     """The window to ask the phone for.
 
-    Raw metrics: the metric's own gap window, padded generously. Rows that already exist are
-    ignored on insert, so padding only costs bandwidth and protects the gap's edges.
+    Raw metrics: the metric's own gap window, padded generously. Pulled rows replace stored
+    ones, so padding only costs bandwidth and protects the gap's edges.
 
     Summarised metrics (hourly buckets anchored to the query start): padding would produce
     buckets that straddle rows already stored, double-counting the overlap. Instead the query

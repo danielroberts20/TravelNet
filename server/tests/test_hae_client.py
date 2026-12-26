@@ -238,7 +238,7 @@ def test_query_style_matches_rest_automations():
     for m in ("Active Energy", "Apple Stand Time", "Resting Energy", "Step Count", "Walking + Running Distance"):
         s = query_style(m)
         assert s.aggregate is True and s.interval == "hours" and s.chunk_hours >= 24
-    for m in ("heart_rate", "sleep", "Heart Rate Variability", "Apple Stand Hour", "Physical Effort"):
+    for m in ("heart_rate", "sleep", "Heart Rate Variability", "Physical Effort"):
         s = query_style(m)
         assert s.aggregate is False and s.chunk_hours <= 6
 

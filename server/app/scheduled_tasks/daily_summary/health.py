@@ -93,7 +93,7 @@ def _health_quantity(conn, ctx: dict) -> dict:
 
     def s(name):    return m[name]["total"] if name in m else None
     def a(name):    return m[name]["avg"]   if name in m else None
-    def i(v):       return int(v) if v is not None else None
+    def i(v):       return round(v) if v is not None else None
     def r2(v):      return round(v, 2) if v is not None else None
     def kj_kcal(v): return round(v / 4.184, 2) if v is not None else None
 

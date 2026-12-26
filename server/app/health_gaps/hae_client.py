@@ -34,10 +34,11 @@ PROTOCOL_VERSION = "2025-03-26"
 DEFAULT_TIMEOUT_S = 30.0
 DEFAULT_CHUNK_HOURS = 6.0
 
-# The REST automations summarise these (hourly) and send everything else raw. A recovery
-# pull must ask for each metric the same way, or recovered rows won't match live ones.
+# The REST automations summarise these (hourly). A recovery pull must ask for each metric the same way: a pull
+# replaces the rows it covers, and raw readings of these do not add up to what Health shows.
 SUMMARISED_METRICS = frozenset({
-    "Active Energy", "Apple Stand Time", "Resting Energy", "Step Count", "Walking + Running Distance",
+    "Active Energy", "Apple Exercise Time", "Apple Stand Hour", "Apple Stand Time", "Flights Climbed",
+    "Resting Energy", "Step Count", "Time in Daylight", "Walking + Running Distance",
 })
 SUMMARY_INTERVAL = "hours"
 SUMMARISED_CHUNK_HOURS = 48.0   # hourly points are few, so far larger windows are fine
