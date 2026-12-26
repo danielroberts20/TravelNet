@@ -5,10 +5,9 @@ Schema and helpers for the flights table.
  
 Populated via:
   - POST /upload/flight  (manual entry from Dashboard or Shortcut)
-  - detect_flights.py    (auto-detected from large location gaps, source='detected')
+  - the Review queue     (a plane-speed move in the location track that the owner confirmed, source='detected')
  
-Detected rows have source='detected' and should be confirmed/edited via the
-Dashboard before being treated as authoritative.
+Nothing detected is written here until the owner answers its card (database/review/detected_flight.py).
 """
  
 import math
@@ -60,7 +59,7 @@ class FlightsTable(BaseTable[FlightRecord]):
                     flight_number       TEXT, -- flight number, e.g. "BA117"
                     seat_class          TEXT, -- 'economy', 'premium_economy', 'business', or NULL if unknown
                     notes               TEXT, -- optional free-form notes about the flight
-                    source              TEXT NOT NULL DEFAULT 'manual', -- 'manual' for user-entered, 'detected' for auto-detected from location gaps
+                    source              TEXT NOT NULL DEFAULT 'manual', -- 'manual' for user-entered, 'detected' for found in the location track and confirmed
                     created_at          TEXT NOT NULL
                         DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
                     UNIQUE(origin_iata, destination_iata, departed_at)
