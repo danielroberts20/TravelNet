@@ -5,6 +5,7 @@ Reads and writes for movement novelty. The only writer of ml_cell_days.
 
 The squares come from cleaned GPS (never the smoothed track), without the fixes taken during a flight. Each run
 recounts the last REBUILD_DAYS days, or from where the table ends; an empty table is rebuilt from the first fix.
+recount_from() makes the next run start earlier, for a backfill.
 """
 from __future__ import annotations
 
@@ -54,6 +55,20 @@ def window_days(conn, days: Days, as_of) -> list[str]:
         out.append(day)
         day = shift(day, 1)
     return out
+
+
+def recount_from(conn, since: str) -> int:
+    """Forget the squares from this local day on, so the next run counts them again. Days whose GPS has been pruned
+    are kept, as is the first day that still has any: part of it may be gone. Returns the days forgotten."""
+    first, _ = _gps_range(conn)
+    if first is None:
+        return 0
+    first_date = Days(conn).date_of(epoch(first))
+    pruned = conn.execute("SELECT 1 FROM ml_cell_days WHERE date < ? LIMIT 1", (first_date,)).fetchone()
+    since = max(since, shift(first_date, 1) if pruned else first_date)
+    days = conn.execute("SELECT COUNT(DISTINCT date) FROM ml_cell_days WHERE date >= ?", (since,)).fetchone()[0]
+    conn.execute("DELETE FROM ml_cell_days WHERE date >= ?", (since,))
+    return days
 
 
 def day_cells(conn, days: Days, day: str, flights) -> list[tuple]:

@@ -116,6 +116,31 @@ def labels(conn) -> list[dict]:
     return out
 
 
+def day_rows(conn) -> list[dict]:
+    """The day facts the rule reads, every day in date order."""
+    cur = conn.execute("SELECT date, base_place_id, base_lat, base_lon, was_in_transit, country_code, phase "
+                       "FROM ml_day_facts ORDER BY date")
+    names = [c[0] for c in cur.description]
+    return [dict(zip(names, r)) for r in cur.fetchall()]
+
+
+def matcher(rows: list[dict]):
+    """same(a, b): whether two date ranges (dicts with ``first`` and ``last``) are the same stretch, because they
+    overlap and were spent mostly at the same spot. Overlap alone is not enough: a stretch answered while it was open
+    can include a night at the next place."""
+    spots = _spots(rows)
+
+    def spot(r):
+        return _mode(s for s, row in zip(spots, rows) if r["first"] <= row["date"] <= r["last"])
+
+    def same(a, b) -> bool:
+        if a["first"] > b["last"] or b["first"] > a["last"]:
+            return False
+        one, other = spot(a), spot(b)
+        return one is None or other is None or one == other
+    return same
+
+
 def _mode(values) -> object:
     counts = Counter(v for v in values if v is not None)
     return counts.most_common(1)[0][0] if counts else None
@@ -123,15 +148,12 @@ def _mode(values) -> object:
 
 def write(conn) -> dict:
     """Recompute every day's phase and the rule's segments. The caller commits."""
-    cur = conn.execute("SELECT date, base_place_id, base_lat, base_lon, was_in_transit, country_code, phase "
-                       "FROM ml_day_facts ORDER BY date")
-    names = [c[0] for c in cur.description]
-    rows = [dict(zip(names, r)) for r in cur.fetchall()]
-    answers = labels(conn)
+    rows = day_rows(conn)
+    answers, same = labels(conn), matcher(rows)
 
     def about(stretch, value=None):
-        first, last = rows[stretch["first"]]["date"], rows[stretch["last"]]["date"]
-        return [a for a in answers if a["first"] <= last and a["last"] >= first and (value is None or a["value"] == value)]
+        dates = {"first": rows[stretch["first"]]["date"], "last": rows[stretch["last"]]["date"]}
+        return [a for a in answers if (value is None or a["value"] == value) and same(a, dates)]
 
     found = [s for s in stretches(rows) if not about(s, "not_a_change")]
     phases = day_phases(rows, found)

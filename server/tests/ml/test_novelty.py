@@ -142,6 +142,42 @@ def test_rebuilding_a_window_equals_a_full_rebuild(db):
     assert len(split[0]) == 60
 
 
+def test_a_day_left_without_squares_loses_its_score(db):
+    fix(db, 1, HERE)
+    fix(db, 2, AWAY)
+    fix(db, 3, HERE)
+    run(db, 4)
+    db.execute("DELETE FROM location_overland WHERE latitude = ?", (AWAY[0],))
+    db.commit()
+    run(db, 4)
+    for source in ("model", "simple"):
+        assert list(scores(db, source=source)) == [date(1), date(3)]
+    assert list(scores(db, "routine")) == [date(1), date(3)]
+
+
+def test_a_backfill_reaches_days_the_daily_run_no_longer_recounts(db):
+    for day in range(1, 31):
+        fix(db, day, HERE)
+    run(db, 31)
+    fix(db, 5, AWAY, hour=13)                              # a late upload
+    run(db, 31)
+    assert scores(db)[date(5)] == 0.0
+    assert data.recount_from(db, date(5)) == 26
+    run(db, 31)
+    assert scores(db)[date(5)] == 0.5 and len(scores(db)) == 30
+
+
+def test_a_backfill_keeps_the_days_whose_gps_is_gone(db):
+    for day in range(1, 11):
+        fix(db, day, HERE)
+    run(db, 11)
+    db.execute("DELETE FROM location_overland WHERE timestamp < ?", (f"{date(4)}T00:00:00Z",))
+    db.commit()
+    assert data.recount_from(db, date(1)) == 6             # days 5 to 10
+    run(db, 11)
+    assert len(stored(db)) == 10 and len(scores(db)) == 10
+
+
 def test_nothing_to_count_without_gps(db):
     assert runner.run_daily(conn=db, as_of=at(3), models=[SPEC])["loc_novelty"] == "waiting"
 

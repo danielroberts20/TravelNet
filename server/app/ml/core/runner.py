@@ -102,9 +102,10 @@ def _daily(conn, spec: ModelSpec, as_of: datetime) -> str:
     serving = store.serving_run(conn, spec) if spec.trains else None
     simple_rows = spec.simple(frames)                       # first: it must not depend on the model working
     run_id, model_rows, error = _model_rows(conn, spec, frames, serving)
-    store.record_predictions(conn, spec, run_id, simple_rows, SIMPLE_SOURCE)
+    window = [str(d) for d in frames["window"]["date"]] if "window" in frames else ()
+    store.record_predictions(conn, spec, run_id, simple_rows, SIMPLE_SOURCE, window)
     if model_rows is not None:
-        store.record_predictions(conn, spec, run_id, model_rows, MODEL_SOURCE)
+        store.record_predictions(conn, spec, run_id, model_rows, MODEL_SOURCE, window)
     store.fill_actuals(conn, spec)
 
     use_simple, model_score, simple_score = evaluate.fallback(
