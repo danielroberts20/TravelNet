@@ -4,13 +4,14 @@ compute/pc_job.py
 Work on the GPU PC: a session that turns it on and off, a shell on it, and one-off jobs in a container.
 
   pc_session()  wake the PC if it is off, hold a lease, and at the end shut it down only if this session woke it and
-                nobody else holds a lease
+                nobody else holds a lease. One at a time: a second one waits for the first
   PcShell       commands and files over the WSL SSH route (compute/ssh.py). Never the Windows route: its key is locked
                 to a shutdown command
   run_job()     send a job folder, run it in a container with no network, bring its out/ folder back, delete the rest
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import io
 import logging
@@ -33,6 +34,8 @@ JOBS_DIR = "$HOME/services/ml/jobs"
 JOB_MEMORY = "8g"
 BUILD_TIMEOUT_S = 1200
 MAX_OUT_BYTES = 200_000_000
+LOCK_FILE = cfg.DATA_DIR / "ml" / "pc_session.lock"
+LOCK_WAIT_HOURS = 3
 
 
 class PcError(RuntimeError):
@@ -40,7 +43,7 @@ class PcError(RuntimeError):
 
 
 class PcUnavailable(PcError):
-    """The PC could not be reached, so nothing was started."""
+    """The PC could not be reached, or another job kept it, so nothing was started."""
 
 
 def _now() -> datetime:
@@ -82,7 +85,31 @@ def _wake(conn, source: str, wait_minutes: float, log) -> None:
         raise PcUnavailable(f"The wake request failed ({type(exc).__name__})") from exc
     log.info("Woke the PC; waiting for SSH")
     if not wait_for_ssh(wait_minutes):
+        # It may still come up. Ask for a shutdown, unless someone else's lease wants it on. Only the power guard may
+        # act on this, never a direct shutdown: the PC may be on, with someone at it, and only its SSH down.
+        if not _live_lease(conn, _now()):
+            power.request_shutdown(conn, _now(), source)
         raise PcUnavailable("The PC did not answer over SSH after the wake")
+
+
+@contextmanager
+def _one_at_a_time(log, wait_hours: float, sleep=time.sleep):
+    """Hold the lock for a PC session. The system frees it when the process ends, however it ends."""
+    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    deadline, waiting = time.monotonic() + wait_hours * 3600, False
+    with open(LOCK_FILE, "w") as f:
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise PcUnavailable(f"Another job was still using the PC after {wait_hours:g} hours") from None
+                if not waiting:
+                    log.info("Another job is using the PC; waiting for it to finish")
+                waiting = True
+                sleep(30)
+        yield
 
 
 def finish_power(conn, woke: bool, log, *, reason: str, source: str, previous: dict | None = None) -> dict:
@@ -120,9 +147,17 @@ class PcSession:
 
 
 @contextmanager
-def pc_session(conn, reason: str, *, source: str, hours: float, wait_minutes: float, log=logger):
-    """Raises PcUnavailable, before the body runs, when the PC cannot be reached. `source` names the wake and the
-    shutdown in the pushes (compute/events.py)."""
+def pc_session(conn, reason: str, *, source: str, hours: float, wait_minutes: float, log=logger,
+               lock_wait_hours: float = LOCK_WAIT_HOURS):
+    """Raises PcUnavailable, before the body runs, when the PC cannot be reached or another job keeps it. `source` names
+    the wake and the shutdown in the pushes (compute/events.py)."""
+    with _one_at_a_time(log, lock_wait_hours):
+        with _session(conn, reason, source, hours, wait_minutes, log) as session:
+            yield session
+
+
+@contextmanager
+def _session(conn, reason: str, source: str, hours: float, wait_minutes: float, log):
     woke = not pc_is_up()
     if woke:
         _wake(conn, source, wait_minutes, log)
