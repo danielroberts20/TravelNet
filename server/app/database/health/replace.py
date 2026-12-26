@@ -13,7 +13,6 @@ Time spans:
   - sleep: each unbroken run of incoming segments. A stored segment is removed only if it lies inside a run.
     Segments removed through the sleep overlap review are not stored again.
 
-Every function takes the table name, so the same ingest can fill a second set of tables (see ``HealthTables``).
 Each call is one transaction.
 """
 
@@ -27,17 +26,6 @@ from datetime import datetime, timedelta, timezone
 
 HOUR = 3600
 SLEEP_JOIN_SECONDS = 60     # stages from one night follow on from each other; a longer break ends the run
-
-
-@dataclass(frozen=True)
-class HealthTables:
-    """Which tables an upload is written to. Table names come from code only, never from a request."""
-    quantity: str = "health_quantity"
-    heart_rate: str = "health_heart_rate"
-    sleep: str = "health_sleep"
-
-
-LIVE = HealthTables()
 
 
 @dataclass

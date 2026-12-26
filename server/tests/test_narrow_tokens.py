@@ -150,8 +150,7 @@ PHONE_ROUTES = {
     ("POST", "/upload/photos"), ("POST", "/upload/photos/file"), ("GET", "/upload/photos/cursor"),
     ("POST", "/metadata/display/message"), ("POST", "/metadata/deployment_tz"),
 }
-HEALTH_ROUTES = {("POST", "/upload/health/data"), ("POST", "/upload/health/mood"), ("POST", "/upload/health/workout"),
-                 ("POST", "/upload/health/rebuild")}
+HEALTH_ROUTES = {("POST", "/upload/health/data"), ("POST", "/upload/health/mood"), ("POST", "/upload/health/workout")}
 WATCHDOG_ROUTES = {("GET", "/metadata/watchdog"), ("GET", "/metadata/readiness"), ("GET", "/metadata/system-status")}
 TREVOR_ROUTES = {("POST", "/upload/journal/import"), ("GET", "/metadata/trevor-insights")}
 WAKE_ROUTES = {("POST", "/compute/wake"), ("POST", "/compute/shutdown")}
