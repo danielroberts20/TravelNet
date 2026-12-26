@@ -1,11 +1,11 @@
 {
   "status": "travelling",
-  "days_travelling": 197,
+  "days_travelling": 198,
   "period": {
     "state": "current",
     "start_date": "2026-06-11",
     "end_date": null,
-    "days_in": 197,
+    "days_in": 198,
     "days_until": null
   },
   "countries_visited": 2,
@@ -17,9 +17,9 @@
     "emoji": "🇦🇺",
     "stopover": false
   },
-  "gps_points": 707252,
-  "health_records": 123330,
+  "gps_points": 710813,
+  "health_records": 136826,
   "transactions": 1328,
-  "last_synced": "2026-12-25T19:30:06Z",
-  "generated_at": "2026-12-25T20:00:23Z"
+  "last_synced": "2026-12-26T19:31:33Z",
+  "generated_at": "2026-12-26T20:00:14Z"
 }
