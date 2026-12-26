@@ -18,6 +18,7 @@ Recording a review also writes the owner's choice onto the transaction (confiden
 revisits rows with a confidence of 0.5 or less, so a reviewed row is never overwritten by a later run.
 """
 
+import json
 import random
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -67,6 +68,19 @@ _INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_feedback_reviewed ON category_feedback(reviewed_at)",
 ]
 
+# One row per spot check answer, with what it replaced, so it can be undone (database/review/history.py).
+_ANSWERS_DDL = """
+    CREATE TABLE IF NOT EXISTS category_answers (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        tx_id       TEXT NOT NULL,
+        source      TEXT NOT NULL,
+        currency    TEXT NOT NULL,
+        ledger      TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        undone_at   TEXT
+    )
+"""
+
 
 def normalise_merchant(value: str | None) -> str:
     """Lower-case and collapse whitespace so 'Uber   *Trip' and 'uber *trip' are the same merchant."""
@@ -109,6 +123,7 @@ class CategoryFeedbackTable(BaseTable[FeedbackRecord]):
     def init(self) -> None:
         with get_conn() as conn:
             conn.execute(_DDL)
+            conn.execute(_ANSWERS_DDL)
             for idx in _INDEXES:
                 conn.execute(idx)
 
@@ -148,8 +163,7 @@ class CategoryFeedbackTable(BaseTable[FeedbackRecord]):
             if tx is None:
                 return None
             prior = conn.execute(
-                "SELECT original_category, original_sub_category, original_confidence FROM category_feedback "
-                "WHERE id = ? AND source = ? AND currency = ?",
+                "SELECT * FROM category_feedback WHERE id = ? AND source = ? AND currency = ?",
                 (tx_id, source, currency),
             ).fetchone()
             if prior is not None:
@@ -177,6 +191,16 @@ class CategoryFeedbackTable(BaseTable[FeedbackRecord]):
                 "UPDATE transactions SET category = ?, sub_category = ?, confidence = 1.0 "
                 "WHERE id = ? AND source = ? AND currency = ?",
                 (category, sub_category, tx_id, source, currency),
+            )
+            ledger = {
+                "table": "transactions", "key": [tx_id, source, currency],
+                "before": {"category": tx["category"], "sub_category": tx["sub_category"], "confidence": tx["confidence"]},
+                "set": {"category": category, "sub_category": sub_category},
+                "feedback_before": dict(prior) if prior else None, "feedback_at": reviewed_at,
+            }
+            conn.execute(
+                "INSERT INTO category_answers (tx_id, source, currency, ledger, created_at) VALUES (?, ?, ?, ?, ?)",
+                (tx_id, source, currency, json.dumps(ledger), reviewed_at),
             )
             return {
                 "id": tx_id, "source": source, "currency": currency,
