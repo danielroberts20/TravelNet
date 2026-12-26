@@ -8,6 +8,7 @@ Tier 2: displacement spike detection (requires prev/next context — skips
         the most recent N points where the trailing window is incomplete)
 Tier 3: two-way Kalman gate (database/location/noise/kalman.py) over the recent window; also rebuilds the
         smoothed track. TIER3_MODE: off / shadow (counts only) / live (writes flags)
+Cleaning (shadow): the cleaned track beside the raw GPS (ml/location/gps_clean/). Changes no flag
 
 Run via Prefect
 """
@@ -145,13 +146,27 @@ def flag_tier3_noise() -> dict:
     return res
 
 
+@task(cache_policy=NO_CACHE)
+def clean_track() -> dict:
+    """Write the cleaned track of the last days, in shadow. Never raises into the flow: nothing reads the track yet."""
+    logger = get_run_logger()
+    try:
+        from ml.location.gps_clean.data import run_recent
+        res = run_recent()
+    except Exception as e:  # noqa: BLE001
+        logger.error("GPS cleaning failed: %s", e)
+        return {"mode": "error", "error": str(e)}
+    logger.info("GPS cleaning: %s", res)
+    return res
+
+
 @flow(name="Identify Location Noise", on_failure=[notify_on_completion], on_crashed=[notify_on_completion], on_completion=[log_on_success])
 def flag_location_noise_flow():
     with get_conn() as conn:
         t1 = flag_tier1_noise(conn)
         t2 = flag_tier2_noise(conn)
     t3 = flag_tier3_noise()
-    result = {"tier1": t1, "tier2": t2, "tier3": t3}
+    result = {"tier1": t1, "tier2": t2, "tier3": t3, "clean": clean_track()}
     try:  # review items are a convenience: they must never fail the noise run
         from database.review.location_scan import scan
         result["review"] = scan()

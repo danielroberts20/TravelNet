@@ -54,6 +54,7 @@ from database.location.visit_sub_places.table import table as visit_sub_places_t
 from database.location.visit_sub_place_status.table import table as visit_sub_place_status_table
 from database.location.noise.table import table as noise_table
 from database.location.track.table import table as track_table
+from database.location.clean.table import table as clean_track_table
 from database.weather.table import table as weather_table
 from database.weather.fetch_log import weather_fetch_log
 from database.logging.digest.table import table as log_digest_table
@@ -129,6 +130,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     compute_power_table,
     noise_table,
     track_table,
+    clean_track_table,      # location_track_clean, location_clean_days (GPS cleaning, shadow)
     transition_timezone_table,
     transition_country_table,
     watchdog_table,
