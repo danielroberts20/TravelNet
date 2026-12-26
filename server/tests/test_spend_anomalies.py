@@ -124,7 +124,7 @@ def test_an_item_whose_payment_is_reversed_is_closed(db):
 
 def evidence_tables(c):
     c.executescript("""
-        CREATE TABLE spend_notes (noted_at TEXT, merchant TEXT, description TEXT);
+        CREATE TABLE spend_notes (noted_at TEXT, merchant TEXT, description TEXT, token_id TEXT, deleted_at TEXT);
         CREATE TABLE place_visits_cleaned (known_place_id INTEGER, arrived_at TEXT, departed_at TEXT, duration_mins INTEGER);
         CREATE TABLE known_places (id INTEGER, label TEXT);
         CREATE TABLE photos_visible (local_date TEXT, taken_at TEXT, description TEXT, description_occasion TEXT, comment TEXT);
@@ -203,8 +203,8 @@ def test_a_spend_note_says_where_it_was_typed(db):
     card(db)
     db.execute("INSERT INTO known_places VALUES (1, 'Copper Kettle')")
     visit(db, 1, 45)
-    db.execute("INSERT INTO spend_notes VALUES (?, 'Gilded Heron', 'dinner')", (f"{day(45)}T19:05:00Z",))
-    db.execute("INSERT INTO spend_notes VALUES (?, 'Gilded Heron', 'later')", (f"{day(45)}T23:00:00Z",))
+    db.execute("INSERT INTO spend_notes (noted_at, merchant, description) VALUES (?, 'Gilded Heron', 'dinner')", (f"{day(45)}T19:05:00Z",))
+    db.execute("INSERT INTO spend_notes (noted_at, merchant, description) VALUES (?, 'Gilded Heron', 'later')", (f"{day(45)}T23:00:00Z",))
     facts = facts_of(db)
     assert facts["N1"].endswith("typed while at Copper Kettle") and "typed while at" not in facts["N2"]
 

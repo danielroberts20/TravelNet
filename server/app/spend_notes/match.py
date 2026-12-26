@@ -64,7 +64,7 @@ def _cur(conn):
 
 def _taken_sql() -> str:
     # by id alone: the legs of one Wise card spend share an id, and a purchase takes one note
-    return "NOT EXISTS (SELECT 1 FROM spend_notes n WHERE n.status = 'matched' AND n.matched_tx_id = t.id)"
+    return "NOT EXISTS (SELECT 1 FROM spend_notes n WHERE n.status = 'matched' AND n.deleted_at IS NULL AND n.matched_tx_id = t.id)"
 
 
 def _spends(conn, bank: str, lo: datetime, hi: datetime, table: str = "transactions") -> list:
@@ -143,6 +143,27 @@ def _tables(conn) -> list[str]:
     return [t for t in ("transactions", "transactions_staging") if t in have]
 
 
+def promote_staged(conn, now: datetime) -> int:
+    """Move pairings from the shadow bank-feed table to the listed transaction, once `transactions` has it: the same id, or
+    one clear match on bank, amount and time. Only `transactions` rows are shown beside notes."""
+    if "transactions" not in _tables(conn):
+        return 0
+    hours, moved = float(cfg.SPEND_NOTE_MATCH_HOURS), 0
+    notes = _cur(conn).execute("SELECT * FROM spend_notes WHERE status = 'matched' AND matched_table = 'transactions_staging' "
+                               "AND deleted_at IS NULL ORDER BY noted_at").fetchall()
+    for note in notes:
+        if conn.execute("SELECT 1 FROM transactions WHERE id = ?", (note["matched_tx_id"],)).fetchone():
+            conn.execute("UPDATE spend_notes SET matched_table = 'transactions' WHERE id = ?", (note["id"],))
+            moved += 1
+        elif note["parse_status"] == "parsed" and note["bank"] in BANKS:
+            groups = _candidates(conn, note, hours)
+            picked = _pick(groups, _utc(note["noted_at"])) if groups else None
+            if picked is not None:
+                _set_matched(conn, note["id"], _primary(picked, note), note["match_method"], _iso(now), "transactions")
+                moved += 1
+    return moved
+
+
 def match_pending(conn, now: Optional[datetime] = None) -> dict:
     """Try every pending note. Returns counts. The caller commits."""
     now = now or datetime.now(timezone.utc)
@@ -150,7 +171,9 @@ def match_pending(conn, now: Optional[datetime] = None) -> dict:
     hours = float(cfg.SPEND_NOTE_MATCH_HOURS)
     expire = now - timedelta(days=float(cfg.SPEND_NOTE_EXPIRE_DAYS))
     tables = _tables(conn)
-    notes = _cur(conn).execute("SELECT * FROM spend_notes WHERE status = 'pending' AND parse_status IN ('parsed','unparsed') "
+    if moved := promote_staged(conn, now):
+        logger.info("spend-notes: %d pairing(s) moved to the listed transaction", moved)
+    notes = _cur(conn).execute("SELECT * FROM spend_notes WHERE status = 'pending' AND deleted_at IS NULL AND parse_status IN ('parsed','unparsed') "
                                "ORDER BY noted_at").fetchall()
     for note in notes:
         if note["bank"] not in BANKS:
