@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import json
 import logging
-from typing import Any
+from typing import Any, Literal
 from database.location.geocoding import get_place_id
 from database.connection import get_conn
 from config.editable import get_editable, get_value, coerce_value
@@ -22,7 +22,7 @@ from config.general import (
 )
 from config.settings import settings
 from notifications import send_notification
-from pydantic import BaseModel  # type: ignore
+from pydantic import BaseModel, Field  # type: ignore
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -110,6 +110,23 @@ def get_openai_budget():
     """Estimated remaining OpenAI credit (see openai_budget.py). Private route; {"configured": false} when unset."""
     from openai_budget import get_budget
     return get_budget()
+
+
+class CreditUpdate(BaseModel):
+    mode: Literal["set", "topup"]
+    amount: float = Field(ge=0, le=10000, allow_inf_nan=False)
+
+
+@router.post("/openai-budget", dependencies=[Depends(require_upload_token)])
+def post_openai_budget(update: CreditUpdate):
+    """Enter the balance shown on the OpenAI billing page, or add a top-up to it. Returns the fresh estimate."""
+    from openai_budget import BudgetError, save_balance
+    if update.mode == "topup" and update.amount <= 0:
+        raise HTTPException(status_code=400, detail="A top-up must be more than zero")
+    try:
+        return save_balance(update.mode, round(update.amount, 2))
+    except BudgetError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get("/status")
