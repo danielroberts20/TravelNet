@@ -111,9 +111,9 @@ def test_promotion(db, tmp_path):
     assert _train(db, tmp_path, _fixed(3.0, 2.0)) == "not promoted"      # loses to the simple method
     assert _daily(db) == "simple"
     assert _train(db, tmp_path, _fixed(1.0, 2.0)) == "promoted"
-    assert _train(db, tmp_path, _fixed(1.5, 2.0)) == "not promoted"      # beats simple, worse than serving
-    assert _train(db, tmp_path, _fixed(1.0, 2.0)) == "promoted"          # no worse than serving
-    assert [r[0] for r in db.execute("SELECT serving FROM ml_runs ORDER BY id")] == [0, 0, 0, 1]
+    assert _train(db, tmp_path, _fixed(1.5, 1.8)) == "promoted"          # harder days: still beats simple on them
+    assert _train(db, tmp_path, _fixed(1.5, 1.2)) == "not promoted"      # the serving one stays
+    assert [r[0] for r in db.execute("SELECT serving FROM ml_runs ORDER BY id")] == [0, 0, 1, 0]
     assert _daily(db, replace(_fixed(1.0, 2.0), version=2)) == "simple"   # an old artefact never serves a new version
 
 
@@ -128,7 +128,11 @@ def test_fallback_needs_14_worse_days(db, tmp_path):
 
     spec = replace(_fixed(1.0, 2.0), predict=bad)
     _train(db, tmp_path, spec)
+    assert _daily(db, spec) == "model"                     # every date predicted was trained on, so none is scored
+    db.execute("UPDATE ml_runs SET train_end = '2030-01-10'")
     assert _daily(db, spec) == "simple"
+    assert _daily(db, replace(spec, version=2)) == "simple" and _status(db)["model_score"] is None   # not version 1's
+    _daily(db, spec)
     status = _status(db)
     assert status["serving_run_id"] is None and status["reason"] == runner.FALLBACK_REASON
 
@@ -159,6 +163,36 @@ def test_one_failing_model_does_not_stop_the_others(db):
     assert runner.run_daily(conn=db, as_of=AS_OF, models=[broken, DUMMY]) == {"loc_broken": "failed",
                                                                             "loc_dummy": "simple"}
     assert "broken on purpose" in _status(db, "loc_broken")["last_error"]
+
+
+@pytest.mark.parametrize("trains", [True, False])
+def test_the_simple_method_serves_when_the_model_fails(db, tmp_path, trains):
+    def boom(artefact, frames):
+        raise ValueError("bad file")
+
+    kept = []
+    spec = replace(_fixed(1.0, 2.0), trains=trains, predict=boom, store=lambda conn, run_id, rows: kept.append((run_id, rows)))
+    _train(db, tmp_path, spec)
+    outcome = _daily(db, spec)
+    assert outcome == runner.MODEL_FAILED and runner.failures({"loc_dummy": outcome, "x": "model"}) == ["loc_dummy"]
+    status = _status(db)
+    assert status["last_error"] == "ValueError: bad file" and status["reason"] == runner.ERROR_REASON
+    assert status["serving_run_id"] is None and status["last_run_at"]
+    assert kept[0][0] is None and kept[0][1]
+    assert {r[0] for r in db.execute("SELECT source FROM ml_predictions")} == {"simple"}
+    if not trains:
+        assert db.execute("SELECT status FROM ml_runs").fetchone()[0] == "failed"
+
+
+def test_a_missing_model_file_leaves_the_simple_method_serving(db, tmp_path):
+    _train(db, tmp_path, _fixed(1.0, 2.0))
+    db.execute("UPDATE ml_runs SET artefact_path = '/nowhere/mean.txt'")
+    assert _daily(db) == runner.MODEL_FAILED
+
+
+def test_the_day_to_predict_is_not_training_data():
+    frames = {"days": pd.DataFrame({"date": ["2030-01-01", "2030-01-02"]}), "today": pd.DataFrame({"date": ["2030-01-03"]})}
+    assert runner._frame_facts(frames)["train_end"] == "2030-01-02"
 
 
 def test_switched_off_and_waiting(db):

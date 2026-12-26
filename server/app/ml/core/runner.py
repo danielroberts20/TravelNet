@@ -27,6 +27,9 @@ from ml.core.spec import MODEL_SOURCE, OFF, SHADOW, SIMPLE_SOURCE, ModelSpec
 logger = logging.getLogger(__name__)
 ARTEFACT_ROOT = DATA_DIR / "ml" / "models"
 FALLBACK_REASON = f"The simple method is serving: the model was worse over the last {evaluate.FALLBACK_DAYS} days."
+ERROR_REASON = "The simple method is serving: the model failed to predict."
+FAILED = "failed"                                          # nothing was served
+MODEL_FAILED = "simple, the model failed"
 
 
 def _sha256(path: Path) -> str:
@@ -44,7 +47,7 @@ def _data_hash(frames: dict) -> str:
 
 def _frame_facts(frames: dict) -> dict:
     """The training window and feature version recorded with a run."""
-    dated = [f for n, f in frames.items() if not n.startswith("static_") and len(f)]
+    dated = [f for n, f in frames.items() if n != "today" and not n.startswith("static_") and len(f)]
     versions = [int(f["feature_version"].max()) for f in dated if "feature_version" in f]
     return {"train_start": min((str(f["date"].min()) for f in dated), default=None),
             "train_end": max((str(f["date"].max()) for f in dated), default=None),
@@ -64,6 +67,31 @@ def _gate(conn, spec: ModelSpec):
     return gate
 
 
+def _model_rows(conn, spec: ModelSpec, frames: dict, serving):
+    """(run id, the model's rows, error). A model that fails gives no rows and its error, so the simple method serves."""
+    run_id = None
+    try:
+        if not spec.trains:
+            run_id = store.start_run(conn, spec, **_frame_facts(frames))
+            return run_id, spec.predict(None, frames), None
+        if serving is None:
+            return None, None, None
+        artefact = Path(serving["artefact_path"]) if serving["artefact_path"] else None
+        if artefact is not None and _sha256(artefact) != serving["artefact_sha256"]:
+            raise RuntimeError(f"Artefact of run {serving['id']} does not match its checksum")
+        return serving["id"], spec.predict(artefact, frames), None
+    except Exception as exc:
+        logger.exception("Location model %s could not predict; the simple method serves", spec.name)
+        error = _error(exc)
+        if run_id is not None:
+            store.fail_run(conn, run_id, error)
+        return None, None, error
+
+
+def _error(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}"[:500]
+
+
 def _daily(conn, spec: ModelSpec, as_of: datetime) -> str:
     gate = _gate(conn, spec)
     if gate is None:
@@ -72,34 +100,26 @@ def _daily(conn, spec: ModelSpec, as_of: datetime) -> str:
         return "waiting"
     frames = spec.build(conn, as_of)
     serving = store.serving_run(conn, spec) if spec.trains else None
-    run_id, model_rows = None, None
-    if not spec.trains:
-        run_id = store.start_run(conn, spec, **_frame_facts(frames))
-        model_rows = spec.predict(None, frames)
-    elif serving is not None:
-        artefact = Path(serving["artefact_path"]) if serving["artefact_path"] else None
-        if artefact is not None and _sha256(artefact) != serving["artefact_sha256"]:
-            raise RuntimeError(f"Artefact of run {serving['id']} does not match its checksum")
-        run_id, model_rows = serving["id"], spec.predict(artefact, frames)
-    simple_rows = spec.simple(frames)
+    simple_rows = spec.simple(frames)                       # first: it must not depend on the model working
+    run_id, model_rows, error = _model_rows(conn, spec, frames, serving)
     store.record_predictions(conn, spec, run_id, simple_rows, SIMPLE_SOURCE)
     if model_rows is not None:
         store.record_predictions(conn, spec, run_id, model_rows, MODEL_SOURCE)
     store.fill_actuals(conn, spec)
 
     use_simple, model_score, simple_score = evaluate.fallback(
-        store.scored_pairs(conn, spec.name), spec.score, spec.metric, spec.higher_is_better)
+        store.scored_pairs(conn, spec.name, spec.version), spec.score, spec.metric, spec.higher_is_better)
     if model_score is None and serving is not None:        # nothing scored live yet: show the training scores
         scores = json.loads(serving["scores_json"])
         model_score, simple_score = scores["model"].get(spec.metric), scores["simple"].get(spec.metric)
     by_model = model_rows is not None and not use_simple
     spec.store(conn, run_id if by_model else None, model_rows if by_model else simple_rows)
-    if not spec.trains:
+    if not spec.trains and error is None:
         store.finish_run(conn, run_id)
-    reason = FALLBACK_REASON if use_simple and model_rows is not None else gate.reason
+    reason = ERROR_REASON if error else FALLBACK_REASON if use_simple and model_rows is not None else gate.reason
     store.set_status(conn, spec.name, reason=reason, model_score=model_score, simple_score=simple_score,
-                     serving_run_id=run_id if by_model else None, last_run_at=store.now_iso(), last_error=None)
-    return "model" if by_model else "simple"
+                     serving_run_id=run_id if by_model else None, last_run_at=store.now_iso(), last_error=error)
+    return MODEL_FAILED if error else "model" if by_model else "simple"
 
 
 def _train_here(spec: ModelSpec, frames: dict, out_dir: Path, data_hash: str):
@@ -124,10 +144,7 @@ def _train(conn, spec: ModelSpec, as_of: datetime, root: Path, trainer) -> str:
         out_dir.mkdir(parents=True, exist_ok=True)
         result = trainer(spec, frames, out_dir, facts["data_hash"])
         artefact = out_dir / result.artefact if result.artefact else None
-        serving = store.serving_run(conn, spec)
-        promote, why = evaluate.should_promote(
-            spec.metric, spec.higher_is_better, result.scores, result.simple_scores,
-            json.loads(serving["scores_json"])["model"] if serving else None)
+        promote, why = evaluate.should_promote(spec.metric, spec.higher_is_better, result.scores, result.simple_scores)
         store.finish_run(
             conn, run_id, days_used=result.days_used, features_used=result.features_used,
             params_json=json.dumps(result.params, sort_keys=True),
@@ -168,17 +185,22 @@ def _each(names, conn, models, step) -> dict:
                 conn.rollback()
                 logger.exception("Location model %s failed", spec.name)
                 store.set_status(conn, spec.name, last_run_at=store.now_iso(),
-                                 last_error=f"{type(exc).__name__}: {exc}"[:500])
+                                 last_error=_error(exc))
                 conn.commit()
-                outcomes[spec.name] = "failed"
+                outcomes[spec.name] = FAILED
     finally:
         if own:
             conn.close()
     return outcomes
 
 
+def failures(outcomes: dict) -> list[str]:
+    """The models in run_daily()'s or run_train()'s outcomes that raised, the simple method serving or not."""
+    return sorted(name for name, outcome in outcomes.items() if outcome in (FAILED, MODEL_FAILED))
+
+
 def run_daily(names=None, *, conn=None, as_of: datetime | None = None, models=None) -> dict:
-    """Predict with each model. Returns {name: 'model' | 'simple' | 'waiting' | 'off' | 'failed'}."""
+    """Predict with each model. Returns {name: 'model' | 'simple' | MODEL_FAILED | 'waiting' | 'off' | 'failed'}."""
     as_of = as_of or datetime.now(timezone.utc)
     return _each(names, conn, models, lambda c, s: _daily(c, s, as_of))
 
