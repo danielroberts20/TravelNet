@@ -35,6 +35,7 @@ def compute_location_data(conn, ctx: dict) -> dict:
     data.update(_settling_day(conn, ctx))
     data.update(_novelty(conn, ctx))
     data.update(_travel_phase(conn, ctx))
+    data.update(_anomaly(conn, ctx))
     return data
 
 
@@ -54,6 +55,28 @@ def sync_travel_phase(conn) -> int:
         UPDATE daily_summary SET travel_phase = (SELECT phase FROM ml_day_facts f WHERE f.date = daily_summary.date)
         WHERE EXISTS (SELECT 1 FROM ml_day_facts f WHERE f.date = daily_summary.date
                       AND f.phase IS NOT daily_summary.travel_phase)
+    """).rowcount
+
+
+def _anomaly(conn, ctx: dict) -> dict:
+    """How surprising the day was against recent days of its phase (0 to 1), once the routine model is live."""
+    if get_value("LOC_ROUTINE_MODE", "shadow") != "live":
+        return {"anomaly_score": None}
+    row = conn.execute("""
+        SELECT surprise FROM ml_predictions WHERE model = 'loc_routine' AND key = 'day' AND ts_key = ?
+    """, (ctx["date"],)).fetchone()
+    return {"anomaly_score": row["surprise"] if row else None}
+
+
+def sync_anomaly_score(conn) -> int:
+    """Fill older days once the routine model is live: a day is scored when its data is complete, which can be late."""
+    if get_value("LOC_ROUTINE_MODE", "shadow") != "live":
+        return 0
+    found = """(SELECT surprise FROM ml_predictions p
+                WHERE p.model = 'loc_routine' AND p.key = 'day' AND p.ts_key = daily_summary.date)"""
+    return conn.execute(f"""
+        UPDATE daily_summary SET anomaly_score = {found}
+        WHERE {found} IS NOT NULL AND {found} IS NOT anomaly_score
     """).rowcount
 
 
@@ -264,7 +287,7 @@ LOCATION_DOMAIN = Domain(
         "dominant_known_place_id", "location_points", "overland_points",
         "overland_coverage_pct", "distinct_places", "new_places_visited",
         "was_in_transit",
-        "movement_entropy", "settling_day", "novelty_score", "travel_phase",
+        "movement_entropy", "settling_day", "novelty_score", "travel_phase", "anomaly_score",
     }),
     completeness_flag="location_complete",
     compute_fn=compute_location_data,
