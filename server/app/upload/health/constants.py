@@ -26,7 +26,7 @@ METRIC_AGGREGATION = {
     "Heart Rate Variability": {"Heart Rate Variability (ms)": "mean"},
     "Heart Rate": {"Min (count/min)": "min", "Avg (count/min)": "mean", "Max (count/min)": "max"},
     "Mindful Minutes": {"Mindful Minutes (min)": "sum"},
-    "Physical Effort": {"Physical Effort (kcal/hr·kg)": "sum"},
+    "Physical Effort": {"Physical Effort (kcal/hr·kg)": "mean"},
     "Resting Energy": {"Resting Energy (kJ)": "sum"},
     "Resting Heart Rate": {"Resting Heart Rate (count/min)": "mean"},
     "Sleep Analysis": {"Sleep Analysis (min)": "sum"},

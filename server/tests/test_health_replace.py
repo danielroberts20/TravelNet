@@ -154,3 +154,8 @@ def test_days_to_refresh_includes_the_nights_either_side(tmp_path):
     assert refresh_health.days_to_refresh(conn, {"2026-01-01T10:00:00Z"}, set()) == ["2026-01-01"]
     assert refresh_health.days_to_refresh(conn, set(), {"2026-01-03T23:00:00Z"}) == [
         "2026-01-02", "2026-01-03", "2026-01-04"]
+
+
+def test_physical_effort_is_averaged_not_added_up(db):
+    upload("physical_effort", [hour(9, 4.0), hour(9, 2.0, minute=1)])
+    assert stored(db[0], "Physical Effort")[0][1] == 3.0
