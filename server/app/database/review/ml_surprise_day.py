@@ -77,7 +77,7 @@ def _actions() -> list[dict]:
 
 
 def _evidence(conn, day: str) -> list[list]:
-    use_simple = evaluate.fallback(runs.scored_pairs(conn, data.NAME), model.score, "log_loss", False)[0]
+    use_simple = evaluate.fallback(runs.scored_pairs(conn, data.NAME, model.VERSION), model.score, "log_loss", False)[0]
     chances = data.served_hours(conn, day, use_simple)
     seen = {h: away for h, away in data.known_hours(conn, day).items() if h in chances}
     if not seen:

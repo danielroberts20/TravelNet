@@ -119,10 +119,15 @@ def fill_actuals(conn, spec: ModelSpec) -> int:
     return len(found)
 
 
-def scored_pairs(conn, model: str) -> list[tuple]:
-    """(date, model value, simple value, actual) where both sources predicted and the outcome is known."""
+def scored_pairs(conn, model: str, version: int) -> list[tuple]:
+    """(date, model value, simple value, actual) where both sources predicted and the outcome is known.
+
+    Weekly refits of one version count together: they are the same method, and one refit rarely serves for the 14 dates
+    the fallback needs. Another version does not count, nor does a date the predicting run had been trained on."""
     return [tuple(r) for r in conn.execute(
         "SELECT substr(m.ts_key, 1, 10), m.value, s.value, m.actual FROM ml_predictions m "
         "JOIN ml_predictions s ON s.model = m.model AND s.ts_key = m.ts_key AND s.key = m.key AND s.source = ? "
-        "WHERE m.model = ? AND m.source = ? AND m.actual IS NOT NULL ORDER BY m.ts_key, m.key",
-        (SIMPLE_SOURCE, model, MODEL_SOURCE))]
+        "JOIN ml_runs r ON r.id = m.run_id AND r.version = ? "
+        "WHERE m.model = ? AND m.source = ? AND m.actual IS NOT NULL "
+        "AND (r.train_end IS NULL OR substr(m.ts_key, 1, 10) > r.train_end) ORDER BY m.ts_key, m.key",
+        (SIMPLE_SOURCE, str(version), model, MODEL_SOURCE))]

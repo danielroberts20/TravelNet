@@ -34,14 +34,14 @@ def better(a, b, higher_is_better: bool) -> bool:
     return a > b if higher_is_better else a < b
 
 
-def should_promote(metric: str, higher_is_better: bool, scores: dict, simple_scores: dict,
-                   serving_scores: dict | None = None) -> tuple[bool, str]:
-    """A new version serves only if it beats the simple method and is no worse than the serving one."""
-    new = scores.get(metric)
-    if not better(new, simple_scores.get(metric), higher_is_better):
+def should_promote(metric: str, higher_is_better: bool, scores: dict, simple_scores: dict) -> tuple[bool, str]:
+    """A newly trained model serves only if it beats the simple method on the same walk-forward days.
+
+    It is not compared with the serving run's stored score: that covers an earlier, shorter period, so a run of harder
+    days would block every later refit. Nor can the serving file be scored again on these days: it was trained on most
+    of them."""
+    if not better(scores.get(metric), simple_scores.get(metric), higher_is_better):
         return False, "The new version did not beat the simple method."
-    if serving_scores is not None and better(serving_scores.get(metric), new, higher_is_better):
-        return False, "The new version is worse than the one serving."
     return True, "The new version beat the simple method."
 
 

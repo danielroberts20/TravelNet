@@ -149,7 +149,7 @@ def test_a_wrong_model_file_is_refused(tmp_path, change):
 def test_the_last_five_model_files_and_the_serving_one_are_kept(db, tmp_path):
     def trainer(spec, frames, out_dir, data_hash):
         (out_dir / "mean.txt").write_text("1")
-        score = 1.0 if not db.execute("SELECT 1 FROM ml_runs WHERE serving").fetchone() else 1.5
+        score = 1.0 if not db.execute("SELECT 1 FROM ml_runs WHERE serving").fetchone() else 3.0
         return dummy_model.TrainResult({"mae": score}, {"mae": 2.0}, "mean.txt")
     spec = replace(CHECK, metric="mae")
     for _ in range(8):
