@@ -128,7 +128,7 @@ def require_phone_token(request: Request, authorization: str = Header(None)) -> 
 
 
 def require_health_token(request: Request, authorization: str = Header(None)) -> None:
-    """Health Auto Export's three upload routes: HEALTH_TOKEN, or the owner token."""
+    """Health Auto Export's upload routes: HEALTH_TOKEN, or the owner token."""
     _require("health", authorization, request, settings.health_token)
 
 
