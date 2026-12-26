@@ -1,7 +1,8 @@
 """
 scheduled_tasks/ml_location_daily.py
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Daily, before the daily summary: rebuild the location feature layer for the last 7 days, mark trip phases, run the location models, then rebuild the
+Daily, before the daily summary: rebuild the location feature layer for the last 7 days, mark trip phases, run the location models, ask where the place clusters differ from the named
+places, then rebuild the
 last 3 days of journeys and ask about a few of them.
 Run with `since` (YYYY-MM-DD) to backfill.
 """
@@ -15,7 +16,7 @@ from prefect.logging import get_run_logger
 
 from config.editable import get_value
 from database.connection import get_conn
-from database.review import ml_journey_mode, ml_phase_change, ml_surprise_day
+from database.review import ml_cluster_suggestion, ml_journey_mode, ml_phase_change, ml_surprise_day
 from ml.core import runner
 from ml.features import journeys, phase
 from ml.features.build import rebuild
@@ -74,6 +75,18 @@ def surprising_days() -> dict:
 
 
 @task
+def place_suggestions() -> dict:
+    """Review cards for where the place clusters disagree with the named places."""
+    if get_value("LOC_PLACE_CLUSTERS_MODE", "shadow") == "off":
+        return {"mode": "off"}
+    conn = get_conn()
+    try:
+        return ml_cluster_suggestion.raise_cards(conn)
+    finally:
+        conn.close()
+
+
+@task
 def build_journeys(since: str | None = None) -> dict:
     """Journeys (the first run covers every day), then their review cards."""
     since = since or (datetime.now(timezone.utc) - timedelta(days=JOURNEY_DAYS)).date().isoformat()
@@ -96,9 +109,12 @@ def ml_location_daily_flow(since: str | None = None):
     models = runner.run_daily()
     surprise = surprising_days()
     logger.info("Surprising days: %s", surprise)
+    places = place_suggestions()
+    logger.info("Place suggestions: %s", places)
     found = build_journeys(since)      # last: nothing above reads journeys, so a failure here holds nothing up
     logger.info("Journeys: %s", found)
-    result = {"features": features, "phases": phases, "models": models, "surprise": surprise, "journeys": found}
+    result = {"features": features, "phases": phases, "models": models, "surprise": surprise, "places": places,
+              "journeys": found}
     record_flow_result(result)
     if failed := runner.failures(models):      # last, so one failing model holds nothing else up
         raise RuntimeError(f"Location models failed: {', '.join(failed)}. See ml_model_status.last_error.")

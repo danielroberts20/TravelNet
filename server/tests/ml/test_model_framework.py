@@ -34,10 +34,11 @@ def db(tmp_path):
     from database.ml.features import table as features
     from database.periods.table import table as periods
     from database.places.table import table as geo
+    from database.location.sub_places.table import table as subs
     from database.transition.timezone.table import table as zones
     path = tmp_path / "t.db"
     with patch("database.connection.DB_FILE", path):
-        for t in (runs, framework, geo, overland, places, noise, periods, flights, zones, features, cells):
+        for t in (runs, framework, geo, overland, places, noise, periods, flights, zones, features, cells, subs):
             t.init()
         noise.init_clean_view()
     conn = _connect(path)

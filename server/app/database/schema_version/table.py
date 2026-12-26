@@ -29,6 +29,7 @@ SCHEMA_HISTORY = {
     9: "movement novelty: ml_cell_days",
     10: "trip phase rule: ml_segments gains source, confirmed_at, base_place_id, country_code, detail_json; ml_baselines gains the phase scope",
     11: "journeys: ml_location_segments gains features_json",
+    12: "place clusters: ml_location_clusters gains known_place_id, n_stays, n_days, radius_m, run_id; ml_location_cluster_members is keyed by stop",
 }
 CURRENT_SCHEMA_VERSION = max(SCHEMA_HISTORY)
 SCHEMA_VERSION_NOTE = SCHEMA_HISTORY[CURRENT_SCHEMA_VERSION]
