@@ -181,7 +181,11 @@ def list_places():
             WHERE kp.deleted_at IS NULL
             ORDER BY kp.last_visited DESC, kp.first_seen DESC
         """).fetchall()
+        sub_names = {}
+        for s in conn.execute("SELECT known_place_id, name FROM sub_places WHERE archived_at IS NULL ORDER BY name"):
+            sub_names.setdefault(s["known_place_id"], []).append(s["name"])
     return {"places": [{**_place_row_to_dict(r),
+                        "sub_place_names": sub_names.get(r["id"], []),
                         "sub_place_count": r["sub_place_count"],
                         "sub_places_missing_coords": r["sub_places_missing_coords"]} for r in rows]}
 

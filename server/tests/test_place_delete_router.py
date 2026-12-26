@@ -110,3 +110,4 @@ def test_list_reports_sub_place_counts(env):
     p = client.get("/upload/places/list").json()["places"][0]
     assert p["sub_place_count"] == 2          # 'x' (no coords) and 'with coords'; archived is not counted
     assert p["sub_places_missing_coords"] == 1
+    assert p["sub_place_names"] == ["with coords", "x"]
