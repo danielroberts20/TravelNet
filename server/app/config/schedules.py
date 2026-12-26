@@ -27,12 +27,12 @@ SCHEDULE_CONFIGS = {
     "retroactive-location-scan":        ("15 3 */2 * *",            "Every other night: retroactive scan for missed location stays"),
 
     # Weekly location analysis (Sunday)
-    "weekly-location-analysis":         ("45 3 * * 0",              "Weekly: geocode new places then detect timezone/country transitions and flights"),
+    "weekly-location-analysis":         ("45 3 * * 0",              "Weekly: geocode new places then detect timezone/country transitions"),
 
     # Manual-only subflow re-runs
     "detect-country-transitions":       (None,                      "Manual: detect country crossings from location history"),
     "detect-timezone-transitions":      (None,                      "Manual: detect IANA timezone changes from location history"),
-    "detect-flights":                   (None,                      "Manual: detect flight gaps from location history"),
+    "detect-flights":                   ("30 7 * * *",              "Daily: ask in the Review queue about plane-speed moves that no recorded flight explains"),
 
     # Weather
     "get-weather":                      ("30 5 * * *",              "Retroactive weather fetch for previous days (configurable)."),

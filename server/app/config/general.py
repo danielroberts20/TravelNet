@@ -131,7 +131,7 @@ TRAVEL_YML = Path("/travel.yml")
 # ---------------------------------------------------------------------------
 # Flight Detection
 # ---------------------------------------------------------------------------
-FLIGHT_GAP_MIN_HOURS = editable("FLIGHT_GAP_MIN_HOURS", description="Minimum gap duration (hours) between location points to be considered a possible flight.", group="Flight Detection")(2)
+FLIGHT_SPEED_MIN_KMH = editable("FLIGHT_SPEED_MIN_KMH", description="A move at least this fast (km/h) is asked about in the Review queue as a possible flight.", group="Flight Detection")(250)
 FLIGHT_DISTANCE_MIN_KM = editable("FLIGHT_DISTANCE_MIN_KM", description="Minimum great-circle distance (km) across a gap to be considered a possible flight.", group="Flight Detection")(200)
 
 

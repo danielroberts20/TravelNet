@@ -7,7 +7,6 @@ location-analysis passes in dependency order:
   1. geocode_places              — populates places.country_code / places.timezone
   2. detect_timezone_transitions — depends on places.timezone
   3. detect_country_transitions  — depends on places.country_code
-  4. detect_flights              — independent, but part of the same weekly pass
 
 geocode_places also runs as a standalone daily deployment; the call here is
 idempotent (places geocoded earlier that day are skipped).
@@ -23,7 +22,6 @@ from database.connection import get_conn
 from scheduled_tasks.geocode_places import geocode_places_flow
 from scheduled_tasks.detect_timezone_transitions import detect_timezone_transitions_flow
 from scheduled_tasks.detect_country_transitions import detect_country_transitions_flow
-from scheduled_tasks.detect_flights import detect_flights_flow
 from scheduled_tasks.update_timezone import update_timezones_flow
 
 
@@ -56,9 +54,6 @@ def weekly_location_analysis_flow():
     country_result = detect_country_transitions_flow()
     logger.info("detect_country_transitions complete: %s", country_result)
 
-    flight_result = detect_flights_flow()
-    logger.info("detect_flights complete: %s", flight_result)
-
     current_tz = get_current_timezone()
     update_timezones_flow(timezone=current_tz)
     logger.info("Deployment schedules updated to %s", current_tz)
@@ -67,7 +62,6 @@ def weekly_location_analysis_flow():
         "geocoded": geocode_result,
         "timezone_transitions": tz_result,
         "country_transitions": country_result,
-        "flights": flight_result,
         "timezone_updated_to": current_tz,
     }
     record_flow_result(result)
