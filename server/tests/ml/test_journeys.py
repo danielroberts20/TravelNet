@@ -182,6 +182,20 @@ def test_a_card_is_answered_and_the_label_survives_a_different_split(db):
     assert (rows(db)[0]["mode"], rows(db)[0]["source"]) == ("road", "rule")
 
 
+def test_more_than_one_keeps_which_ones(db):
+    one_card(db)
+    item = items(db)[0]
+    mixed = next(a for a in json.loads(item["explanation"])["actions"] if a["id"] == "mode_mixed")
+    assert mixed["needs"] == ["modes"] and ["train", "Train, tram or tube"] in mixed["options"]
+    for bad in ({}, {"modes": ["train"]}, {"modes": ["train", "mixed"]}, {"modes": "train"}):
+        with pytest.raises(ValueError):
+            service.perform(db, item["id"], "mode_mixed", bad)
+    done = service.perform(db, item["id"], "mode_mixed", {"modes": ["train", "walk"]})
+    assert done["item"]["resolution"] == "More than one: Walk + Train, tram or tube"
+    assert json.loads(db.execute("SELECT detail_json FROM ml_labels").fetchone()[0])["modes"] == ["walk", "train"]
+    assert rows(db)[0]["mode"] == "mixed"
+
+
 def test_a_label_does_not_follow_a_much_longer_journey(db):
     a, b = "2030-03-01T09:00:00Z", "2030-03-01T09:10:00Z"
     assert journeys.same_journey(a, b, a, "2030-03-01T09:19:00Z")
