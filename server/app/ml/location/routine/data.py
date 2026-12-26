@@ -116,7 +116,7 @@ def actuals(conn, pending) -> dict:
 
 
 def _day_scores(conn, day_rows, outcomes) -> dict:
-    use_simple = evaluate.fallback(runs.scored_pairs(conn, NAME), model.score, "log_loss", False)[0]
+    use_simple = evaluate.fallback(runs.scored_pairs(conn, NAME, model.VERSION), model.score, "log_loss", False)[0]
     phases = {r["date"]: r["phase"] for r in day_phases(conn)}
     scored = {ts_key: actual for ts_key, actual in conn.execute(
         "SELECT ts_key, actual FROM ml_predictions WHERE model = ? AND key = ? AND actual IS NOT NULL",

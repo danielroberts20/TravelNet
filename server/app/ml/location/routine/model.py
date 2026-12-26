@@ -24,6 +24,7 @@ import pandas as pd
 from ml.core import evaluate, onnx
 from ml.core.spec import TrainResult
 
+VERSION = 1                     # bump when features, code or method settings change
 WAKING = tuple(range(7, 23))
 SIMPLE_DAYS = 14
 MIN_NIGHTS = 14

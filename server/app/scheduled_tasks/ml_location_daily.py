@@ -94,4 +94,6 @@ def ml_location_daily_flow(since: str | None = None):
     logger.info("Journeys: %s", found)
     result = {"features": features, "phases": phases, "models": models, "surprise": surprise, "journeys": found}
     record_flow_result(result)
+    if failed := runner.failures(models):      # last, so one failing model holds nothing else up
+        raise RuntimeError(f"Location models failed: {', '.join(failed)}. See ml_model_status.last_error.")
     return result

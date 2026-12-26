@@ -254,3 +254,14 @@ def test_the_flow_rebuilds_then_runs_the_models():
     features.assert_called_once_with("2030-01-01")
     found.assert_called_once_with("2030-01-01")
     models.assert_called_once()
+
+
+def test_the_flow_finishes_its_work_then_fails_when_a_model_did():
+    from scheduled_tasks import ml_location_daily as flow
+    outcomes = {"loc_a": flow.runner.MODEL_FAILED, "loc_b": "model"}
+    with patch.object(flow, "rebuild_features"), patch.object(flow, "mark_phases"), patch.object(flow, "surprising_days"), \
+         patch.object(flow, "build_journeys") as found, patch.object(flow.runner, "run_daily", return_value=outcomes), \
+         patch.object(flow, "record_flow_result") as recorded, patch.object(flow, "get_run_logger"):
+        with pytest.raises(RuntimeError, match="loc_a"):
+            flow.ml_location_daily_flow.fn()
+    assert found.called and recorded.called
