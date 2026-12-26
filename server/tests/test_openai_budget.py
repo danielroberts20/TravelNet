@@ -40,6 +40,10 @@ def fake_get(*pages):
 @pytest.fixture(autouse=True)
 def configured(monkeypatch):
     ob.reset_cache()
+    entries = []
+    monkeypatch.setattr(ob.credit_table, "insert", entries.append)
+    monkeypatch.setattr(ob.credit_table, "latest", lambda: entries[-1] if entries else None)
+    monkeypatch.setattr(ob.credit_table, "recent", lambda limit=5: entries[::-1][:limit])
     monkeypatch.setattr(settings, "openai_admin_key", KEY)
     monkeypatch.setattr(settings, "openai_credit_start", 10.0)
     monkeypatch.setattr(settings, "openai_credit_since", "2026-11-20")
@@ -227,3 +231,55 @@ def test_env_example_has_no_blank_values_for_the_optional_openai_settings():
     for line in text.splitlines():
         if line.startswith("OPENAI_ADMIN_KEY") or line.startswith("OPENAI_CREDIT"):
             assert line.split("=", 1)[1].strip() != "", f"blank value would be parsed from the template: {line}"
+
+
+# ---- balances entered by hand ----
+
+def test_set_balance_does_not_subtract_todays_earlier_spend_twice():
+    out = ob.save_balance("set", 20.0, now=NOW, get=fake_get(page([bucket(1.5)]), page([bucket(1.5)])))
+    assert out["remaining"] == 20.0 and out["spent"] == 0.0 and out["since"] == "2026-12-03"
+    later = ob.get_budget(force=True, now=NOW, get=fake_get(page([bucket(2.0)])))
+    assert later["remaining"] == 19.5 and later["history"][0]["kind"] == "set"
+
+
+def test_topup_adds_to_the_balance_in_force():
+    out = ob.save_balance("topup", 5.0, now=NOW, get=fake_get(page([bucket(4.0)])))
+    assert out["starting"] == 15.0 and out["remaining"] == 11.0 and out["since"] == "2026-11-20"
+
+
+def test_nothing_is_saved_when_openai_does_not_answer():
+    def boom(*a, **k):
+        raise TimeoutError(KEY)
+    with pytest.raises(ob.BudgetError) as e:
+        ob.save_balance("set", 20.0, now=NOW, get=boom)
+    assert KEY not in str(e.value) and ob.credit_table.latest() is None
+
+
+def test_post_route_validates():
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+    from metadata import router as r
+    for bad in ({"mode": "set", "amount": -1}, {"mode": "other", "amount": 1}, {"mode": "set", "amount": "inf"}):
+        with pytest.raises(ValidationError):
+            r.CreditUpdate(**bad)
+    with pytest.raises(HTTPException):
+        r.post_openai_budget(r.CreditUpdate(mode="topup", amount=0))
+
+
+def test_table_keeps_history_newest_first(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import contextmanager
+    from database.openai_credit import table as t
+
+    @contextmanager
+    def conn_(read_only=False):
+        c = sqlite3.connect(tmp_path / "t.db")
+        with c:
+            yield c
+        c.close()
+    monkeypatch.setattr(t, "get_conn", conn_)
+    real = t.OpenAiCreditTable()
+    real.init()
+    for n in (1.0, 2.0):
+        real.insert(t.CreditRecord("2026-12-03T10:00:00Z", "set", n, n, "2026-12-03", 0.0))
+    assert [e.balance for e in real.recent()] == [2.0, 1.0]

@@ -78,6 +78,7 @@ from database.device_events.table import table as device_events_table
 from database.device_events.tokens import table as device_tokens_table
 from database.device_events.derived import table as device_derived_table
 from database.spend_notes.table import table as spend_notes_table
+from database.openai_credit.table import table as openai_credit_table
 
 TABLE_REGISTRY: list[BaseTable] = [
     places_table,           # Must be first — FK target for all place_id columns
@@ -141,6 +142,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     device_events_table,    # device_battery_samples, device_heartbeats (raw)
     device_derived_table,   # derived_watch_status, device_alert_state (recomputable)
     spend_notes_table,      # spend_notes (Shortcut "what did you buy" answers, matched to transactions later)
+    openai_credit_table,    # openai_credit_entries (balances typed on the Dashboard)
 ]
 
 

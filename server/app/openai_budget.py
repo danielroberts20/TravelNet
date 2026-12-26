@@ -4,11 +4,12 @@ openai_budget.py
 Estimate of the remaining OpenAI prepaid credit, for the Dashboard Overview card and a daily low-credit push.
 
 OpenAI does not expose the prepaid balance through the API, only what was spent (`GET /v1/organization/costs`, Admin key
-with the costs permission). So the estimate is a calibration pair you set once and re-set when you like:
+with the costs permission). So the estimate works from a balance you read off the billing page, entered on the Dashboard whenever you like (after a
+top-up, say) and kept in openai_credit_entries:
 
-    remaining  =  OPENAI_CREDIT_START  -  spend since OPENAI_CREDIT_SINCE
+    remaining  =  balance  -  (spend since 00:00 UTC that day  -  what had already been spent that day when entered)
 
-where START is the balance the OpenAI billing page showed on SINCE. The costs report lags by hours and may differ a
+Until one has been entered, the pair OPENAI_CREDIT_START / OPENAI_CREDIT_SINCE from .env is used. The costs report lags by hours and may differ a
 little from the billed amount, so treat it as an estimate and re-calibrate occasionally.
 
 Safety: the Admin key is only ever sent to api.openai.com, never logged and never returned; errors are reduced to a
@@ -22,6 +23,7 @@ from datetime import datetime, timezone
 import requests
 
 from config.settings import settings
+from database.openai_credit.table import CreditRecord, table as credit_table
 
 logger = logging.getLogger(__name__)
 
@@ -76,10 +78,21 @@ def build_budget(spent: float, starting: float, since: str, low: float, now: dat
     }
 
 
-def _configured():
-    key, start = settings.openai_admin_key, settings.openai_credit_start
-    since = settings.openai_credit_since
-    return bool(key) and start is not None and parse_since(since) is not None
+def _calibration() -> CreditRecord | None:
+    """The balance in force: the newest one entered, else the .env pair, else None."""
+    entry = credit_table.latest()
+    if entry:
+        return entry
+    start, since = settings.openai_credit_start, settings.openai_credit_since
+    if start is None or parse_since(since) is None:
+        return None
+    return CreditRecord(set_at="", kind="set", amount=float(start), balance=float(start),
+                        since_day=since.strip(), spent_baseline=0.0)
+
+
+def _history() -> list[dict]:
+    return [{"set_at": e.set_at, "kind": e.kind, "amount": e.amount, "balance": round(e.balance, 2)}
+            for e in credit_table.recent(5)]
 
 
 def _error_label(e: Exception) -> str:
@@ -93,24 +106,58 @@ def get_budget(force: bool = False, now: datetime | None = None, get=requests.ge
 
     {"configured": False} when not set up. On an OpenAI error: the last good figures with `stale: true` and `error`,
     or just {"configured": True, "error": ...} when there is nothing cached yet."""
-    if not _configured():
+    if not settings.openai_admin_key:
         return {"configured": False}
     now = now or datetime.now(timezone.utc)
     with _lock:
         if not force and _cache["data"] is not None and time.time() - _cache["at"] < CACHE_TTL_S:
             return dict(_cache["data"])
         try:
-            spent = fetch_total_spend(settings.openai_admin_key, parse_since(settings.openai_credit_since), get=get)
+            cal = _calibration()
+            if cal is None:
+                return {"configured": False}
+            total = fetch_total_spend(settings.openai_admin_key, parse_since(cal.since_day), get=get)
+            history = _history()
         except Exception as e:                      # never let the error text (which could echo a key) escape
             label = _error_label(e)
             logger.warning("OpenAI budget fetch failed: %s", label)
             if _cache["data"] is not None:
                 return {**_cache["data"], "stale": True, "error": label}
             return {"configured": True, "error": label}
-        data = build_budget(spent, float(settings.openai_credit_start), settings.openai_credit_since.strip(),
+        data = build_budget(max(0.0, total - cal.spent_baseline), cal.balance, cal.since_day,
                             float(settings.openai_credit_low), now)
+        data["history"] = history
         _cache.update(at=time.time(), data=data)
         return dict(data)
+
+
+class BudgetError(Exception):
+    """A balance could not be saved; the message is safe to show."""
+
+
+def save_balance(mode: str, amount: float, now: datetime | None = None, get=requests.get) -> dict:
+    """Record a balance read off the billing page ('set') or add a top-up to the one in force ('topup'), then return
+    the fresh estimate. A 'set' needs OpenAI to answer, so that today's earlier spend is not subtracted twice."""
+    if not settings.openai_admin_key:
+        raise BudgetError("The OpenAI Admin key is not set up")
+    now = now or datetime.now(timezone.utc)
+    with _lock:
+        if mode == "set":
+            since = now.strftime("%Y-%m-%d")
+            try:
+                baseline = fetch_total_spend(settings.openai_admin_key, parse_since(since), get=get)
+            except Exception as e:
+                raise BudgetError(f"OpenAI did not answer ({_error_label(e)}), so nothing was saved") from None
+            balance = amount
+        else:
+            cal = _calibration()
+            if cal is None:
+                raise BudgetError("Set the balance first")
+            since, baseline, balance = cal.since_day, cal.spent_baseline, cal.balance + amount
+        credit_table.insert(CreditRecord(set_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"), kind=mode, amount=amount,
+                                         balance=balance, since_day=since, spent_baseline=baseline))
+        _cache.update(at=0.0, data=None)
+    return get_budget(force=True, now=now, get=get)
 
 
 def reset_cache() -> None:
