@@ -2,7 +2,7 @@
 scheduled_tasks/ml_location_daily.py
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Daily, before the daily summary: rebuild the location feature layer for the last 7 days, mark trip phases, run the location models, ask where the place clusters differ from the named
-places, then rebuild the
+places, then ask what some places are, then rebuild the
 last 3 days of journeys and ask about a few of them.
 Run with `since` (YYYY-MM-DD) to backfill.
 """
@@ -16,11 +16,12 @@ from prefect.logging import get_run_logger
 
 from config.editable import get_value
 from database.connection import get_conn
-from database.review import ml_cluster_suggestion, ml_journey_mode, ml_phase_change, ml_surprise_day
+from database.review import ml_cluster_suggestion, ml_journey_mode, ml_phase_change, ml_place_type, ml_surprise_day
 from ml.core import runner
 from ml.features import journeys, phase
 from ml.features.build import rebuild
 from ml.location.novelty.data import recount_from
+from ml.location.place_types.data import weekly_grouping
 from notifications import notify_on_completion, log_on_success, record_flow_result
 from scheduled_tasks.daily_summary.location import sync_anomaly_score, sync_travel_phase
 
@@ -87,6 +88,20 @@ def place_suggestions() -> dict:
 
 
 @task
+def place_type_questions() -> dict:
+    """The week's grouping of places, then review cards asking what some of them are."""
+    if get_value("LOC_PLACE_TYPES_MODE", "shadow") == "off":
+        return {"mode": "off"}
+    conn = get_conn()
+    try:
+        grouping = weekly_grouping(conn)
+        conn.commit()
+        return {"grouping": grouping, "cards": ml_place_type.raise_cards(conn)}
+    finally:
+        conn.close()
+
+
+@task
 def build_journeys(since: str | None = None) -> dict:
     """Journeys (the first run covers every day), then their review cards."""
     since = since or (datetime.now(timezone.utc) - timedelta(days=JOURNEY_DAYS)).date().isoformat()
@@ -111,9 +126,12 @@ def ml_location_daily_flow(since: str | None = None):
     logger.info("Surprising days: %s", surprise)
     places = place_suggestions()
     logger.info("Place suggestions: %s", places)
+    types = place_type_questions()
+    logger.info("Place types: %s", types)
     found = build_journeys(since)      # last: nothing above reads journeys, so a failure here holds nothing up
     logger.info("Journeys: %s", found)
     result = {"features": features, "phases": phases, "models": models, "surprise": surprise, "places": places,
+              "types": types,
               "journeys": found}
     record_flow_result(result)
     if failed := runner.failures(models):      # last, so one failing model holds nothing else up

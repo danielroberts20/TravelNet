@@ -87,7 +87,7 @@ def affected(conn, changes: list) -> set[int]:
 
 def refresh(conn, last: int) -> dict:
     """One pass over the changes up to ``last``. They stay queued if anything fails."""
-    from database.review import location_scan, ml_cluster_suggestion, service, sub_place_scan
+    from database.review import location_scan, ml_cluster_suggestion, ml_place_type, service, sub_place_scan
     changes = conn.execute("SELECT place_id, latitude, longitude, radius_m FROM place_changes WHERE id <= ?",
                            (last,)).fetchall()
     places = affected(conn, changes)
@@ -96,6 +96,8 @@ def refresh(conn, last: int) -> dict:
     conn.commit()
     if general.LOC_PLACE_CLUSTERS_MODE != "off":
         result["clusters"] = ml_cluster_suggestion.raise_cards(conn)
+    if general.LOC_PLACE_TYPES_MODE != "off":
+        result["place_types"] = ml_place_type.raise_cards(conn)
     marks = ",".join("?" * len(_REEXPLAIN))
     for (item_id,) in conn.execute(f"SELECT id FROM review_queue WHERE domain = 'location' AND status = 'open' "
                                    f"AND kind IN ({marks})", _REEXPLAIN).fetchall():

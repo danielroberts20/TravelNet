@@ -38,7 +38,8 @@ def at(mins, day=0):
 def db(tmp_path):
     with patch.object(connection, "DB_FILE", tmp_path / "t.db"), \
          patch.object(general, "SUB_PLACE_SUGGESTIONS", "on"), \
-         patch.object(general, "LOC_PLACE_CLUSTERS_MODE", "off"):
+         patch.object(general, "LOC_PLACE_CLUSTERS_MODE", "off"), \
+         patch.object(general, "LOC_PLACE_TYPES_MODE", "off"):
         for t in (geo_table, places_table, subs_table, rows_table, status_table, queue, actions_table, changes_table):
             t.init()
         with connection.get_conn() as conn:

@@ -306,11 +306,13 @@ def test_the_flow_rebuilds_then_runs_the_models():
          patch.object(flow, "build_journeys", return_value={"days": 3}) as found, \
          patch.object(flow, "surprising_days", return_value={"cards": 0}), \
          patch.object(flow, "place_suggestions", return_value={"raised": 0}), \
+         patch.object(flow, "place_type_questions", return_value={"grouping": None}), \
          patch.object(flow.runner, "run_daily", return_value={}) as models, \
          patch.object(flow, "record_flow_result"), patch.object(flow, "get_run_logger"):
         assert flow.ml_location_daily_flow.fn("2030-01-01") == {"features": {"days": 7}, "phases": {"days": 7},
                                                             "models": {}, "surprise": {"cards": 0},
                                                             "places": {"raised": 0},
+                                                            "types": {"grouping": None},
                                                             "journeys": {"days": 3}}
     features.assert_called_once_with("2030-01-01")
     found.assert_called_once_with("2030-01-01")
@@ -321,7 +323,7 @@ def test_the_flow_finishes_its_work_then_fails_when_a_model_did():
     from scheduled_tasks import ml_location_daily as flow
     outcomes = {"loc_a": flow.runner.MODEL_FAILED, "loc_b": "model"}
     with patch.object(flow, "rebuild_features"), patch.object(flow, "mark_phases"), patch.object(flow, "surprising_days"), \
-         patch.object(flow, "place_suggestions"), patch.object(flow, "build_journeys") as found, patch.object(flow.runner, "run_daily", return_value=outcomes), \
+         patch.object(flow, "place_suggestions"), patch.object(flow, "place_type_questions"), patch.object(flow, "build_journeys") as found, patch.object(flow.runner, "run_daily", return_value=outcomes), \
          patch.object(flow, "record_flow_result") as recorded, patch.object(flow, "get_run_logger"):
         with pytest.raises(RuntimeError, match="loc_a"):
             flow.ml_location_daily_flow.fn()
