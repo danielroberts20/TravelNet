@@ -8,6 +8,7 @@ Finders that raise sub-place and place suggestions into the Location review queu
     place_overlap  two places still overlap once each is cut down to its stops, and the owner moves between them
     place_radius   a place's circle reaches into a neighbour's and is bigger than the stops inside it need
     place_pin      most of the time at a place is spent well away from its pin
+    duplicate_spot two sub-places of one place have the same or nearly the same name (sub_place_duplicates.py)
 
 A stop outside a place's circle never counts for it: a visit can include a trip away.
 
@@ -505,6 +506,8 @@ def scan(conn=None, only: set[int] | None = None) -> dict:
         result["overlaps"] = scan_overlaps(c, stops, only)
         result["radii"] = scan_radii(c, stops, only)
         result["pins"] = scan_pins(c, stops, only)
+        from database.review import sub_place_duplicates
+        result["duplicates"] = sub_place_duplicates.find(c, only)
         c.commit()
         return result
 

@@ -4,7 +4,8 @@ database/review/sub_place_review.py
 The Location kinds raised by sub_place_scan.py: what each card says and what its buttons do.
 
     new_spot       "name_spot" creates the sub-place, "mark_main" creates one for the place itself (same name, type
-                   "main"); undo archives it and removes the stays it made
+                   "main"); undo archives it and removes the stays it made. If the place already has its own sub-place,
+                   "mark_main" widens that one to cover the spot instead of making a second
     spot_fit       "widen" enlarges the sub-place; undo restores the old radius
     place_overlap  nothing of its own: the card links to the merge dialog, or is dismissed
     place_radius   "shrink" gives the place a smaller radius; undo restores what it had
@@ -86,10 +87,13 @@ def explain_spot(conn, item: dict) -> dict:
                 "consequence": "Creates a sub-place here and fills in your past visits. Undo archives it again."}]
     label = (place["label"] or "").strip()
     if label:
+        wider = _main_to_widen(conn, place_id, label, p, p["radius_m"])
         actions.append({"id": "mark_main", "label": f"It's {label} itself", "reversible": True, "needs": [],
                         "defaults": {"radius_m": p["radius_m"]},
-                        "consequence": f"For when the spot is just {label}, not somewhere inside it. Time here then "
-                                       "counts as known. Undo archives it again."})
+                        "consequence": (f"Widens your {label} circle to {wider[1]['radius_m']} m to cover this spot too. "
+                                        "Undo puts it back.") if wider else
+                                       (f"For when the spot is just {label}, not somewhere inside it. Time here then "
+                                        "counts as known. Undo archives it again.")})
     circles = [_circle(s, s["name"]) for s in _place_subs(conn, place_id)]
     circles.append(_circle(p, "New spot", "proposed"))
     return _explanation(
@@ -100,6 +104,16 @@ def explain_spot(conn, item: dict) -> dict:
          "params": {}},
         [{"label": "Open place", "to": f"/location/places?place={place_id}"}],
         {"circles": circles, "points": p.get("points", [])})
+
+
+def _main_to_widen(conn, place_id: int, label: str, spot: dict, radius: int) -> tuple[dict, dict] | None:
+    """The sub-place already named like the place, and the circle that would also cover ``spot``."""
+    from database.review.sub_place_duplicates import alike, enclosing
+    for s in _place_subs(conn, place_id):
+        if alike(s["name"], label):
+            circle = enclosing(s, {**spot, "radius_m": radius})
+            return (s, circle) if circle else None
+    return None
 
 
 def apply_spot(conn, item: dict, action: str, params: dict, ctx: dict) -> dict | None:
@@ -118,6 +132,14 @@ def apply_spot(conn, item: dict, action: str, params: dict, ctx: dict) -> dict |
         raise ValueError("radius must be a whole number of metres")
     if not 10 <= radius <= 200:
         raise ValueError("radius must be between 10 and 200 m")
+    if action == "mark_main" and (wider := _main_to_widen(conn, p["known_place_id"], name, p, radius)):
+        old, new = wider
+        conn.execute("UPDATE sub_places SET latitude = ?, longitude = ?, radius_m = ? WHERE id = ?",
+                     (new["latitude"], new["longitude"], new["radius_m"], old["id"]))
+        return {"close": ("resolved", f"widened {old['name']}"), "before": {}, "after": {},
+                "ledger": {"sub_place_id": old["id"], "old_circle": [old[k] for k in ("latitude", "longitude", "radius_m")],
+                           "new_circle": [new[k] for k in ("latitude", "longitude", "radius_m")]},
+                "after_commit": _rescan_place(p["known_place_id"])}
     type_name = str(params.get("type") or "").strip()
     type_id = sub_places_table.get_or_create_type(type_name) if type_name else None
     sub_id = sub_places_table.insert(SubPlaceRecord(
@@ -130,6 +152,15 @@ def apply_spot(conn, item: dict, action: str, params: dict, ctx: dict) -> dict |
 def undo_spot(conn, item: dict, action_row: dict):
     sub_id = action_row["after"]["ledger"]["sub_place_id"]
     place_id = item["payload"]["known_place_id"]
+    ledger = action_row["after"]["ledger"]
+    if "old_circle" in ledger:
+        row = conn.execute("SELECT latitude, longitude, radius_m FROM sub_places WHERE id = ? AND archived_at IS NULL",
+                           (sub_id,)).fetchone()
+        if row is None or list(row) != ledger["new_circle"]:
+            raise Conflict("the circle has changed since; set it on the Places page instead")
+        conn.execute("UPDATE sub_places SET latitude = ?, longitude = ?, radius_m = ? WHERE id = ?",
+                     (*ledger["old_circle"], sub_id))
+        return _rescan_place(place_id)
     now = to_iso_str(datetime.now(timezone.utc))
     conn.execute("UPDATE sub_places SET archived_at = ? WHERE id = ? AND archived_at IS NULL", (now, sub_id))
     conn.execute("UPDATE visit_sub_places SET removed_at = ?, removed_reason = 'rescan' "
