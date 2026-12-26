@@ -36,9 +36,11 @@ def db(tmp_path):
     from database.places.table import table as geo
     from database.location.sub_places.table import table as subs
     from database.transition.timezone.table import table as zones
+    from database.ml.place_types import table as types
+    from database.transaction.table import table as money
     path = tmp_path / "t.db"
     with patch("database.connection.DB_FILE", path):
-        for t in (runs, framework, geo, overland, places, noise, periods, flights, zones, features, cells, subs):
+        for t in (runs, framework, geo, overland, places, noise, periods, flights, zones, features, cells, subs, types, money):
             t.init()
         noise.init_clean_view()
     conn = _connect(path)

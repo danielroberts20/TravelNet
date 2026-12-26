@@ -1,0 +1,251 @@
+"""
+ml/location/place_types/data.py
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Reads for the place types, and the only writer of ml_place_types and ml_place_groupings.
+
+A place's family is, in order: the owner's answer (``ml_labels``), the model where it serves, the rule. A row is closed
+(``valid_to``) and a new one opened when the family changes, so what was said before stays readable. The names and
+payments are turned into families here, on the Pi: no name or merchant goes to the PC.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+from collections import Counter
+from datetime import date, datetime, timezone
+from statistics import median
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+from ml.core.spec import Gate
+from ml.features.common import epoch, iso
+from ml.location.place_clusters.data import survivors
+from ml.location.place_clusters.model import metres
+from ml.location.place_types import model
+
+KIND = "ml_place_type"             # the review kind whose answers are the labels
+RARE_SHARE = 0.2                   # a place visited on more of the days than this shares them with too much spending
+PAY_DAYS = 2                       # days, or payments, before spending says anything
+PAY_SHARE = 0.6                    # of the matched payments that must be one family
+
+
+def labels(conn) -> dict[int, str]:
+    """The owner's answer for each place that has one, following merges; the newest wins."""
+    live, out = survivors(conn), {}
+    for place, value in conn.execute(
+            "SELECT entity_id, value FROM ml_labels WHERE kind = ? AND superseded_by IS NULL ORDER BY id", (KIND,)):
+        if place in live:
+            out[live[place]] = value
+    return out
+
+
+def _local(ts: str, tz: str) -> datetime:
+    return datetime.fromtimestamp(epoch(ts), ZoneInfo(tz or "UTC"))
+
+
+def _sub_places(conn, live: dict) -> dict[int, list]:
+    """Each place's typed sub-places, smallest first: (family, is a house, lat, lon, radius, name)."""
+    out: dict[int, list] = {}
+    for r in conn.execute(
+            "SELECT s.known_place_id, s.latitude, s.longitude, s.radius_m, t.name, s.name FROM sub_places s "
+            "LEFT JOIN sub_place_types t ON t.id = s.type_id WHERE s.archived_at IS NULL ORDER BY s.radius_m, s.id"):
+        kind = (r[4] or "").lower()
+        if r[0] in live:
+            out.setdefault(live[r[0]], []).append(
+                (model.TYPE_FAMILY.get(kind, ""), kind == "house", r[1], r[2], r[3], r[5] or ""))
+    return out
+
+
+def _typed(stops: list, subs: list) -> tuple[str, float, bool]:
+    """(family, share of the stops inside a sub-place of it, it is a house) from the place's sub-places."""
+    typed = [s for s in subs if s[0]]
+    found: Counter = Counter()
+    for stop in stops:
+        for family, house, lat, lon, radius, _ in typed:
+            if lat is not None and radius is not None and metres(stop["lat"], stop["lon"], lat, lon) <= radius:
+                found[(family, house)] += 1
+                break
+    if found:
+        (family, house), n = found.most_common(1)[0]
+        return family, n / len(stops), house
+    families = {(s[0], s[1]) for s in typed}
+    if len(families) == 1:
+        family, house = next(iter(families))
+        return family, 0.0, house
+    return "", 0.0, False
+
+
+def _map(conn) -> dict[int, tuple[str, bool]]:
+    out = {}
+    for place, raw in conn.execute("SELECT k.id, p.raw_json FROM known_places k JOIN places p ON p.id = k.place_id "
+                                   "WHERE p.raw_json IS NOT NULL"):
+        found = json.loads(raw)
+        out[place] = model.geo_family(found.get("category") or found.get("class"), found.get("type"))
+    return out
+
+
+def _words(text: str) -> str:
+    return " " + " ".join(re.findall(r"[a-z0-9]+", (text or "").lower())) + " "
+
+
+def _same_name(merchant: str, names: list[str]) -> bool:
+    m = _words(merchant)
+    return any(len(n.strip()) >= 4 and len(m.strip()) >= 4 and (n in m or m in n) for n in map(_words, names))
+
+
+def _spending(conn, before: str) -> dict[str, list]:
+    """Each merchant's payments as (day, category). Bank times are not reliable, so only the day is used."""
+    out: dict[str, list] = {}
+    for merchant, day, category in conn.execute(
+            "SELECT merchant, substr(timestamp, 1, 10), category FROM transactions WHERE COALESCE(merchant, '') != '' "
+            "AND amount < 0 AND COALESCE(is_internal, 0) = 0 AND COALESCE(state, '') != 'REVERTED' "
+            "AND substr(timestamp, 1, 10) < ?", (before,)):
+        out.setdefault(merchant, []).append((day, category))
+    return out
+
+
+def _paid(spending: dict, names: list[str], days: set, rare: bool) -> dict:
+    """What was bought at this place: payments on its days to a merchant of its name, or, for a place seldom visited, to
+    a merchant paid mostly on those days."""
+    found: Counter = Counter()
+    for merchant, payments in spending.items():
+        there = [(d, c) for d, c in payments if d in days]
+        if not there:
+            continue
+        if not _same_name(merchant, names):
+            on, paid_on = {d for d, _ in there}, {d for d, _ in payments}
+            if not (rare and len(on) >= PAY_DAYS and len(on) >= 0.5 * len(paid_on)):
+                continue
+        found.update(model.PAY_FAMILY.get(c, "") for _, c in there)
+    total = sum(found.values())
+    shares = {f"pay_{f}": found[f] / total if total else 0.0 for f in ("food", "shopping", "transport")}
+    top = max((f for f in found if f), key=lambda f: found[f], default="")
+    sure = total >= PAY_DAYS and top and found[top] >= PAY_SHARE * total
+    return {"pay_family": top if sure else "", **shares}
+
+
+def build(conn, as_of) -> dict:
+    """One row for each place that has a stop before ``as_of``."""
+    live, before = survivors(conn), iso(as_of.timestamp())
+    today = before[:10]
+    stops: dict[int, list] = {}
+    all_days = set()
+    for r in conn.execute("SELECT known_place_id, start_ts, local_date, tz, lat, lon, duration_mins, feature_version "
+                          "FROM ml_stay_points WHERE start_ts < ? ORDER BY start_ts", (before,)):
+        all_days.add(r[2])
+        if r[0] in live:
+            stops.setdefault(live[r[0]], []).append(
+                {"ts": r[1], "date": r[2], "tz": r[3], "lat": r[4], "lon": r[5], "mins": r[6], "version": r[7]})
+
+    nights: Counter = Counter()
+    bases = {}
+    for day, place, lat, lon, carried, transit in conn.execute(
+            "SELECT date, base_place_id, base_lat, base_lon, base_carried, was_in_transit FROM ml_day_facts "
+            "WHERE date < ?", (today,)):
+        if lat is not None:
+            bases[day] = (lat, lon)
+        if place in live and not carried and not transit:
+            nights[live[place]] += 1
+
+    names = {r[0]: r[1] or "" for r in conn.execute("SELECT id, label FROM known_places")}
+    subs, on_map, spending, answered = _sub_places(conn, live), _map(conn), _spending(conn, today), labels(conn)
+    rows = []
+    for place, found in sorted(stops.items()):
+        days = sorted({s["date"] for s in found})
+        local = [_local(s["ts"], s["tz"]) for s in found]
+        angle = [2 * math.pi * (t.hour + t.minute / 60) / 24 for t in local]
+        ordinals = [date.fromisoformat(d).toordinal() for d in days]
+        away = [float(metres(s["lat"], s["lon"], *bases[s["date"]])) / 1000 for s in found if s["date"] in bases]
+        typed, share, house = _typed(found, subs.get(place, []))
+        geo, weak = on_map.get(place, ("", False))
+        own = [names.get(place, ""), *(s[5] for s in subs.get(place, []))]
+        rows.append({
+            "date": days[-1], "place": place, "n_stays": len(found), "n_days": len(days),
+            "med_mins": median(s["mins"] for s in found), "total_hours": sum(s["mins"] for s in found) / 60,
+            "arrive_sin": sum(map(math.sin, angle)) / len(angle), "arrive_cos": sum(map(math.cos, angle)) / len(angle),
+            "weekday_share": sum(t.weekday() < 5 for t in local) / len(local),
+            "nights": min(nights[place], len(days)),
+            "gap_days": median(b - a for a, b in zip(ordinals, ordinals[1:])) if len(ordinals) > 1 else 0,
+            "km_from_base": median(away) if away else 0.0,
+            "type_family": typed, "type_share": share, "type_house": int(house),
+            "geo_family": geo, "geo_weak": int(weak), "name_family": model.name_family(names.get(place, "")),
+            **_paid(spending, own, set(days), len(days) <= RARE_SHARE * len(all_days)),
+            "label": answered.get(place, ""), "feature_version": max(s["version"] for s in found),
+        })
+    return {"places": pd.DataFrame(rows, columns=model.COLUMNS)}
+
+
+def gate(conn) -> Gate:
+    if not conn.execute("SELECT 1 FROM ml_stay_points WHERE known_place_id IS NOT NULL LIMIT 1").fetchone():
+        return Gate(False, False, "Waiting for stops at named places.")
+    given = labels(conn)
+    learned = model.learned_families(given.values())
+    if len(learned) >= model.LEARNED_MIN:
+        return Gate(True, True, "Learns place types from your answers.")
+    return Gate(False, True, f"Guessing by a rule until {model.LEARNED_MIN} types have {model.LABELS_EACH} answers each; "
+                             f"{len(given)} places answered so far.")
+
+
+def actuals(conn, pending) -> dict:
+    return {}
+
+
+def current(conn) -> dict[int, dict]:
+    """The open row of each place."""
+    return {r["known_place_id"]: dict(r) for r in conn.execute(
+        "SELECT id, known_place_id, family, confidence, source, run_id, valid_from FROM ml_place_types "
+        "WHERE valid_to IS NULL")}
+
+
+def set_family(conn, place: int, old: dict | None, new: tuple | None, run_id=None, now: str | None = None) -> None:
+    """Make ``new`` (family, confidence, source) the place's open row, or close it when None."""
+    now = now or iso(datetime.now(timezone.utc).timestamp())
+    if old and new and old["family"] == new[0]:
+        conn.execute("UPDATE ml_place_types SET confidence = ?, source = ?, run_id = ? WHERE id = ?",
+                     (new[1], new[2], run_id, old["id"]))
+        return
+    if old:
+        conn.execute("UPDATE ml_place_types SET valid_to = ? WHERE id = ?", (now, old["id"]))
+    if not new:
+        return
+    first = conn.execute("SELECT MIN(start_ts) FROM ml_stay_points WHERE known_place_id = ?", (place,)).fetchone()[0]
+    ever = conn.execute("SELECT 1 FROM ml_place_types WHERE known_place_id = ?", (place,)).fetchone()
+    conn.execute("INSERT INTO ml_place_types (known_place_id, family, confidence, source, run_id, valid_from) "
+                 "VALUES (?, ?, ?, ?, ?, ?)", (place, new[0], new[1], new[2], run_id, now if ever else first or now))
+
+
+def store(conn, run_id, rows) -> None:
+    """Bring ml_place_types up to these answers, the owner's own over them."""
+    desired = {r["known_place_id"]: (r["family"], r["confidence"], r["source"] if run_id else "rule") for r in rows}
+    desired.update({place: (value, 1.0, "label") for place, value in labels(conn).items()})
+    held = current(conn)
+    for place in sorted(set(desired) | set(held)):
+        new = desired.get(place)
+        set_family(conn, place, held.get(place), new,
+                   run_id if new and new[2] == "model" else None)
+
+
+def weekly_grouping(conn, as_of: datetime | None = None) -> dict | None:
+    """Group the places once a week, and record how the groups agree with the week before."""
+    as_of = as_of or datetime.now(timezone.utc)
+    year, week, _ = as_of.isocalendar()
+    key = f"{year}-W{week:02d}"
+    if conn.execute("SELECT 1 FROM ml_place_groupings WHERE week = ?", (key,)).fetchone():
+        return None
+    found = model.group_places(build(conn, as_of)["places"])
+    if found is None:
+        return None
+    before = latest_grouping(conn)
+    same = model.agreement(before["groups"], found["groups"]) if before else None
+    conn.execute("INSERT INTO ml_place_groupings (week, method, n_groups, n_places, steadiness, agreement, groups_json) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                 (key, found["method"], found["n_groups"], found["n_places"], found["steadiness"], same,
+                  json.dumps(found["groups"])))
+    return {"week": key, "method": found["method"], "groups": found["n_groups"], "agreement": same}
+
+
+def latest_grouping(conn) -> dict | None:
+    row = conn.execute("SELECT groups_json FROM ml_place_groupings ORDER BY week DESC LIMIT 1").fetchone()
+    return {"groups": {int(k): v for k, v in json.loads(row[0]).items()}} if row else None

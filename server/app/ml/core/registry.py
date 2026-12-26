@@ -8,9 +8,10 @@ from __future__ import annotations
 from ml.core.spec import ModelSpec
 from ml.location.novelty.spec import SPEC as LOC_NOVELTY
 from ml.location.place_clusters.spec import SPEC as LOC_PLACE_CLUSTERS
+from ml.location.place_types.spec import SPEC as LOC_PLACE_TYPES
 from ml.location.routine.spec import SPEC as LOC_ROUTINE
 
-MODELS: tuple[ModelSpec, ...] = (LOC_NOVELTY, LOC_ROUTINE, LOC_PLACE_CLUSTERS)
+MODELS: tuple[ModelSpec, ...] = (LOC_NOVELTY, LOC_ROUTINE, LOC_PLACE_CLUSTERS, LOC_PLACE_TYPES)
 
 
 def select(names=None, models=None) -> list[ModelSpec]:

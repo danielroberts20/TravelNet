@@ -32,6 +32,7 @@ SCHEMA_HISTORY = {
     12: "place clusters: ml_location_clusters gains known_place_id, n_stays, n_days, radius_m, run_id; ml_location_cluster_members is keyed by stop",
     13: "openai_credit_entries (OpenAI balances entered by hand)",
     14: "GPS cleaning in shadow: location_track_clean, location_clean_days",
+    15: "place types: ml_place_types, ml_place_groupings",
 }
 CURRENT_SCHEMA_VERSION = max(SCHEMA_HISTORY)
 SCHEMA_VERSION_NOTE = SCHEMA_HISTORY[CURRENT_SCHEMA_VERSION]
