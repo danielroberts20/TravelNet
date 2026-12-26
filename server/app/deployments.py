@@ -172,4 +172,6 @@ if __name__ == "__main__":
     ]
     from ticker import start_ticker
     start_ticker()   # the 5 to 15 minute jobs run here, not in Prefect (see ticker.py)
+    from database.review.place_refresh import start_place_refresh
+    start_place_refresh()   # Location review cards follow place edits (see database/review/place_refresh.py)
     serve(*deployments)
