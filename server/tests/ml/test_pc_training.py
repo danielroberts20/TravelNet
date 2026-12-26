@@ -158,6 +158,10 @@ def test_the_last_five_model_files_and_the_serving_one_are_kept(db, tmp_path):
         score = 1.0 if not db.execute("SELECT 1 FROM ml_runs WHERE serving").fetchone() else 3.0
         return dummy_model.TrainResult({"mae": score}, {"mae": 2.0}, "mean.txt")
     spec = replace(CHECK, metric="mae")
+    # a model checked against live outcomes keeps its serving run when a later training loses
+    db.execute("INSERT INTO ml_predictions (model, ts_key, value, source) VALUES (?, '2030-01-01', 1, 'simple')",
+               (spec.name,))
+    db.commit()
     for _ in range(8):
         runner.run_train(conn=db, models=[spec], artefact_root=tmp_path, trainer=trainer)
     kept = [r[0] for r in db.execute("SELECT id FROM ml_runs WHERE artefact_path IS NOT NULL ORDER BY id")]

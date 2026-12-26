@@ -96,6 +96,22 @@ def set_serving(conn, model: str, run_id: int) -> None:
     conn.execute("UPDATE ml_runs SET serving = (id = ?) WHERE model = ?", (run_id, model))
 
 
+def stop_serving(conn, model: str) -> None:
+    conn.execute("UPDATE ml_runs SET serving = 0 WHERE model = ? AND serving = 1", (model,))
+
+
+def last_trained(conn, spec: ModelSpec):
+    """The newest successful training of this version of the model, or None."""
+    return conn.execute("SELECT scores_json FROM ml_runs WHERE model = ? AND version = ? AND status = 'success' "
+                        "AND scores_json IS NOT NULL ORDER BY id DESC LIMIT 1",
+                        (spec.name, str(spec.version))).fetchone()
+
+
+def has_predictions(conn, model: str) -> bool:
+    """Whether the model records predictions, so that its live score can be compared with the simple method's."""
+    return conn.execute("SELECT 1 FROM ml_predictions WHERE model = ? LIMIT 1", (model,)).fetchone() is not None
+
+
 def record_predictions(conn, spec: ModelSpec, run_id, rows, source: str, window=()) -> int:
     """Write the rows that have a ts_key. A prediction is written once; a model that trains nothing rewrites its own,
     and what it no longer says about the dates in `window` goes."""

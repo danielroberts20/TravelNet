@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 ARTEFACT_ROOT = DATA_DIR / "ml" / "models"
 FALLBACK_REASON = f"The simple method is serving: the model was worse over the last {evaluate.FALLBACK_DAYS} days."
 ERROR_REASON = "The simple method is serving: the model failed to predict."
+LOST_REASON = "The simple method is serving: the last training did not beat it."
 FAILED = "failed"                                          # nothing was served
 MODEL_FAILED = "simple, the model failed"
 
@@ -110,14 +111,19 @@ def _daily(conn, spec: ModelSpec, as_of: datetime) -> str:
 
     use_simple, model_score, simple_score = evaluate.fallback(
         store.scored_pairs(conn, spec.name, spec.version), spec.score, spec.metric, spec.higher_is_better)
-    if model_score is None and serving is not None:        # nothing scored live yet: show the training scores
-        scores = json.loads(serving["scores_json"])
+    lost = None                                             # the training that took an unchecked model out of service
+    if spec.trains and serving is None and not store.has_predictions(conn, spec.name):
+        lost = store.last_trained(conn, spec)
+    shown = serving or lost
+    if model_score is None and shown is not None:          # nothing scored live yet: show the training scores
+        scores = json.loads(shown["scores_json"])
         model_score, simple_score = scores["model"].get(spec.metric), scores["simple"].get(spec.metric)
     by_model = model_rows is not None and not use_simple
     spec.store(conn, run_id if by_model else None, model_rows if by_model else simple_rows)
     if not spec.trains and error is None:
         store.finish_run(conn, run_id)
-    reason = ERROR_REASON if error else FALLBACK_REASON if use_simple and model_rows is not None else gate.reason
+    reason = (ERROR_REASON if error else LOST_REASON if lost is not None
+              else FALLBACK_REASON if use_simple and model_rows is not None else gate.reason)
     store.set_status(conn, spec.name, reason=reason, model_score=model_score, simple_score=simple_score,
                      serving_run_id=run_id if by_model else None, last_run_at=store.now_iso(), last_error=error)
     return MODEL_FAILED if error else "model" if by_model else "simple"
@@ -163,6 +169,12 @@ def _train(conn, spec: ModelSpec, as_of: datetime, root: Path, trainer) -> str:
         store.set_serving(conn, spec.name, run_id)
         store.set_status(conn, spec.name, serving_run_id=run_id, model_score=result.scores.get(spec.metric),
                          simple_score=result.simple_scores.get(spec.metric))
+    elif not store.has_predictions(conn, spec.name):
+        # Nothing this model says is scored later, so the fallback could never overrule an older run: the newest
+        # training decides.
+        store.stop_serving(conn, spec.name)
+        store.set_status(conn, spec.name, serving_run_id=None, reason=LOST_REASON,
+                         model_score=result.scores.get(spec.metric), simple_score=result.simple_scores.get(spec.metric))
     store.set_status(conn, spec.name, last_run_at=store.now_iso(), last_error=None)
     old = store.drop_old_artefacts(conn, spec.name)
     conn.commit()

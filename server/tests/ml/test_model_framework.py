@@ -118,6 +118,25 @@ def test_promotion(db, tmp_path):
     assert _daily(db, replace(_fixed(1.0, 2.0), version=2)) == "simple"   # an old artefact never serves a new version
 
 
+def _silent(model, simple):
+    """A model that records no predictions, like the place clusters."""
+    return replace(_fixed(model, simple), predict=lambda artefact, frames: [], simple=lambda frames: [])
+
+
+def test_a_losing_retraining_stops_a_model_nothing_checks_live(db, tmp_path):
+    assert _train(db, tmp_path, _silent(1.0, 2.0)) == "promoted"
+    assert _daily(db, _silent(1.0, 2.0)) == "model"
+    assert _train(db, tmp_path, _silent(2.5, 2.0)) == "not promoted"
+    assert [r[0] for r in db.execute("SELECT serving FROM ml_runs ORDER BY id")] == [0, 0]
+    for _ in range(2):                                       # the card keeps saying why after a daily run
+        assert _daily(db, _silent(2.5, 2.0)) == "simple"
+        status = _status(db)
+        assert status["serving_run_id"] is None and status["reason"] == runner.LOST_REASON
+        assert (status["model_score"], status["simple_score"]) == (2.5, 2.0)
+    assert _train(db, tmp_path, _silent(1.0, 2.0)) == "promoted"
+    assert _daily(db, _silent(1.0, 2.0)) == "model"
+
+
 def test_fallback_needs_14_worse_days(db, tmp_path):
     score = DUMMY.score
     pairs = [(f"2030-01-{d:02d}", 5.0, 1.0, 1.0) for d in range(1, 15)]
