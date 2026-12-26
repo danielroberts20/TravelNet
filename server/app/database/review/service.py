@@ -146,15 +146,20 @@ def wake_snoozed(conn, today: date | None = None) -> int:
 # --- perform / undo --------------------------------------------------------------------------------------------------
 
 def perform(conn, item_id: int, action: str, params: dict | None = None, note: str | None = None,
-            actor: str = "manual", snapshot=None, batch_id: str | None = None) -> dict:
+            actor: str = "manual", snapshot=None, batch_id: str | None = None, expected: str | None = None) -> dict:
     """Run one action on an open item. ``snapshot`` is a no-argument callable that backs the database up (called only
-    before a write to a money row). Raises NotFound, ValueError (bad request) or Conflict."""
+    before a write to a money row). ``expected`` is the hash of the explanation the person was looking at; if the card
+    has changed since, nothing is done. Raises NotFound, ValueError (bad request) or Conflict."""
     params = params or {}
     item = _load(conn, item_id)
     if item["status"] != "open":
+        if expected and item.get("resolved_by") == "auto":
+            raise Conflict("This card was updated and no longer applies.")
         raise ValueError("this item is already closed; reopen it first")
     explanation = annotate(conn, item_id)
     item = _load(conn, item_id)
+    if expected and explanation and explanation.get("hash") != expected:
+        raise Conflict("This card has just been updated. Check it and press again.")
     offered = {a["id"] for a in (explanation or {}).get("actions", [])}
     if explanation and action not in offered:
         raise ValueError(f"{action!r} is not offered for this item (offered: {', '.join(sorted(offered))})")

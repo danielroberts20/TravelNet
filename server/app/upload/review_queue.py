@@ -42,7 +42,7 @@ import logging
 
 from auth import require_upload_token
 from database.connection import backup_db, get_conn
-from database.review import bulk, category_scan, health_scan, location_scan, rules, service, sub_place_scan
+from database.review import bulk, category_scan, health_scan, location_scan, place_refresh, rules, service, sub_place_scan
 from database.review.registry import Conflict
 from database.review.queue import DOMAINS, STATUS_DISMISSED, STATUS_RESOLVED, table as queue
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query  # type: ignore
@@ -86,6 +86,7 @@ class ActionRequest(BaseModel):
     action: str
     params: dict | None = None
     note: str | None = None
+    expected: str | None = None     # hash of the explanation on screen
 
 
 def _run(fn, *args, **kwargs):
@@ -121,7 +122,9 @@ def list_items(
         raise HTTPException(status_code=400, detail="snoozed must be hide, only or show")
     with get_conn() as conn:
         service.wake_snoozed(conn)
-    return {"items": queue.list(domain, kind, None if status == "all" else status, limit, offset, order, snoozed)}
+        updating = domain == "location" and place_refresh.updating(conn)
+    return {"items": queue.list(domain, kind, None if status == "all" else status, limit, offset, order, snoozed),
+            "updating": updating}
 
 
 @router.get("/counts", dependencies=[Depends(require_upload_token)])
@@ -246,7 +249,8 @@ def item_detail(item_id: int):
 @router.post("/{item_id}/action", dependencies=[Depends(require_upload_token)])
 def item_action(item_id: int, body: ActionRequest):
     """Run one action. ``edit`` writes to a ledger row, so it takes a database snapshot first."""
-    out = _run(service.perform, item_id, body.action, body.params, body.note, "manual", lambda: backup_db(prefix="review_edit"))
+    out = _run(service.perform, item_id, body.action, body.params, body.note, "manual", lambda: backup_db(prefix="review_edit"),
+               expected=body.expected)
     out["rule_offer"] = _offer(item_id)
     logger.info("Review item %s: action %s (action id %s)", item_id, body.action, out["action_id"])
     return out

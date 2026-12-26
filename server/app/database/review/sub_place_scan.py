@@ -13,7 +13,10 @@ A stop outside a place's circle never counts for it: a visit can include a trip 
 
 Nothing here changes a place or sub-place. The card's own actions do (sub_place_review.py). An item is matched to
 what is already in the queue (in any state), so a dismissed suggestion is not raised again. An open item is refreshed
-as visits build up and closed once it no longer applies.
+as visits build up and closed once it no longer applies. One it closed itself comes back if it applies again.
+
+``scan(only=...)`` looks at just those places, for the refresh after an edit (place_refresh.py): it raises, refreshes
+and closes nothing about any other place.
 
 ``still_stretches`` and ``cluster_spots`` are pure (tested directly).
 """
@@ -127,17 +130,24 @@ def match_queued(spots: list[dict], keys: list[str], queued: list[dict]) -> dict
 
 
 def _existing(conn, kind: str) -> list[dict]:
-    rows = conn.execute("SELECT id, ref_key, status, payload FROM review_queue WHERE domain = ? AND kind = ?",
+    rows = conn.execute("SELECT id, ref_key, status, resolved_by, payload FROM review_queue WHERE domain = ? AND kind = ?",
                         (DOMAIN, kind)).fetchall()
     return [{**dict(r), "payload": json.loads(r["payload"] or "{}")} for r in rows]
 
 
 def _put(conn, kind: str, ref_key: str, title: str, payload: dict, existing: dict | None) -> int:
-    """Raise a new item, or refresh an open one. Returns 1 if a new item was raised."""
+    """Raise a new item, refresh an open one, or reopen one a scan closed. Returns 1 if a new item was raised.
+
+    Commits, so that a scan never holds the write lock while it reads the next place's GPS fixes."""
     from database.review import service
     if existing is None:
         item_id = queue.add(DOMAIN, kind, ref_key, title, payload, conn=conn)
     elif existing["status"] == STATUS_OPEN:
+        queue.refresh(existing["id"], title, payload, conn=conn)
+        item_id = existing["id"]
+    elif existing["status"] == STATUS_RESOLVED and existing.get("resolved_by") == "auto":
+        conn.execute("UPDATE review_queue SET status = 'open', resolution = NULL, resolved_at = NULL, resolved_by = NULL "
+                     "WHERE id = ?", (existing["id"],))
         queue.refresh(existing["id"], title, payload, conn=conn)
         item_id = existing["id"]
     else:
@@ -148,6 +158,7 @@ def _put(conn, kind: str, ref_key: str, title: str, payload: dict, existing: dic
         service.annotate(conn, item_id)
     except Exception:
         logger.warning("Could not explain review item %s", item_id, exc_info=True)
+    conn.commit()
     return int(existing is None)
 
 
@@ -155,6 +166,7 @@ def _close(conn, item_ids: list[int], resolution: str) -> int:
     for item_id in item_ids:
         conn.execute("UPDATE review_queue SET status = ?, resolution = ?, resolved_at = ?, resolved_by = 'auto' "
                      "WHERE id = ? AND status = 'open'", (STATUS_RESOLVED, resolution, _now(), item_id))
+    conn.commit()
     return len(item_ids)
 
 
@@ -236,9 +248,21 @@ def _load_place(conn, place_id: int) -> tuple[list[dict], list[dict]]:
     return subs, visits
 
 
-def scan_places(conn, stops: dict | None = None) -> dict:
+def _in_scope(place_id: int, only: set[int] | None, live: set[int]) -> bool:
+    """True if this pass can say a card about the place no longer applies: it looked at it, or the place has gone."""
+    return only is None or place_id in only or place_id not in live
+
+
+def _pair_in_scope(ids: list[int], only: set[int] | None, live: set[int]) -> bool:
+    """A pair is judged only when both places were looked at, or one of them has gone."""
+    return only is None or all(i in only for i in ids) or any(i not in live for i in ids)
+
+
+def scan_places(conn, stops: dict | None = None, only: set[int] | None = None) -> dict:
     """The new_spot and spot_fit finders, one place at a time. ``stops`` is filled with each place's stretches."""
-    places = _places(conn)
+    every = _places(conn)
+    live = {p["id"] for p in every}
+    places = [p for p in every if only is None or p["id"] in only]
     spots, fits = _existing(conn, "new_spot"), _existing(conn, "spot_fit")
     fits_by_key = {f["ref_key"]: f for f in fits}
     totals: Counter = Counter()
@@ -283,11 +307,10 @@ def scan_places(conn, stops: dict | None = None) -> dict:
                 {"known_place_id": place["id"], "place": label, "sub_place_id": sub["id"], "name": sub["name"],
                  "latitude": sub["latitude"], "longitude": sub["longitude"], **fit}, fits_by_key.get(ref_key))
 
-    gone = [e["id"] for e in spots if e["status"] == STATUS_OPEN
-            and e["payload"].get("known_place_id") not in {p["id"] for p in places}]
+    gone = [e["id"] for e in spots if e["status"] == STATUS_OPEN and e["payload"].get("known_place_id") not in live]
     totals["closed"] += _close(conn, covered + gone, "covered or removed")
-    totals["closed"] += _close(conn, [f["id"] for f in fits if f["status"] == STATUS_OPEN and f["ref_key"] not in wanted_fits],
-                               "no longer needed")
+    totals["closed"] += _close(conn, [f["id"] for f in fits if f["status"] == STATUS_OPEN and f["ref_key"] not in wanted_fits
+                                      and _in_scope(f["payload"].get("known_place_id"), only, live)], "no longer needed")
     return {"new_spots": totals["new_spot"], "fits": totals["spot_fit"], "closed": totals["closed"]}
 
 
@@ -356,9 +379,11 @@ def shrink_for(place: dict, neighbours: list[dict], stops: list[dict], subs: lis
             "points": _sample(stops)}
 
 
-def scan_overlaps(conn, stops: dict) -> dict:
+def scan_overlaps(conn, stops: dict, only: set[int] | None = None) -> dict:
     """The place_overlap finder: judged on the circles each place needs, not the ones it has."""
-    places = _places(conn)
+    every = _places(conn)
+    live = {p["id"] for p in every}
+    places = [p for p in every if only is None or p["id"] in only]
     visits = conn.execute("SELECT known_place_id AS place, arrived_at, departed_at FROM place_visits_cleaned "
                           "WHERE departed_at IS NOT NULL ORDER BY arrived_at").fetchall()
     moves: Counter = Counter()
@@ -394,17 +419,21 @@ def scan_overlaps(conn, stops: dict) -> dict:
                        "moves": count, "distance_m": round(distance), "overlap_m": round(overlap)}
             raised += _put(conn, "place_overlap", key, f"{first['name']} and {second['name']} may be one place",
                            payload, by_key.get(key))
-    closed = _close(conn, [e["id"] for k, e in by_key.items() if e["status"] == STATUS_OPEN and k not in wanted],
+    closed = _close(conn, [e["id"] for k, e in by_key.items() if e["status"] == STATUS_OPEN and k not in wanted
+                           and _pair_in_scope([int(i) for i in k.split("|")], only, live)],
                     "merged, or no longer overlapping once cut to size")
     return {"overlaps": raised, "closed": closed}
 
 
-def scan_radii(conn, stops: dict) -> dict:
+def scan_radii(conn, stops: dict, only: set[int] | None = None) -> dict:
     """The place_radius finder."""
     places = _places(conn)
+    live = {p["id"] for p in places}
     by_key = {e["ref_key"]: e for e in _existing(conn, "place_radius")}
     wanted, raised = set(), 0
     for place in places:
+        if only is not None and place["id"] not in only:
+            continue
         fit = shrink_for(place, [n for n in places if n["id"] != place["id"]],
                          stops.get(place["id"], []) + _open_visit_stops(conn, place["id"]),
                          _place_circles(conn, place["id"]))
@@ -416,8 +445,8 @@ def scan_radii(conn, stops: dict) -> dict:
                        {"known_place_id": place["id"], "place": place["name"], "latitude": place["latitude"],
                         "longitude": place["longitude"], "own_radius_m": place["own_radius_m"], **fit},
                        by_key.get(key))
-    closed = _close(conn, [e["id"] for k, e in by_key.items() if e["status"] == STATUS_OPEN and k not in wanted],
-                    "no longer needed")
+    closed = _close(conn, [e["id"] for k, e in by_key.items() if e["status"] == STATUS_OPEN and k not in wanted
+                           and _in_scope(int(k.split("|")[0]), only, live)], "no longer needed")
     return {"radii": raised, "closed": closed}
 
 
@@ -440,12 +469,15 @@ def pin_for(place: dict, neighbours: list[dict], stops: list[dict], subs: list[d
             "new_radius_m": max(place["radius_m"], 25 * math.ceil(need / 25)), "points": _sample(stops)}
 
 
-def scan_pins(conn, stops: dict) -> dict:
+def scan_pins(conn, stops: dict, only: set[int] | None = None) -> dict:
     """The place_pin finder. A dismissed pin is not raised again until the pin itself moves."""
     places = _places(conn)
+    live = {p["id"] for p in places}
     by_key = {e["ref_key"]: e for e in _existing(conn, "place_pin")}
     wanted, raised = set(), 0
     for place in places:
+        if only is not None and place["id"] not in only:
+            continue
         fit = pin_for(place, [n for n in places if n["id"] != place["id"]],
                       stops.get(place["id"], []) + _open_visit_stops(conn, place["id"]),
                       _place_circles(conn, place["id"]))
@@ -457,22 +489,22 @@ def scan_pins(conn, stops: dict) -> dict:
                        {"known_place_id": place["id"], "place": place["name"], "latitude": place["latitude"],
                         "longitude": place["longitude"], "own_radius_m": place["own_radius_m"], **fit},
                        by_key.get(key))
-    closed = _close(conn, [e["id"] for k, e in by_key.items() if e["status"] == STATUS_OPEN and k not in wanted],
-                    "no longer needed")
+    closed = _close(conn, [e["id"] for k, e in by_key.items() if e["status"] == STATUS_OPEN and k not in wanted
+                           and _in_scope(int(k.split("|")[0]), only, live)], "no longer needed")
     return {"pins": raised, "closed": closed}
 
 
-def scan(conn=None) -> dict:
-    """Run the sub-place and place finders, unless SUB_PLACE_SUGGESTIONS is off."""
+def scan(conn=None, only: set[int] | None = None) -> dict:
+    """Run the sub-place and place finders, unless SUB_PLACE_SUGGESTIONS is off. ``only`` limits them to those places."""
     if general.SUB_PLACE_SUGGESTIONS != "on":
         return {"mode": "off"}
 
     def run(c):
         stops: dict = {}
-        result = {"places": scan_places(c, stops)}
-        result["overlaps"] = scan_overlaps(c, stops)
-        result["radii"] = scan_radii(c, stops)
-        result["pins"] = scan_pins(c, stops)
+        result = {"places": scan_places(c, stops, only)}
+        result["overlaps"] = scan_overlaps(c, stops, only)
+        result["radii"] = scan_radii(c, stops, only)
+        result["pins"] = scan_pins(c, stops, only)
         c.commit()
         return result
 

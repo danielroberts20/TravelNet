@@ -40,6 +40,7 @@ from database.transaction.decisions import table as category_decisions_table
 from database.transaction.aliases import table as transaction_aliases_table
 from database.review.queue import table as review_queue_table
 from database.review.actions import table as review_actions_table
+from database.review.place_changes import table as place_changes_table
 from database.review.rules import table as review_rules_table
 from database.banking.accounts import table as bank_accounts_table
 from database.banking.staging import table as transactions_staging_table
@@ -108,6 +109,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     gap_annotations_table,
     known_places_table,     # known_places + place_visits (must follow places_table)
     sub_places_table,       # sub_place_types + sub_places (must follow known_places_table)
+    place_changes_table,    # places edited since their review cards were worked out (triggers on the two above)
     visit_sub_places_table, # which sub-places each visit touched (must follow sub_places_table)
     visit_sub_place_status_table,  # whether each visit's sub-place is known
     weather_table,
