@@ -19,6 +19,7 @@ from database.review import ml_journey_mode, ml_phase_change, ml_surprise_day
 from ml.core import runner
 from ml.features import journeys, phase
 from ml.features.build import rebuild
+from ml.location.novelty.data import recount_from
 from notifications import notify_on_completion, log_on_success, record_flow_result
 from scheduled_tasks.daily_summary.location import sync_anomaly_score, sync_travel_phase
 
@@ -28,10 +29,15 @@ JOURNEY_DAYS = 3
 
 @task
 def rebuild_features(since: str | None = None) -> dict:
+    backfill = since is not None
     since = since or (datetime.now(timezone.utc) - timedelta(days=REBUILD_DAYS)).date().isoformat()
     conn = get_conn()
     try:
-        return rebuild(conn, since)
+        out = rebuild(conn, since)
+        if backfill:                       # movement novelty reads the GPS itself, so tell it to go back as far
+            out["novelty_days"] = recount_from(conn, since)
+            conn.commit()
+        return out
     finally:
         conn.close()
 

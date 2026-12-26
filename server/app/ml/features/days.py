@@ -2,7 +2,7 @@
 ml/features/days.py
 ~~~~~~~~~~~~~~~~~~~
 Day facts (ml_day_facts): the base of each local day and what was done from it. Only data up to the end of the day is
-used, apart from the fix that ends a silence (see common.covered). `phase` is left empty for L06's rule.
+used, apart from the fix that ends a silence (see common.covered). `phase` is left to its own rule (phase.py).
 """
 from __future__ import annotations
 

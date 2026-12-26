@@ -96,8 +96,9 @@ def set_serving(conn, model: str, run_id: int) -> None:
     conn.execute("UPDATE ml_runs SET serving = (id = ?) WHERE model = ?", (run_id, model))
 
 
-def record_predictions(conn, spec: ModelSpec, run_id, rows, source: str) -> int:
-    """Write the rows that have a ts_key. A prediction is written once; a model that trains nothing rewrites its own."""
+def record_predictions(conn, spec: ModelSpec, run_id, rows, source: str, window=()) -> int:
+    """Write the rows that have a ts_key. A prediction is written once; a model that trains nothing rewrites its own,
+    and what it no longer says about the dates in `window` goes."""
     conflict = "DO NOTHING" if spec.trains else (
         "DO UPDATE SET value = excluded.value, run_id = excluded.run_id, actual = NULL, surprise = NULL "
         "WHERE value IS NOT excluded.value")
@@ -105,6 +106,12 @@ def record_predictions(conn, spec: ModelSpec, run_id, rows, source: str) -> int:
                source) for r in rows if "ts_key" in r]
     conn.executemany("INSERT INTO ml_predictions (model, run_id, ts_key, key, value, source) VALUES (?, ?, ?, ?, ?, ?) "
                      f"ON CONFLICT (model, ts_key, key, source) {conflict}", values)
+    if not spec.trains:
+        said = {(v[2], v[3]) for v in values}
+        for day in window:
+            old = conn.execute("SELECT id, ts_key, key FROM ml_predictions WHERE model = ? AND source = ? AND ts_key >= ? "
+                               "AND ts_key < ?", (spec.name, source, day, f"{day}U")).fetchall()     # 'U' follows 'T'
+            conn.executemany("DELETE FROM ml_predictions WHERE id = ?", [(r[0],) for r in old if (r[1], r[2]) not in said])
     return len(values)
 
 
