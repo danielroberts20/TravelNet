@@ -26,7 +26,7 @@ SHORT_HOURS = 5.0           # asleep time under this raises a card
 SILENT_MIN = 60             # no watch reading for this long after the sleep record ends
 SKEW_MIN = 2                # readings this close to the end belong to the night itself
 SESSION_GAP_H = 3           # a longer break starts another sleep session
-SETTLE_H = 12               # leave a night this long, so late health data can arrive
+SETTLE_H = 2                # leave a night this long, so a sleep still being synced is not asked about
 MAX_NEW = 50                # per scan, newest first
 
 ANSWERS = {

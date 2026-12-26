@@ -22,6 +22,19 @@ def _append_backup(directory, data: dict) -> None:
         f.write(json.dumps(data, ensure_ascii=False) + "\n")
 
 
+def _ask_about_short_nights() -> None:
+    """Raise a review card as soon as a short or cut-off night's data is in (database/review/low_sleep.py), rather than
+    at the next daily health check. A failure here never affects the upload."""
+    try:
+        from database.connection import get_conn
+        from database.review import low_sleep
+
+        with get_conn() as conn:
+            low_sleep.scan(conn, days=3)
+    except Exception:
+        logger.warning("Could not look for short nights after the upload", exc_info=True)
+
+
 @router.post("/data", dependencies=[Depends(require_health_token)])
 async def upload_health(
     data: dict[str, Any],
@@ -42,6 +55,7 @@ async def upload_health(
         raise HTTPException(status_code=422, detail="Empty payload")
 
     background_tasks.add_task(handle_health_upload, health_data)
+    background_tasks.add_task(_ask_about_short_nights)      # runs after the insert above
     logger.info(f"Successfully received health upload with {metric_count} metrics.")
     return {"status": "success", "metrics_received": metric_count}
 

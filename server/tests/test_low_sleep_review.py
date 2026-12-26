@@ -81,7 +81,7 @@ def test_scan_raises_short_and_cut_off_nights_once(env):
     night(env, "2031-03-13", "00:00", "02:00")           # split sleep that adds up to enough
     night(env, "2031-03-13", "08:00", "12:00")
     reading(env, "2031-03-13T12:05:00Z")
-    night(env, "2031-03-20", "02:00", "03:00")           # ended under 12 hours ago: left for later
+    night(env, "2031-03-20", "10:00", "11:00")           # ended under 2 hours ago: left for later
     assert low_sleep.scan(env, now=NOW) == {"raised": 2}
     assert set(items(env)) == {"2031-03-10", "2031-03-12"}
     assert items(env)["2031-03-12"]["suggested_action"] == "watch_died"
