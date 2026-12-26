@@ -1,4 +1,5 @@
 from collections import defaultdict
+from contextlib import closing
 from datetime import datetime
 import io
 import logging
@@ -9,9 +10,10 @@ import pandas as pd  # type: ignore
 
 from config.general import DATA_DIR, INTERVAL_MINUTES
 from upload.health.constants import METRIC_AGGREGATION, SNAKE_TO_DISPLAY
-from database.health.table import table as health_table, HealthQuantityRecord
-from database.health.heart_rate.table import table as heart_rate_table, HeartRateRecord
-from database.health.sleep.table import table as sleep_table, SleepRecord
+from database.connection import get_conn
+from database.health.replace import (LIVE, Changes, HealthTables, is_hourly, iso, replace_points, replace_sleep,
+                                     replaced_spans)
+from scheduled_tasks import refresh_health
 
 logger = logging.getLogger(__name__)
 
@@ -57,19 +59,13 @@ def _parse_sources(point: dict) -> list[str]:
 # Metric handlers
 # ---------------------------------------------------------------------------
 
-def handle_standard_metric(display_name: str, units: str, data: list[dict]):
-    """Handle metrics with a simple `qty` field per data point.
-
-    Buckets data points into INTERVAL_MINUTES windows and aggregates
-    according to METRIC_AGGREGATION rules.
-    """
-    # bucket_ts -> list of qty values
+def _quantity_rows(display_name: str, units: str, data: list[dict], value_of) -> tuple[dict, list]:
+    """Bucket a metric's points. Returns ({(timestamp, source): (value, unit)}, replaced time spans)."""
     buckets: dict[int, list[float]] = defaultdict(list)
     bucket_sources: dict[int, set[str]] = defaultdict(set)
 
     for point in data:
-        qty = point.get("qty")
-        if qty is None:
+        if point.get("qty") is None:
             continue
         try:
             unix_ts = parse_unix(point["date"])
@@ -77,18 +73,29 @@ def handle_standard_metric(display_name: str, units: str, data: list[dict]):
             logger.warning("Skipping data point for %s - bad date: %s", display_name, e)
             continue
         bucket_ts = bucket_timestamp(unix_ts, INTERVAL_MINUTES)
-        buckets[bucket_ts].append(float(qty))
+        buckets[bucket_ts].append(float(point["qty"]))
         bucket_sources[bucket_ts].update(_parse_sources(point))
 
-    agg_type = _get_agg_type(display_name, display_name)
-
+    rows = {}
     for bucket_ts, values in buckets.items():
-        aggregated_value = _aggregate(values, agg_type)
         for source in (list(bucket_sources[bucket_ts]) or [None]):
-            health_table.insert(HealthQuantityRecord(bucket_ts, display_name, aggregated_value, units, source))
+            rows[(iso(bucket_ts), source)] = (value_of(values), units)
+    return rows, replaced_spans(list(buckets), is_hourly(data), INTERVAL_MINUTES * 60)
 
 
-def handle_heart_rate(display_name: str, data: list[dict]):
+def handle_standard_metric(display_name: str, units: str, data: list[dict], tables: HealthTables = LIVE) -> Changes:
+    """Handle metrics with a simple `qty` field per data point.
+
+    Buckets data points into INTERVAL_MINUTES windows and aggregates
+    according to METRIC_AGGREGATION rules.
+    """
+    agg_type = _get_agg_type(display_name, display_name)
+    rows, spans = _quantity_rows(display_name, units, data, lambda values: _aggregate(values, agg_type))
+    with closing(get_conn()) as conn:
+        return Changes(quantity=replace_points(conn, tables.quantity, ("value", "unit"), rows, spans, display_name))
+
+
+def handle_heart_rate(display_name: str, data: list[dict], tables: HealthTables = LIVE) -> Changes:
     """Handle Heart Rate metric which has Min/Avg/Max fields per data point."""
     # bucket_ts -> {"Min": [...], "Avg": [...], "Max": [...]}
     buckets: dict[int, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
@@ -101,28 +108,32 @@ def handle_heart_rate(display_name: str, data: list[dict]):
             logger.warning("Skipping heart rate point - bad date: %s", e)
             continue
         bucket_ts = bucket_timestamp(unix_ts, INTERVAL_MINUTES)
-        for field in ("Min", "Avg", "Max"):
-            val = point.get(field)
+        for part in ("Min", "Avg", "Max"):
+            val = point.get(part)
             if val is not None:
-                buckets[bucket_ts][field].append(float(val))
+                buckets[bucket_ts][part].append(float(val))
         bucket_sources[bucket_ts].update(_parse_sources(point))
 
-    for bucket_ts, field_values in buckets.items():
-        min_bpm = min(field_values["Min"]) if "Min" in field_values else None
-        avg_bpm = statistics.mean(field_values["Avg"]) if "Avg" in field_values else None
-        max_bpm = max(field_values["Max"]) if "Max" in field_values else None
-        if min_bpm is not None and avg_bpm is not None and max_bpm is not None:
-            for source in (list(bucket_sources[bucket_ts]) or [None]):
-                heart_rate_table.insert(HeartRateRecord(bucket_ts, min_bpm, avg_bpm, max_bpm, source))
+    rows, kept = {}, []
+    for bucket_ts, values in buckets.items():
+        if not all(part in values for part in ("Min", "Avg", "Max")):
+            continue
+        triplet = (min(values["Min"]), statistics.mean(values["Avg"]), max(values["Max"]))
+        for source in (list(bucket_sources[bucket_ts]) or [None]):
+            rows[(iso(bucket_ts), source)] = triplet
+        kept.append(bucket_ts)
+
+    spans = replaced_spans(kept, is_hourly(data), INTERVAL_MINUTES * 60)
+    with closing(get_conn()) as conn:
+        return Changes(quantity=replace_points(conn, tables.heart_rate, ("min_bpm", "avg_bpm", "max_bpm"), rows, spans))
 
 
-def handle_sleep_analysis(display_name: str, data: list[dict]):
+def handle_sleep_analysis(display_name: str, data: list[dict], tables: HealthTables = LIVE) -> Changes:
     """Handle unaggregated Sleep Analysis segments.
 
     Each data point has startDate/endDate and a sleep stage value.
-    Stored as a duration entry bucketed to startDate, with end timestamp
-    and stage in value_json.
     """
+    segments = []
     for point in data:
         try:
             start_unix = parse_unix(point["startDate"])
@@ -133,35 +144,24 @@ def handle_sleep_analysis(display_name: str, data: list[dict]):
 
         qty = point.get("qty")
         stage = point.get("value", "Unspecified")
-        sources = _parse_sources(point)
         duration_hr = float(qty) if qty is not None else 0.0
 
-        for source in (sources or [None]):
-            sleep_table.insert(SleepRecord(start_unix, end_unix, stage, duration_hr, source))
+        for source in (_parse_sources(point) or [None]):
+            segments.append((iso(start_unix), iso(end_unix), stage, duration_hr, source))
+
+    with closing(get_conn()) as conn:
+        return Changes(sleep=replace_sleep(conn, tables.sleep, segments))
 
 
-def handle_special_qty(display_name: str, units: str, data: list[dict], extra_field: str):
+def handle_special_qty(display_name: str, units: str, data: list[dict], extra_field: str,
+                       tables: HealthTables = LIVE) -> Changes:
     """Handle metrics that have a qty value plus one categorical extra field.
 
-    Used for: Handwashing (value).
-
-    These are not bucketed/aggregated -- each event is stored individually
-    since the categorical field would be lost in aggregation.
+    Used for: Handwashing (value). One row per bucket; the last event in it wins.
     """
-    for point in data:
-        try:
-            unix_ts = parse_unix(point["date"])
-        except (KeyError, ValueError) as e:
-            logger.warning("Skipping %s point - bad date: %s", display_name, e)
-            continue
-        bucket_ts = bucket_timestamp(unix_ts, INTERVAL_MINUTES)
-        qty = point.get("qty")
-        extra = point.get(extra_field)
-        sources = _parse_sources(point)
-        value = float(qty) if qty is not None else None
-        if value is not None:
-            for source in (sources or [None]):
-                health_table.insert(HealthQuantityRecord(bucket_ts, display_name, value, units, source))
+    rows, spans = _quantity_rows(display_name, units, data, lambda values: values[-1])
+    with closing(get_conn()) as conn:
+        return Changes(quantity=replace_points(conn, tables.quantity, ("value", "unit"), rows, spans, display_name))
 
 
 # ---------------------------------------------------------------------------
@@ -181,30 +181,33 @@ SNAKE_ALIASES: dict[str, str] = {
 }
 
 
-def _dispatch(snake_name: str, units: str, data: list[dict]) -> None:
+def _dispatch(snake_name: str, units: str, data: list[dict], tables: HealthTables = LIVE) -> Changes:
     """Route a single metric to its dedicated handler."""
     snake_name = SNAKE_ALIASES.get(snake_name, snake_name)
     display_name = SNAKE_TO_DISPLAY.get(snake_name)
     if display_name is None:
         logger.warning("Unknown metric '%s' - no display name mapping, skipping.", snake_name)
-        return
+        return Changes()
 
     if snake_name == "heart_rate":
-        handle_heart_rate(display_name, data)
-    elif snake_name == "sleep_analysis":
-        handle_sleep_analysis(display_name, data)
-    elif snake_name == "handwashing":
-        handle_special_qty(display_name, units, data, "value")
-    else:
-        handle_standard_metric(display_name, units, data)
+        return handle_heart_rate(display_name, data, tables)
+    if snake_name == "sleep_analysis":
+        return handle_sleep_analysis(display_name, data, tables)
+    if snake_name == "handwashing":
+        return handle_special_qty(display_name, units, data, "value", tables)
+    return handle_standard_metric(display_name, units, data, tables)
 
 
 # ---------------------------------------------------------------------------
 # Entry points
 # ---------------------------------------------------------------------------
 
-def handle_health_upload(data: dict[str, Any]) -> None:
-    """Process a full Health Auto Export payload and insert each metric into the DB."""
+def handle_health_upload(data: dict[str, Any], tables: HealthTables = LIVE) -> None:
+    """Process a full Health Auto Export payload into ``tables``.
+
+    A newer upload replaces what is stored for the same metric and time span (database/health/replace.py). For the
+    live tables, the daily summary of every day that changed is then recalculated.
+    """
     logger.info("Processing health data in the background...")
 
     metrics = data.get("metrics")
@@ -214,6 +217,7 @@ def handle_health_upload(data: dict[str, Any]) -> None:
 
     processed = 0
     skipped = 0
+    changes = Changes()
 
     for metric_obj in metrics:
         snake_name = metric_obj.get("name")
@@ -232,7 +236,9 @@ def handle_health_upload(data: dict[str, Any]) -> None:
 
         logger.info("Processing metric '%s' (%d points)...", snake_name, len(points))
         try:
-            _dispatch(snake_name, units, points)
+            changed = _dispatch(snake_name, units, points, tables)
+            changes.quantity |= changed.quantity
+            changes.sleep |= changed.sleep
             processed += 1
         except Exception as e:
             logger.error("Error processing metric '%s': %s", snake_name, e, exc_info=True)
@@ -241,6 +247,9 @@ def handle_health_upload(data: dict[str, Any]) -> None:
     logger.info(
         f"Finished processing health data: {processed} metrics processed, {skipped} skipped."
     )
+
+    if tables == LIVE and changes:
+        refresh_health.refresh(changes.quantity, changes.sleep)
 
 
 # ---------------------------------------------------------------------------

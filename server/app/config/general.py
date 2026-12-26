@@ -562,7 +562,7 @@ HEALTH_GAP_EXPORT_VERIFY_DELAY_HOURS = editable("HEALTH_GAP_EXPORT_VERIFY_DELAY_
 
 HEALTH_GAP_EXPORT_PAD_HOURS = editable("HEALTH_GAP_EXPORT_PAD_HOURS", "Padding (hours) either side of a gap in the suggested HAE export range", group="Health")(2)
 
-HEALTH_GAP_PULL_PAD_HOURS = editable("HEALTH_GAP_PULL_PAD_HOURS", "Padding (hours) either side of a gap when pulling it from the phone. Generous on purpose: re-pulled rows that already exist are ignored, so extra padding only costs bandwidth", group="Health")(12)
+HEALTH_GAP_PULL_PAD_HOURS = editable("HEALTH_GAP_PULL_PAD_HOURS", "Padding (hours) either side of a gap when pulling it from the phone. Generous on purpose: re-pulled rows replace the stored ones, so extra padding only costs bandwidth", group="Health")(12)
 
 HEALTH_GAP_RECOVERY_COOLDOWN_HOURS = editable("HEALTH_GAP_RECOVERY_COOLDOWN_HOURS", "Minimum hours between recovery notifications for the same unrecovered gap. Keep below 24 so the daily check's schedule jitter never skips a day", group="Health")(20)
 
