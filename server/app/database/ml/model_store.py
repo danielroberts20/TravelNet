@@ -74,6 +74,12 @@ class MlModelTables(BaseTable[MlModelRecord]):
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_ml_labels_ref ON ml_labels(kind, ref_key)")
+            # The answers about short nights, on their own: what the Dashboard and Trevor read (database/health/sleep/labels.py).
+            conn.execute("""
+                CREATE VIEW IF NOT EXISTS sleep_night_labels AS
+                SELECT ref_key AS night, value AS issue, created_at FROM ml_labels
+                WHERE kind = 'low_sleep' AND superseded_by IS NULL
+            """)
 
     def insert(self, record: MlModelRecord) -> None:
         pass

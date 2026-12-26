@@ -22,6 +22,7 @@ from prefect.logging import get_run_logger
 
 from notifications import record_flow_result, notify_on_completion, log_on_success
 from database.connection import to_iso_str
+from database.health.sleep.labels import is_incomplete
 from scheduled_tasks.daily_summary.base import Domain, closed_after
 from config.general import THRESHOLD_HR_BPM
 
@@ -156,6 +157,15 @@ def _sleep(conn, ctx: dict) -> dict:
         dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
         return to_iso_str(dt.astimezone(tz))
 
+    if is_incomplete(conn, ctx["date"]):   # the watch stopped recording: only the bedtime is known
+        return {
+            "wake_time_local": None, "sleep_time_local": to_local(sleep_ts),
+            "sleep_hours": None, "awake_hours": None,
+            "deep_sleep_hours": None, "rem_sleep_hours": None,
+            "light_sleep_hours": None, "sleep_efficiency_pct": None,
+            "restorative_sleep_pct": None,
+        }
+
     return {
         "wake_time_local":       to_local(wake_ts),
         "sleep_time_local":      to_local(sleep_ts),
@@ -171,7 +181,7 @@ def _sleep(conn, ctx: dict) -> dict:
 
 def _sleep_midpoint(conn, ctx: dict) -> dict:
     sleep_ts, wake_ts = _find_primary_sleep_session(conn, ctx)
-    if not sleep_ts or not wake_ts:
+    if not sleep_ts or not wake_ts or is_incomplete(conn, ctx["date"]):
         return {"sleep_midpoint_hr": None}
 
     tz = ZoneInfo(ctx["timezone"])
