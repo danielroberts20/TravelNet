@@ -78,10 +78,10 @@ def build_facts(conn, p: dict) -> dict:
                    AND {moved_money()} AND amount_gbp < 0 ORDER BY amount_gbp LIMIT 25""", _shift(day, -1), _shift(day, 1)),
         lambda r: f"payment {r['d']}, {_clip(r['n'], 50)}, {r['category']}, GBP {r['g']:.0f}"
                   + (" [FLAGGED]" if (r["id"], r["source"], r["currency"]) in marked else ""))
-    add("N", q("SELECT substr(noted_at, 1, 10) d, noted_at, merchant, description FROM spend_notes WHERE substr(noted_at, 1, 10) BETWEEN ? AND ?",
+    add("N", q("SELECT substr(noted_at, 1, 10) d, noted_at, merchant, description, token_id FROM spend_notes WHERE deleted_at IS NULL AND substr(noted_at, 1, 10) BETWEEN ? AND ?",
                _shift(day, -1), _shift(day, 1)),
         lambda r: f"note typed at payment {r['d']}, {_clip(r['merchant'], 50)}, {_clip(r['description'], 200)}"
-                  + (f", typed while at {_clip(at, 60)}" if (at := _place_at(conn, r["noted_at"])) else ""))
+                  + (f", typed while at {_clip(at, 60)}" if r["token_id"] != "dashboard" and (at := _place_at(conn, r["noted_at"])) else ""))
     add("V", q("""SELECT substr(v.arrived_at, 1, 10) d, k.id place, k.label, SUM(v.duration_mins) m FROM place_visits_cleaned v
                   JOIN known_places k ON k.id = v.known_place_id
                   WHERE substr(v.arrived_at, 1, 10) BETWEEN ? AND ? AND k.label IS NOT NULL
