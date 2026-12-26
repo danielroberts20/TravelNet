@@ -33,6 +33,8 @@ ANSWERS = (("walk", "Walk"), ("run", "Run"), ("cycle", "Cycle"), ("car", "Car or
            ("train", "Train, tram or tube"), ("boat", "Boat or ferry"), ("flight", "Flight"),
            ("mixed", "More than one"), ("not_a_journey", "Not a journey"))
 LABELS = dict(ANSWERS)
+# What "More than one" can be made of.
+MIXABLE = [(value, label) for value, label in ANSWERS if value not in ("mixed", "not_a_journey")]
 UNSURE = {"unknown": 1.0, "road": 0.8, "cycle": 0.6, "run": 0.6, "walk": 0.2}
 # What a transport payment says, by sub-category. Anything else (tolls aside, a repair) says nothing about one journey.
 PAID_BY = {"Ride-share": ("car",), "Parking": ("car",), "Fuel": ("car",), "Car Hire": ("car",),
@@ -109,9 +111,25 @@ def _generic() -> list[dict]:
 
 
 def _answers(highlight: set[str]) -> list[dict]:
-    """One tap each: ``chip`` actions are drawn as a row of small buttons."""
-    return [{"id": f"mode_{value}", "label": label, "chip": True, "highlight": value in highlight, "reversible": True,
-             "needs": [], "defaults": {}, "consequence": ""} for value, label in ANSWERS]
+    """``chip`` actions are drawn as a row of small buttons: one tap each, except "More than one", which first asks which
+    ones (``needs`` modes, ticked from ``options``)."""
+    out = [{"id": f"mode_{value}", "label": label, "chip": True, "highlight": value in highlight, "reversible": True,
+            "needs": [], "defaults": {}, "consequence": ""} for value, label in ANSWERS]
+    for action in out:
+        if action["id"] == "mode_mixed":
+            action.update(needs=["modes"], options=[list(pair) for pair in MIXABLE])
+    return out
+
+
+def _mixed_modes(params: dict) -> list[str]:
+    """The ticked modes, in the order of the buttons."""
+    ticked = params.get("modes")
+    if not isinstance(ticked, list) or any(m not in dict(MIXABLE) for m in ticked):
+        raise ValueError("tick the ways you travelled")
+    modes = [value for value, _ in MIXABLE if value in ticked]
+    if len(modes) < 2:
+        raise ValueError("tick at least two ways you travelled")
+    return modes
 
 
 def _hash(ex: dict) -> str:
@@ -248,17 +266,21 @@ def apply(conn, item: dict, action: str, params: dict, ctx: dict) -> dict | None
     segment = _segment(conn, item["payload"])
     if segment is None:
         raise ValueError("that journey is no longer there")
+    detail = {"rule_mode": json.loads(segment["features_json"] or "{}").get("rule_mode")}
+    resolution = LABELS[value]
+    if value == "mixed":
+        detail["modes"] = _mixed_modes(params)
+        resolution = f"{resolution}: {' + '.join(LABELS[m] for m in detail['modes'])}"
     old = [r[0] for r in conn.execute(
         "SELECT id FROM ml_labels WHERE kind = ? AND ref_key = ? AND superseded_by IS NULL", (KIND, item["ref_key"]))]
-    guess = json.loads(segment["features_json"] or "{}").get("rule_mode")
     label_id = conn.execute(
         "INSERT INTO ml_labels (kind, ref_key, start_ts, end_ts, value, detail_json, source) "
         "VALUES (?, ?, ?, ?, ?, ?, 'review')",
         (KIND, item["ref_key"], segment["start_ts"], segment["end_ts"], value,
-         json.dumps({"rule_mode": guess}))).lastrowid
+         json.dumps(detail))).lastrowid
     conn.executemany("UPDATE ml_labels SET superseded_by = ? WHERE id = ?", [(label_id, i) for i in old])
     journeys.apply_labels(conn)
-    return {"close": ("resolved", LABELS[value]),
+    return {"close": ("resolved", resolution),
             "ledger": {"table": "ml_labels", "label_id": label_id, "superseded": old}}
 
 
