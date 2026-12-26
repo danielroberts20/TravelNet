@@ -9,8 +9,11 @@ Finders that raise Health review items (domain ``health``) into the shared revie
                     would be counted twice. One item per night, not per pair. A night is the UTC date the earlier record starts,
                     so one that crosses midnight UTC can show as two items.
 
+    low_sleep       a short night, or one the watch stopped recording (database/review/low_sleep.py). One item per
+                    local date, over all history.
+
 Each finder is idempotent: an item is identified by its ref_key, so a second scan never duplicates one, and an item the
-owner dismissed is never raised again. ``scan`` runs both. It is called from the Check Health Gaps flow and from the
+owner dismissed is never raised again. ``scan`` runs all three. It is called from the Check Health Gaps flow and from the
 Health hub's "Scan now" button (POST /upload/review-queue/scan/health).
 """
 
@@ -18,6 +21,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from database.connection import get_conn
+from database.review import low_sleep
 from database.review.queue import table as queue
 
 logger = logging.getLogger(__name__)
@@ -112,7 +116,7 @@ def _explain(conn, item_id: int) -> None:
 def scan(conn=None) -> dict:
     """Run every Health finder. Safe to call as often as you like."""
     def run(c):
-        return {"hr_spikes": scan_hr_spikes(c), "sleep_overlaps": scan_sleep_overlaps(c)}
+        return {"hr_spikes": scan_hr_spikes(c), "sleep_overlaps": scan_sleep_overlaps(c), "low_sleep": low_sleep.scan(c)}
 
     if conn is not None:
         return run(conn)
