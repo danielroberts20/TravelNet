@@ -17,7 +17,7 @@ from prefect.logging import get_run_logger
 from config.editable import get_value
 from database.connection import get_conn
 from database.review import ml_cluster_suggestion, ml_journey_mode, ml_phase_change, ml_place_type, ml_surprise_day
-from ml.core import runner
+from ml.core import registry, runner
 from ml.features import journeys, phase
 from ml.features.build import rebuild
 from ml.location.novelty.data import recount_from
@@ -27,6 +27,7 @@ from scheduled_tasks.daily_summary.location import sync_anomaly_score, sync_trav
 
 REBUILD_DAYS = 7
 JOURNEY_DAYS = 3
+AFTER_JOURNEYS = ("loc_transport",)   # they guess about journeys, so run once those are rebuilt
 
 
 @task
@@ -108,6 +109,7 @@ def build_journeys(since: str | None = None) -> dict:
     conn = get_conn()
     try:
         out = journeys.rebuild(conn, since)
+        out["models"] = runner.run_daily(list(AFTER_JOURNEYS), conn=conn)
         out["cards"] = ml_journey_mode.raise_cards(conn)
         return out
     finally:
@@ -121,7 +123,7 @@ def ml_location_daily_flow(since: str | None = None):
     logger.info("Feature layer rebuilt: %s", features)
     phases = mark_phases()
     logger.info("Trip phases: %s", phases)
-    models = runner.run_daily()
+    models = runner.run_daily([m.name for m in registry.MODELS if m.name not in AFTER_JOURNEYS])
     surprise = surprising_days()
     logger.info("Surprising days: %s", surprise)
     places = place_suggestions()
@@ -130,6 +132,7 @@ def ml_location_daily_flow(since: str | None = None):
     logger.info("Place types: %s", types)
     found = build_journeys(since)      # last: nothing above reads journeys, so a failure here holds nothing up
     logger.info("Journeys: %s", found)
+    models = {**models, **found.pop("models", {})}
     result = {"features": features, "phases": phases, "models": models, "surprise": surprise, "places": places,
               "types": types,
               "journeys": found}

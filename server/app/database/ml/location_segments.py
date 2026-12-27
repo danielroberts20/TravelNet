@@ -2,7 +2,7 @@
 database/ml/location_segments.py
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Journeys: built by ml/features/journeys.py with a mode guessed from speed (source 'rule') or given by the owner
-(source 'label'). ``mode`` may be 'unknown'; a model (L11) will write source 'model'.
+(source 'label'). ``mode`` may be 'unknown'; the transport model writes source 'model' while it is live.
 """
 from dataclasses import dataclass
 

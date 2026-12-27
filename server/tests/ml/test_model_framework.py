@@ -38,9 +38,12 @@ def db(tmp_path):
     from database.transition.timezone.table import table as zones
     from database.ml.place_types import table as types
     from database.transaction.table import table as money
+    from database.health.workouts.table import table as workouts
+    from database.ml.location_segments import table as segments
     path = tmp_path / "t.db"
     with patch("database.connection.DB_FILE", path):
-        for t in (runs, framework, geo, overland, places, noise, periods, flights, zones, features, cells, subs, types, money):
+        for t in (runs, framework, geo, overland, places, noise, periods, flights, zones, features, cells, subs, types, money,
+                  workouts, segments):
             t.init()
         noise.init_clean_view()
     conn = _connect(path)

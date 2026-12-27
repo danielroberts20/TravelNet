@@ -210,7 +210,8 @@ def choose(candidates: list[dict], asked: list[dict], room: int) -> list[dict]:
         def score(s):
             shape = _shape(s)
             apart = min((math.dist(shape, other) for other in seen), default=1.0)
-            return UNSURE.get(s["mode"], 0.5) + min(apart, 1.5), s["start_ts"]
+            guess = json.loads(s["features_json"] or "{}").get("rule_mode", s["mode"])
+            return UNSURE.get(guess, 0.5) + min(apart, 1.5), s["start_ts"]
         best = max(left, key=score)
         left.remove(best)
         chosen.append(best)
@@ -242,7 +243,7 @@ def raise_cards(conn, now: datetime | None = None) -> int:
     if not items and cap > 0:
         room, back = FIRST_BATCH, FIRST_BATCH_DAYS
     candidates = []
-    for r in conn.execute("SELECT * FROM ml_location_segments WHERE source = 'rule' AND mode != 'flight' AND start_ts >= ?",
+    for r in conn.execute("SELECT * FROM ml_location_segments WHERE source != 'label' AND mode != 'flight' AND start_ts >= ?",
                           (iso((now - timedelta(days=back)).timestamp()),)):
         if not any(r["start_ts"] < i["payload"]["end_ts"] and i["payload"]["start_ts"] < r["end_ts"] for i in items):
             candidates.append(dict(r))

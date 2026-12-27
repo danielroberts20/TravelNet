@@ -33,11 +33,12 @@ def save(model, held_out, path: Path) -> None:
     checked.add(path.name)
 
 
-def load(path: Path):
+def load(source: Path | str | bytes):
+    """A session from an ONNX file, or from its bytes."""
     import onnxruntime
     options = onnxruntime.SessionOptions()
     options.intra_op_num_threads = 1                       # the Pi runs other things too
-    return onnxruntime.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+    return onnxruntime.InferenceSession(source if isinstance(source, bytes) else str(source), options, providers=["CPUExecutionProvider"])
 
 
 def predict(model, x) -> np.ndarray:
