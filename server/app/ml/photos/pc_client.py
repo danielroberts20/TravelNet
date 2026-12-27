@@ -37,7 +37,8 @@ class OllamaOverSSH(PcShell):
 
     # -- shell ---------------------------------------------------------------------------------------------------
     def container_ip(self) -> str:
-        ip = self.run("docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' " + CONTAINER).strip()
+        ip = self.run("docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' " + CONTAINER,
+                      timeout=30).strip()                  # the first command: a dead connection shows up here
         if not ip:
             raise PcError(f"{CONTAINER} has no address (is it running?)")
         return ip

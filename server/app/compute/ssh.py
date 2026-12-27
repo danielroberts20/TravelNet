@@ -32,6 +32,10 @@ _poll_thread: threading.Thread | None = None
 _online_since: datetime | None = None   # when the poll last saw the PC come up (for "had been on for ...")
 
 
+SSH_KEEPALIVE_SECONDS = 15
+OFFLINE_AFTER_SECONDS = 60     # the PC must stay unreachable this long before the poll calls it offline
+
+
 def get_ssh_client() -> paramiko.SSHClient:
     """Connect to the compute host.
 
@@ -66,6 +70,9 @@ def get_ssh_client() -> paramiko.SSHClient:
         raise RuntimeError("No SSH credentials for the compute host (set COMPUTE_SSH_KEY_PATH or COMPUTE_PASSWORD)")
 
     client.connect(settings.compute_host, **kwargs)
+    # A connection the PC has closed without us hearing (its network restarting) would otherwise wait out every
+    # timeout: a keepalive draws a reset from the far end.
+    client.get_transport().set_keepalive(SSH_KEEPALIVE_SECONDS)
     return client
 
 
@@ -180,9 +187,29 @@ class TransitionTracker:
         return due
 
 
+class Debounce:
+    """A reachability reading that turns True at once, and False only after failing for `seconds` without a break.
+    The PC drops off the network for up to half a minute now and then without going off."""
+
+    def __init__(self, seconds: float = OFFLINE_AFTER_SECONDS):
+        self.hold = timedelta(seconds=seconds)
+        self.state: bool | None = None
+        self.failing_since: datetime | None = None
+
+    def update(self, ok: bool, now: datetime) -> bool:
+        if ok or self.state is None:
+            self.state, self.failing_since = ok, None
+        elif self.state:
+            self.failing_since = self.failing_since or now
+            if now - self.failing_since >= self.hold:
+                self.state = False
+        return self.state
+
+
 def _poll_ssh(interval: int = 10):
     global pc_active, pc_changed_at
     tracker = TransitionTracker()
+    ssh_seen, up_seen = Debounce(), Debounce()
 
     while True:
         try:
@@ -197,9 +224,10 @@ def _poll_ssh(interval: int = 10):
             up = current_state
 
         now = datetime.now(timezone.utc)
-        if current_state != tracker.ssh_ok:
+        steady = ssh_seen.update(current_state, now)
+        if steady != tracker.ssh_ok:
             pc_changed_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-        for event in tracker.update(current_state, up, now):
+        for event in tracker.update(steady, up_seen.update(up, now), now):
             title, body = describe_transition(event["online"], now, first_check=event["first_check"],
                                               online_for=event["online_for"])
             send_notification(title=title, body=body)

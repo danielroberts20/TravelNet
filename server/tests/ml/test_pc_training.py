@@ -342,7 +342,7 @@ def test_a_failed_photo_run_is_recorded_in_mlflow():
     from scheduled_tasks import describe_photos as dp
     pc = MagicMock()
     pc.return_value.__exit__.return_value = False
-    with patch.object(dp, "OllamaOverSSH", pc), patch.object(dp, "store") as kept, \
+    with patch.object(dp, "OllamaOverSSH", pc), patch.object(dp, "PcShell"), patch.object(dp, "store") as kept, \
          patch.object(dp, "check_gpu", side_effect=PcError("private words")), \
          patch.object(dp.pc_runs, "record", return_value="r1") as record:
         with pytest.raises(PcError):
