@@ -56,6 +56,8 @@ EXCLUDE_TABLES: set[str] = {
     "ml_labels",                # the owner's own answers: irreplaceable, never pruned
     "ml_cell_days",             # where has been visited before; cannot be rebuilt once old GPS is pruned
     "ml_place_types",           # what each place was said to be, and since when; small
+    "ml_trip_states",           # the learned types of day and the owner's names for them; small
+    "ml_trip_days",             # one row a day, rewritten by the model
     "ml_place_groupings",       # one row a week
     "derived_watch_status",     # device-events verdict and alert dedupe state (device_events/derived.py): one row per
     "device_alert_state",       # device, overwritten in place, no time axis, never pruned

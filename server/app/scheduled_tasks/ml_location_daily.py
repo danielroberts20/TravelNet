@@ -62,6 +62,18 @@ def mark_phases() -> dict:
 
 
 @task
+def day_type_questions() -> dict:
+    """Review cards to name the types of day the learned phase model found."""
+    if get_value("LOC_PHASES_MODE", "shadow") == "off":
+        return {"mode": "off"}
+    conn = get_conn()
+    try:
+        return {"cards": ml_phase_change.raise_state_cards(conn)}
+    finally:
+        conn.close()
+
+
+@task
 def surprising_days() -> dict:
     """What follows from the routine model's day scores: the daily summary once live, and the review cards."""
     if get_value("LOC_ROUTINE_MODE", "shadow") == "off":
@@ -124,6 +136,7 @@ def ml_location_daily_flow(since: str | None = None):
     phases = mark_phases()
     logger.info("Trip phases: %s", phases)
     models = runner.run_daily([m.name for m in registry.MODELS if m.name not in AFTER_JOURNEYS])
+    logger.info("Types of day: %s", day_type_questions())
     surprise = surprising_days()
     logger.info("Surprising days: %s", surprise)
     places = place_suggestions()

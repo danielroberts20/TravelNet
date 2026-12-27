@@ -118,12 +118,12 @@ def _daily(conn, spec: ModelSpec, as_of: datetime) -> str:
     if model_score is None and shown is not None:          # nothing scored live yet: show the training scores
         scores = json.loads(shown["scores_json"])
         model_score, simple_score = scores["model"].get(spec.metric), scores["simple"].get(spec.metric)
-    by_model = model_rows is not None and not use_simple
+    by_model = model_rows is not None and (spec.discovers or not use_simple)
     spec.store(conn, run_id if by_model else None, model_rows if by_model else simple_rows)
     if not spec.trains and error is None:
         store.finish_run(conn, run_id)
     reason = (ERROR_REASON if error else LOST_REASON if lost is not None
-              else FALLBACK_REASON if use_simple and model_rows is not None else gate.reason)
+              else FALLBACK_REASON if use_simple and model_rows is not None and not spec.discovers else gate.reason)
     store.set_status(conn, spec.name, reason=reason, model_score=model_score, simple_score=simple_score,
                      serving_run_id=run_id if by_model else None, last_run_at=store.now_iso(), last_error=error)
     return MODEL_FAILED if error else "model" if by_model else "simple"
@@ -165,7 +165,7 @@ def _train(conn, spec: ModelSpec, as_of: datetime, root: Path, trainer) -> str:
         conn.commit()
         shutil.rmtree(out_dir, ignore_errors=True)
         raise
-    if promote:
+    if promote or spec.discovers:
         store.set_serving(conn, spec.name, run_id)
         store.set_status(conn, spec.name, serving_run_id=run_id, model_score=result.scores.get(spec.metric),
                          simple_score=result.simple_scores.get(spec.metric))
