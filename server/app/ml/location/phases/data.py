@@ -62,11 +62,12 @@ def build(conn, as_of) -> dict:
                                       "ORDER BY source DESC", (NEW,)):      # 'simple' first, 'model' overrides
         novelty[ts_key[:10]] = value
     out, before = [], None
-    for r in conn.execute("SELECT date, base_lat, base_lon, was_in_transit, hours_known, hours_other, places_visited, "
-                          "first_time_places, max_km_from_base FROM ml_day_facts WHERE date < ? ORDER BY date", (today,)):
-        day, lat, lon, transit, known, away, places, first, far = tuple(r)
+    for r in conn.execute("SELECT date, base_lat, base_lon, was_in_transit, hours_base, hours_known, hours_other, "
+                          "places_visited, first_time_places, max_km_from_base FROM ml_day_facts WHERE date < ? ORDER BY date", (today,)):
+        day, lat, lon, transit, at_base, known, other, places, first, far = tuple(r)
         here = None if lat is None else {"latitude": lat, "longitude": lon}
-        seen = bool(known)
+        away = (known or 0) + (other or 0)            # at a named place, or anywhere else
+        seen = bool((at_base or 0) + away)
         extra = daily.get(day)
         said, stretch = confirmed.get(day, ("", ""))
         out.append({
@@ -90,7 +91,7 @@ def build(conn, as_of) -> dict:
 
 
 def gate(conn) -> Gate:
-    days = conn.execute("SELECT COUNT(*) FROM ml_day_facts WHERE hours_known > 0").fetchone()[0]
+    days = conn.execute("SELECT COUNT(*) FROM ml_day_facts WHERE hours_base + hours_known + hours_other > 0").fetchone()[0]
     if days < model.MIN_TRAIN_DAYS:
         return Gate(False, False, f"Waiting for {model.MIN_TRAIN_DAYS} days of location: {days} so far.")
     return Gate(True, True, "Finds types of day from the daily measures; the rule still sets every day's phase.")

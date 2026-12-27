@@ -30,7 +30,7 @@ from ml.core import evaluate
 from ml.core.spec import TrainResult
 from ml.nn.hmm import emission_log, fit_gaussian, forward, smooth
 
-VERSION = 1                     # bump when features, code or method settings change
+VERSION = 2                     # bump when features, code or method settings change
 FEATURES = ("hours_away", "max_km", "base_changed", "places", "first_places", "novelty", "spend", "sleep", "mood")
 LOGGED = ("max_km", "places", "first_places")        # long tails
 COLUMNS = ["date", "transit", "rule", "confirmed", "stretch", *FEATURES]
