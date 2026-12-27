@@ -116,6 +116,8 @@ def labels(conn) -> list[dict]:
             "SELECT value, detail_json, created_at FROM ml_labels WHERE kind = ? AND superseded_by IS NULL ORDER BY id",
             (KIND,)):
         d = json.loads(detail or "{}")
+        if d.get("phase") == "state":      # about a learned type of day, not a stretch
+            continue
         out.append({"value": value, "phase": d.get("phase") or "settled", "first": d.get("first"), "last": d.get("last"),
                     "name": d.get("name"), "at": created})
     return out

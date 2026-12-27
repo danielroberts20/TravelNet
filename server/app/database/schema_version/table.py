@@ -33,6 +33,7 @@ SCHEMA_HISTORY = {
     13: "openai_credit_entries (OpenAI balances entered by hand)",
     14: "GPS cleaning in shadow: location_track_clean, location_clean_days",
     15: "place types: ml_place_types, ml_place_groupings",
+    16: "learned trip phases: ml_trip_states, ml_trip_days",
 }
 CURRENT_SCHEMA_VERSION = max(SCHEMA_HISTORY)
 SCHEMA_VERSION_NOTE = SCHEMA_HISTORY[CURRENT_SCHEMA_VERSION]

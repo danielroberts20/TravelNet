@@ -9,14 +9,18 @@ into ``moving``; a moving one can be called settled, which does the reverse. Eac
 applied by rerunning the rule; Undo supersedes it. A card stays one card however the stretch's dates move: a settled one
 is matched by overlapping dates at the same base and a moving one by covering half its days, not by its ref_key (the
 start date when first raised).
+
+The learned model (ml/location/phases) adds one card per type of day it found, to name it.
 """
 
 import hashlib
 import json
+import math
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
 from config.editable import get_value
+from database.ml import trip_states
 from database.review import service
 from database.review.queue import table as queue
 from database.review.registry import Kind, register
@@ -85,7 +89,7 @@ def raise_cards(conn, now: datetime | None = None, cap: int | None = None) -> in
     items = [dict(r) for r in conn.execute(
         "SELECT id, status, payload, created_at FROM review_queue WHERE domain = ? AND kind = ?", (DOMAIN, KIND))]
     cap = int(get_value("LOC_PHASE_CARDS_PER_WEEK", 3)) if cap is None else cap
-    room = cap - sum(i["created_at"] >= since for i in items)
+    room = cap - sum(i["created_at"] >= since and json.loads(i["payload"]).get("phase") != "state" for i in items)
     raised, touched, same = 0, [], _matcher(conn)
     latest = conn.execute("SELECT MAX(date) FROM ml_day_facts").fetchone()[0]
     for stretch in [*reversed(_stretches(conn, "settled")), *reversed(_stretches(conn, "moving"))]:
@@ -120,6 +124,24 @@ def _current(conn, item: dict) -> dict | None:
     return max(found, key=lambda s: s.get("nights") or s["days"], default=None)
 
 
+def _later() -> list[dict]:
+    return [{"id": "snooze", "label": "Snooze", "reversible": True, "needs": ["until"], "defaults": {"until": "7d"},
+             "untils": ["1d", "7d"], "consequence": "Hides it for a day or a week. It returns by itself."},
+            {"id": "ask_later", "label": "Ask me later", "reversible": True, "needs": [], "defaults": {},
+             "consequence": "Moves it to the bottom of the list without deciding."}]
+
+
+def _explanation(headline, reason, cause, rows, actions, suggestion) -> dict:
+    ex = {"version": VERSION, "type": KIND, "headline": headline, "reason": reason, "cause": cause,
+          "evidence": {"table": {"columns": ["", ""], "rows": rows}, "diff": None, "more": {"api": {}, "manual": {}},
+                       "truncated": 0},
+          "context": {}, "account": None, "scope": {"source": "location", "currency": None},
+          "actions": actions, "suggestion": suggestion, "severity": None, "group_key": f"{KIND}|{cause['code']}",
+          "links": [{"label": "View the timeline", "to": "/location/patterns"}]}
+    ex["hash"] = _hash(ex)
+    return ex
+
+
 def _actions(stretch: dict | None) -> list[dict]:
     out = []
     if stretch:
@@ -136,10 +158,7 @@ def _actions(stretch: dict | None) -> list[dict]:
     else:
         out.append({"id": "dismiss", "label": "Dismiss with a reason", "reversible": True, "needs": ["reason"],
                     "defaults": {}, "reasons": ["known_quirk", "other"], "consequence": "Closes this item. Reversible."})
-    out += [{"id": "snooze", "label": "Snooze", "reversible": True, "needs": ["until"], "defaults": {"until": "7d"},
-             "untils": ["1d", "7d"], "consequence": "Hides it for a day or a week. It returns by itself."},
-            {"id": "ask_later", "label": "Ask me later", "reversible": True, "needs": [], "defaults": {},
-             "consequence": "Moves it to the bottom of the list without deciding."}]
+    out += _later()
     return out
 
 
@@ -170,41 +189,9 @@ def _hash(ex: dict) -> str:
 
 def explain(conn, item: dict) -> dict:
     if item["status"] != "open" and item.get("explanation"):
-        return item["explanation"]        # an answered card keeps what was asked, also once "not a change" removed it
-    s = _current(conn, item)
-    rows = []
-    if s:
-        country = _country(conn, s["country_code"])
-        until = "now" if s["open"] else _day(s["last"])
-        headline = f"You look settled in {country} from {_day(s['first'])} to {until}."
-        reason = (f"You slept at the same base on at least {phase.SETTLED_NIGHTS} of {phase.WINDOW_NIGHTS} nights. "
-                  "The stretch starts at the first night there.")
-        place = conn.execute("SELECT label FROM known_places WHERE id = ?", (s["base_place_id"],)).fetchone()
-        rows = [["Base", (place and place[0]) or "Unnamed place"], ["First night", _day(s["first"])],
-                ["Last night", "Still going" if s["open"] else _day(s["last"])], ["Nights there", s["nights"]],
-                ["Nights away in between", s["away_nights"]]]
-        cause = {"code": "settled_stretch", "text": "Your overnight base has stayed the same."}
-        suggestion = {"action": "confirm", "confidence": "medium", "code": "settled_stretch",
-                      "reason": "The nights add up to a settled stretch.", "params": {}}
-    else:
-        headline = "This settled stretch is no longer there."
-        reason = "Newer or corrected location data changed the days since the card was raised."
-        cause = {"code": "gone", "text": "The stretch has gone."}
-        suggestion = {"action": "dismiss", "confidence": "high", "code": "gone",
-                      "reason": "There is nothing left to confirm.", "params": {"reason": "known_quirk"}}
-    ex = {"version": VERSION, "type": KIND, "headline": headline, "reason": reason, "cause": cause,
-          "evidence": {"table": {"columns": ["", ""], "rows": rows}, "diff": None, "more": {"api": {}, "manual": {}},
-                       "truncated": 0},
-          "context": {}, "account": None, "scope": {"source": "location", "currency": None},
-          "actions": _actions(s), "suggestion": suggestion, "severity": None, "group_key": f"{KIND}|{cause['code']}",
-          "links": [{"label": "View the timeline", "to": "/location/patterns"}]}
-    ex["hash"] = _hash(ex)
-    return ex
-
-
-def explain(conn, item: dict) -> dict:
-    if item["status"] != "open" and item.get("explanation"):
         return item["explanation"]        # an answered card keeps what was asked, also once the answer removed it
+    if _kind(item["payload"]) == "state":
+        return _explain_state(conn, item)
     s = _current(conn, item)
     rows = []
     if s and s["phase"] == "moving":
@@ -231,17 +218,12 @@ def explain(conn, item: dict) -> dict:
         cause = {"code": "gone", "text": "The stretch has gone."}
         suggestion = {"action": "dismiss", "confidence": "high", "code": "gone",
                       "reason": "There is nothing left to confirm.", "params": {"reason": "known_quirk"}}
-    ex = {"version": VERSION, "type": KIND, "headline": headline, "reason": reason, "cause": cause,
-          "evidence": {"table": {"columns": ["", ""], "rows": rows}, "diff": None, "more": {"api": {}, "manual": {}},
-                       "truncated": 0},
-          "context": {}, "account": None, "scope": {"source": "location", "currency": None},
-          "actions": _actions(s), "suggestion": suggestion, "severity": None, "group_key": f"{KIND}|{cause['code']}",
-          "links": [{"label": "View the timeline", "to": "/location/patterns"}]}
-    ex["hash"] = _hash(ex)
-    return ex
+    return _explanation(headline, reason, cause, rows, _actions(s), suggestion)
 
 
 def apply(conn, item: dict, action: str, params: dict, ctx: dict) -> dict | None:
+    if _kind(item["payload"]) == "state":
+        return _apply_state(conn, item, action, params)
     moving = _kind(item["payload"]) == "moving"
     if action not in VALUES or action == ("not_a_change" if moving else "was_settled"):
         return None
@@ -274,7 +256,111 @@ def undo(conn, item: dict, action_row: dict) -> None:
     # A label is never deleted: one that supersedes itself is withdrawn.
     conn.execute("UPDATE ml_labels SET superseded_by = id WHERE id = ?", (led["label_id"],))
     conn.executemany("UPDATE ml_labels SET superseded_by = NULL WHERE id = ?", [(i,) for i in led["superseded"]])
-    phase.write(conn)
+    if _kind(item["payload"]) == "state":
+        trip_states.apply_answers(conn)
+    else:
+        phase.write(conn)
+
+
+# ── the learned model's types of day (L12) ───────────────────────────────────
+# One card per state the trip phase model found, to name it and say whether such days are settled or moving. A state keeps
+# its number across retrains, so it is asked about once. These cards are outside the weekly cap: there are at most six.
+
+STATE_MIN_DAYS = 3
+
+
+def _state_title(s: dict) -> str:
+    return f"A type of day the model found: {s['proposed']}"
+
+
+def raise_state_cards(conn) -> int:
+    """Raise a card for each active state that has none. Commits."""
+    asked = {json.loads(r["payload"]).get("state") for r in conn.execute(
+        "SELECT payload FROM review_queue WHERE domain = ? AND kind = ?", (DOMAIN, KIND))}
+    touched = []
+    for s in trip_states.states(conn):
+        if s["active"] and s["n_days"] >= STATE_MIN_DAYS and s["state_id"] not in asked and not s["said_phase"]:
+            item_id = queue.add(DOMAIN, KIND, f"state:{s['state_id']}", _state_title(s),
+                                {"phase": "state", "state": s["state_id"]}, conn=conn)
+            if item_id:
+                touched.append(item_id)
+    conn.commit()
+    for item_id in touched:
+        service.annotate(conn, item_id)
+    return len(touched)
+
+
+def _state(conn, item: dict) -> dict | None:
+    return next((s for s in trip_states.states(conn) if s["state_id"] == item["payload"]["state"] and s["active"]), None)
+
+
+def _state_rows(conn, s: dict) -> list:
+    a = s["averages"]
+
+    def row(label, key, show):
+        return [label, "No data" if a.get(key) is None else show(a[key])]
+
+    recent = [r[0] for r in conn.execute("SELECT date FROM ml_trip_days WHERE full_state = ? ORDER BY date DESC LIMIT 5",
+                                         (s["state_id"],))]
+    return [["Days", s["n_days"]], row("Hours away from base", "hours_away", lambda v: f"{v:.1f}"),
+            row("Furthest from base", "max_km", lambda v: f"{v:.0f} km"),
+            row("Days the base changed", "base_changed", lambda v: f"{v:.0%}"),
+            row("Places visited", "places", lambda v: f"{v:.1f}"),
+            row("First-time places", "first_places", lambda v: f"{v:.1f}"),
+            row("New ground", "novelty", lambda v: f"{v:.0%}"),
+            row("Spend against usual", "spend", lambda v: f"{math.exp(v):.1f} times"),
+            row("Sleep", "sleep", lambda v: f"{v:.1f} hours"), row("Mood", "mood", lambda v: f"{v:+.2f}"),
+            ["Latest such days", ", ".join(_day(d) for d in recent)]]
+
+
+def _explain_state(conn, item: dict) -> dict:
+    s = _state(conn, item)
+    out = []
+    if s:
+        other = trip_states.OTHER[s["default_phase"]]
+        headline = f"The model found a type of day it calls \"{s['proposed']}\"."
+        reason = f"Its averages look like {s['default_phase']} days. Is that right, and what would you call them?"
+        rows = _state_rows(conn, s)
+        cause = {"code": "new_state", "text": "A type of day nobody has named yet."}
+        suggestion = {"action": "confirm", "confidence": "low", "code": "new_state",
+                      "reason": "The name and phase come from the averages alone.", "params": {}}
+        out = [{"id": "confirm", "label": f"Yes, these are {s['default_phase']} days", "reversible": True, "needs": [],
+                "defaults": {}, "consequence": "Keeps the name and counts these days as such. Reversible."},
+               {"id": "rename", "label": f"Name them ({s['default_phase']})", "reversible": True, "needs": ["name"],
+                "defaults": {}, "consequence": "Keeps the phase and shows these days under your name. Reversible."},
+               {"id": "flip", "label": f"No, these are {other} days", "reversible": True, "needs": [], "defaults": {},
+                "consequence": f"Counts these days as {other} in the comparison with the rule. Reversible."}]
+    else:
+        headline = "The model no longer finds this type of day."
+        reason = "A newer training grouped the days differently."
+        rows = []
+        cause = {"code": "gone", "text": "The type of day has gone."}
+        suggestion = {"action": "dismiss", "confidence": "high", "code": "gone",
+                      "reason": "There is nothing left to name.", "params": {"reason": "known_quirk"}}
+    return _explanation(headline, reason, cause, rows, out + _actions(None) if not s else out + _later(), suggestion)
+
+
+def _apply_state(conn, item: dict, action: str, params: dict) -> dict | None:
+    if action not in ("confirm", "rename", "flip"):
+        return None
+    s = _state(conn, item)
+    if s is None:
+        raise ValueError("that type of day is no longer there")
+    name = str(params.get("name") or "").strip()[:NAME_MAX]
+    if action == "rename" and not name:
+        raise ValueError("give the days a name")
+    is_ = trip_states.OTHER[s["default_phase"]] if action == "flip" else s["default_phase"]
+    old = [r[0] for r in conn.execute(
+        "SELECT id FROM ml_labels WHERE kind = ? AND ref_key = ? AND superseded_by IS NULL", (KIND, item["ref_key"]))]
+    detail = {"phase": "state", "state": s["state_id"], "is": is_,
+              "name": name or (None if action == "flip" else s["proposed"])}
+    label_id = conn.execute(
+        "INSERT INTO ml_labels (kind, ref_key, entity_id, value, detail_json, source) VALUES (?, ?, ?, ?, ?, 'review')",
+        (KIND, item["ref_key"], s["state_id"], action, json.dumps(detail))).lastrowid
+    conn.executemany("UPDATE ml_labels SET superseded_by = ? WHERE id = ?", [(label_id, i) for i in old])
+    trip_states.apply_answers(conn)
+    return {"close": ("resolved", name if action == "rename" else f"{is_} days"),
+            "ledger": {"table": "ml_labels", "label_id": label_id, "superseded": old}}
 
 
 register(DOMAIN, KIND, Kind(explain=explain, apply=apply, undo=undo))

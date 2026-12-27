@@ -57,6 +57,7 @@ class ModelSpec:
     score: Callable                # (predicted, actual) -> dict
     store: Callable                # (conn, run_id | None, rows) -> None       the model's own tables
     actuals: Callable              # (conn, pending) -> {id: (actual, surprise)}
+    discovers: bool = False        # finds something to look at: its newest training serves even if not promoted
 
     @property
     def mode_setting(self) -> str:
