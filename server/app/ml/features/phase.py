@@ -11,12 +11,15 @@ Two readings, kept apart:
 
 A day with a flight or a change of country is ``transit``, ends a stretch at once and restarts the count. ``write``
 recomputes every day from ml_day_facts, so late uploads move stretches and nothing needs to be remembered. The owner's
-answers (ml_labels, kind ``ml_phase_change``) are applied on top: a rejected stretch becomes ``moving``.
+answers (ml_labels, kind ``ml_phase_change``) are applied on top: a rejected settled stretch becomes ``moving``, and a
+moving stretch the owner says they were settled in becomes ``settled``. A label's ``phase`` is the phase of the card it
+answered.
 """
 from __future__ import annotations
 
 import json
 from collections import Counter
+from datetime import date
 
 from ml.features.common import BASE_RADIUS_M, Days, dist, iso
 
@@ -106,13 +109,40 @@ def day_phases(rows: list[dict], found: list[dict]) -> list[str]:
 
 
 def labels(conn) -> list[dict]:
-    """The owner's live answers about stretches, oldest first: value, first and last date, name, when."""
+    """The owner's live answers about stretches, oldest first: value, phase asked about, first and last date, name,
+    when."""
     out = []
     for value, detail, created in conn.execute(
             "SELECT value, detail_json, created_at FROM ml_labels WHERE kind = ? AND superseded_by IS NULL ORDER BY id",
             (KIND,)):
         d = json.loads(detail or "{}")
-        out.append({"value": value, "first": d.get("first"), "last": d.get("last"), "name": d.get("name"), "at": created})
+        out.append({"value": value, "phase": d.get("phase") or "settled", "first": d.get("first"), "last": d.get("last"),
+                    "name": d.get("name"), "at": created})
+    return out
+
+
+def covers(span: dict, first: str, last: str) -> bool:
+    """Whether ``span`` (``first`` and ``last`` dates) takes in at least half of the days from ``first`` to ``last``.
+    Moving stretches have no one spot, so this is how an answer or a card is matched to one."""
+    start, end, lo, hi = (date.fromisoformat(d) for d in (first, last, span["first"], span["last"]))
+    return 2 * ((min(end, hi) - max(start, lo)).days + 1) >= (end - start).days + 1
+
+
+def _said_settled(rows: list[dict], found: list[dict], answers: list[dict]) -> list[dict]:
+    """The stretches the owner says they were settled in where the rule had them moving. Transit days stay transit."""
+    taken = {j for s in found for j in range(s["first"], s["last"] + 1)}
+    out = []
+    for answer in (a for a in answers if a["value"] == "was_settled"):
+        runs: list[list[int]] = []
+        for j, row in enumerate(rows):
+            if answer["first"] <= row["date"] <= answer["last"] and not row["was_in_transit"] and j not in taken:
+                if runs and runs[-1][-1] == j - 1:
+                    runs[-1].append(j)
+                else:
+                    runs.append([j])
+                taken.add(j)
+        out += [{"first": r[0], "last": r[-1], "open": False, "nights": len(r), "away_nights": 0, "base_nights": r,
+                 "said_at": answer["at"]} for r in runs]
     return out
 
 
@@ -153,9 +183,13 @@ def write(conn) -> dict:
 
     def about(stretch, value=None):
         dates = {"first": rows[stretch["first"]]["date"], "last": rows[stretch["last"]]["date"]}
-        return [a for a in answers if (value is None or a["value"] == value) and same(a, dates)]
+        return [a for a in answers if a["phase"] == "settled" and (value is None or a["value"] == value)
+                and same(a, dates)]
 
     found = [s for s in stretches(rows) if not about(s, "not_a_change")]
+    found += _said_settled(rows, found, answers)
+    moving = [a for a in answers if (a["phase"], a["value"]) in
+              (("moving", "confirm"), ("moving", "rename"), ("settled", "not_a_change"))]
     phases = day_phases(rows, found)
     changed = [(p, r["date"]) for r, p in zip(rows, phases) if r["phase"] != p]
     conn.executemany("UPDATE ml_day_facts SET phase = ? WHERE date = ?", changed)
@@ -171,12 +205,20 @@ def write(conn) -> dict:
         first, last = rows[start]["date"], rows[i - 1]["date"]
         detail = {"first": first, "last": last, "days": i - start}
         confirmed = place = None
-        if stretch:
+        if stretch and "said_at" in stretch:
+            detail.update(open=False, nights=stretch["nights"], away_nights=0, said_settled=True, name=None)
+            confirmed = stretch["said_at"]
+            place = _mode(rows[j]["base_place_id"] for j in stretch["base_nights"])
+        elif stretch:
             said = about(stretch)
             detail.update(open=stretch["open"], nights=stretch["nights"], away_nights=stretch["away_nights"])
             detail["name"] = next((a["name"] for a in reversed(said) if a["name"]), None)
             confirmed = next((a["at"] for a in reversed(said) if a["value"] in ("confirm", "rename")), None)
             place = _mode(rows[j]["base_place_id"] for j in stretch["base_nights"])
+        elif phases[start] == "moving":
+            said = [a for a in moving if covers(a, first, last)]
+            detail["name"] = next((a["name"] for a in reversed(said) if a["name"]), None)
+            confirmed = said[-1]["at"] if said else None
         conn.execute(
             "INSERT INTO ml_segments (start_ts, end_ts, label, model_version, source, confirmed_at, base_place_id, "
             "country_code, detail_json) VALUES (?, ?, ?, ?, 'rule', ?, ?, ?, ?)",
