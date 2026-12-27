@@ -1,7 +1,7 @@
 """The learned trip phase model and its cards, on invented days only."""
 import json
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from itertools import product
 from unittest.mock import patch
 
@@ -126,6 +126,19 @@ def db(tmp_path):
         conn.commit()
         yield conn
         conn.close()
+
+
+def test_a_day_spent_at_base_is_seen_and_time_away_counts_named_places(db):
+    for i, (at_base, known, other) in enumerate([(24, 0, 0), (10, 6, 2), (0, 0, 0)]):
+        db.execute("INSERT INTO ml_day_facts (date, base_lat, base_lon, base_carried, was_in_transit, hours_base, "
+                   "hours_known, hours_other, places_visited, first_time_places, max_km_from_base, coverage_pct, "
+                   "feature_version) VALUES (?, 10, -150, 0, 0, ?, ?, ?, 1, 0, 2, 0, 2)", (day(i), at_base, known, other))
+    db.execute("CREATE TABLE daily_summary (date TEXT, spend_gbp REAL, spend_complete INTEGER, sleep_hours REAL, "
+               "avg_valence REAL)")
+    db.commit()
+    days = data.build(db, datetime(2030, 3, 1, tzinfo=timezone.utc))["days"]
+    assert days["hours_away"].tolist()[:2] == [0, 8] and np.isnan(days["hours_away"].iloc[2])
+    assert days["places"].tolist()[0] == 1
 
 
 def test_store_keeps_shadow_out_of_segments_and_a_card_names_a_state(db, trained):
