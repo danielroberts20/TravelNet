@@ -127,10 +127,10 @@ def test_write_marks_days_and_stores_each_run(db):
 
 def test_a_card_is_raised_once_when_a_late_upload_moves_the_start(db):
     put(db, [B] * 3 + [A] * 9)
-    assert run(db) == 1
+    assert run(db) == 2                        # the settled stretch, then the three days before it
     put(db, [A] * 3)
     assert run(db) == 0
-    assert len(items(db)) == 1
+    assert len(items(db)) == 2
     assert json.loads(items(db)[0]["payload"])["first"] == day(0)
     assert json.loads(items(db)[0]["explanation"])["suggestion"]["action"] == "confirm"
 
@@ -193,6 +193,56 @@ def test_the_summary_reads_the_phase_only_when_live(db):
         assert location._travel_phase(db, {"date": day(0)}) == {"travel_phase": "settled"}
         assert location.sync_travel_phase(db) == 1
         assert location.sync_travel_phase(db) == 0
+
+
+# ── moving stretches ──
+
+C, D, E = (14.0, -146.0), (16.0, -144.0), (18.0, -142.0)
+ROAD = [B, C, D, E, B]
+
+
+def test_a_finished_moving_stretch_raises_its_own_card_but_a_short_or_latest_one_does_not(db):
+    put(db, [C] * 2 + [B] + [A] * 12)             # three days, then settled
+    assert run(db) == 2
+    assert [json.loads(i["payload"]).get("phase") for i in items(db)] == [None, "moving"]
+    assert items(db)[1]["ref_key"] == f"moving:{day(0)}"
+    assert run(db) == 0
+    put(db, ROAD, start=15, transit={15})          # still the latest run
+    run(db)
+    assert len(items(db)) == 2
+
+
+def test_confirming_a_moving_stretch_marks_it(db):
+    put(db, ROAD + [A] * 12)
+    run(db)
+    out = service.perform(db, items(db)[1]["id"], "rename", {"name": "Invented road trip"})
+    seg = segments(db)[0]
+    assert seg["label"] == "moving" and seg["confirmed_at"]
+    assert json.loads(seg["detail_json"])["name"] == "Invented road trip"
+    assert segments(db)[1]["confirmed_at"] is None            # the settled stretch was not answered
+    assert run(db) == 0
+    service.undo(db, out["action_id"])
+    assert segments(db)[0]["confirmed_at"] is None
+
+
+def test_saying_settled_turns_the_moving_days_and_raises_no_new_card(db):
+    put(db, ROAD + [A] * 12)
+    run(db)
+    with pytest.raises(Exception):
+        service.perform(db, items(db)[1]["id"], "not_a_change")
+    out = service.perform(db, items(db)[1]["id"], "was_settled")
+    assert phases(db) == ["settled"] * 17
+    assert segments(db)[0]["confirmed_at"] and json.loads(segments(db)[0]["detail_json"])["said_settled"]
+    assert run(db) == 0
+    service.undo(db, out["action_id"])
+    assert phases(db) == ["moving"] * 5 + ["settled"] * 12
+
+
+def test_the_cap_can_be_raised_for_a_backlog(db):
+    put(db, ROAD + [A] * 10)
+    with patch.object(cards, "get_value", return_value=1):
+        assert run(db, None) == 1
+        assert cards.raise_cards(db, cap=10) == 1
 
 
 # ── phase baselines ──────────────────────────────────────────────────────────
