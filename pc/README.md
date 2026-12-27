@@ -21,6 +21,11 @@ nothing here runs on the Pi.
 | `wsl/env_vars.example` | `~/.env_vars` | `TRAVELNET_URL` and `TRAVELNET_COMPUTE_TOKEN` for `run.sh` |
 | `guard_cases.json` | – | Shared cases for the guard's rule; also tested in TravelNet (`server/tests/test_compute_power.py`) |
 
+**Tailscale tray app.** Tailscale on the PC runs unattended (`tailscale up --unattended`), so it is connected before anyone
+signs in. Do not start the tray app at logon (remove `Tailscale.lnk` from the all-users Startup folder, and check again
+after a Tailscale update): its first connection after a boot restarts the engine, and the PC drops off the network for
+up to half a minute. Opening it by hand from the Start menu can cause one such drop.
+
 Private values (addresses, account names, the token) are not in this repo: they are in TravelNet's `.env` and the
 internal docs page `operations/compute-pc.md`.
 

@@ -16,9 +16,9 @@ from __future__ import annotations
 import base64
 import io
 import time
-from contextlib import contextmanager
 from pathlib import Path
 
+import paramiko
 from prefect import flow, get_run_logger
 from config.editable import load_overrides
 
@@ -26,7 +26,7 @@ load_overrides()
 
 import config.general as cfg
 from compute import pc_job
-from compute.pc_job import PcError
+from compute.pc_job import PcError, PcShell
 from database.connection import get_conn
 from ml.core import pc_runs, runner
 from ml.photos import describe as d
@@ -129,15 +129,31 @@ def describe_batch(conn, pc, *, model: str, prompt_version: str, limit: int, bur
     return {**counts, "ok_ids": ok_ids}
 
 
-@contextmanager
-def _failure_in_mlflow(conn, pc, run_id: int, version: str, settings: dict, log):
-    """Record the run in MLflow when the block raises, while the connection is still open. The text stays here."""
+# What a dropped or dead SSH connection raises. A command that ran and failed raises PcError instead.
+CONNECTION_ERRORS = (paramiko.SSHException, OSError, EOFError)
+RETRY_WAIT_SECONDS = 30
+
+
+def _record_failure(conn, run_id: int, version: str, settings: dict, log) -> None:
+    """Record a failed run in MLflow over a new connection: the run's own may be dead, or may never have opened.
+    The error text stays here."""
     try:
-        yield
-    except Exception:
-        store.set_mlflow_run(conn, run_id, pc_runs.record(pc, "photo_descriptions", version, settings,
-                                                          {"error": True}, log))
-        raise
+        with PcShell() as shell:
+            mlflow_run_id = pc_runs.record(shell, "photo_descriptions", version, settings, {"error": True}, log)
+        store.set_mlflow_run(conn, run_id, mlflow_run_id)
+    except Exception as exc:
+        log.warning("MLflow did not record the failed photo run: %s", exc)
+
+
+def describe_with_retry(conn, redescribe: bool, limit: int, log) -> tuple[dict, list[int]]:
+    """describe(), tried once more on a new connection if the connection to the PC was lost. Photos saved before the
+    drop are not described again (unless redescribe); the nightly Trevor reconcile sends their text."""
+    try:
+        return describe(conn, redescribe, limit, log)
+    except CONNECTION_ERRORS as exc:
+        log.warning("Lost the connection to the PC (%s: %s); trying once more", type(exc).__name__, exc)
+        time.sleep(RETRY_WAIT_SECONDS)
+        return describe(conn, redescribe, limit, log)
 
 
 def describe(conn, redescribe: bool, limit: int, log) -> tuple[dict, list[int]]:
@@ -147,7 +163,7 @@ def describe(conn, redescribe: bool, limit: int, log) -> tuple[dict, list[int]]:
     settings = {"model": model, "limit": limit, "redescribe": redescribe}
     run_id = store.start_run(conn, version, settings)
     try:
-        with OllamaOverSSH() as pc, _failure_in_mlflow(conn, pc, run_id, version, settings, log):
+        with OllamaOverSSH() as pc:
             share = check_gpu(pc, model, float(cfg.PHOTO_DESC_MIN_GPU_SHARE), log)
             result = describe_batch(conn, pc, model=model, prompt_version=version, limit=limit,
                                     burst_seconds=float(cfg.PHOTO_DESC_BURST_SECONDS),
@@ -163,6 +179,7 @@ def describe(conn, redescribe: bool, limit: int, log) -> tuple[dict, list[int]]:
             result["mlflow_runs_copied"] = pc_runs.copy_new(conn, pc, log)
     except Exception as e:
         store.finish_run(conn, run_id, "failed", {"error": f"{type(e).__name__}: {e}"[:500]})
+        _record_failure(conn, run_id, version, settings, log)
         raise
     return result, ok_ids
 
@@ -190,7 +207,7 @@ def describe_photos_flow(redescribe: bool = False, limit: int | None = None) -> 
                 # A failure in one half does not cost the other its turn on the PC; it is raised at the end.
                 if photos:
                     try:
-                        result, ok_ids = describe(conn, redescribe, limit, log)
+                        result, ok_ids = describe_with_retry(conn, redescribe, limit, log)
                     except Exception as e:
                         log.error("Describing photos failed: %s", e)
                         error = e
