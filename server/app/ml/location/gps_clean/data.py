@@ -28,6 +28,7 @@ import numpy as np
 from config.editable import get_value
 from config.general import DATA_DIR
 from database.connection import get_conn
+from database.location.hours.build import forget_hours
 from ml.location.gps_clean import model as m
 
 logger = logging.getLogger(__name__)
@@ -307,6 +308,7 @@ def run_window(conn, start: float, end: float, params: dict, classifier=None) ->
             [(int(f.ids[i]), float(c.lat[i]), float(c.lon[i]), int(c.state[i]), int(c.spike[i]),
               None if np.isnan(c.misplaced[i]) else round(float(c.misplaced[i]), 4))
              for i in np.flatnonzero((f.t >= day) & (f.t < day + DAY))])
+        forget_hours(conn, _iso(day), _iso(day + DAY - 1))
         conn.execute("DELETE FROM location_clean_days WHERE date = ?", (row["date"],))
         if row["fixes"]:
             conn.execute(f"INSERT INTO location_clean_days ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
@@ -340,6 +342,7 @@ def refresh(now: datetime | None = None) -> dict:
                 " ON CONFLICT(overland_id) DO UPDATE SET latitude = excluded.latitude, longitude = excluded.longitude,"
                 " moving = excluded.moving, spike = excluded.spike",
                 [(int(f.ids[i]), float(c.lat[i]), float(c.lon[i]), int(c.state[i]), int(c.spike[i])) for i in rows])
+            forget_hours(conn, _iso(start), _iso(end))
             conn.commit()
         return {"mode": "live", "fixes": len(rows)}
     finally:

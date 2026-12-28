@@ -135,6 +135,7 @@ def db():
     with patch("database.location.clean.table.get_conn", return_value=fake):
         from database.location.clean.table import table
         table.init()
+    conn.execute("CREATE TABLE location_hours (hour TEXT PRIMARY KEY)")
     return conn
 
 
@@ -169,10 +170,12 @@ class TestData:
     def test_window_writes_track_and_score_and_leaves_gps_alone(self, db):
         f = day_with_trip(db)
         before = db.execute("SELECT * FROM location_overland").fetchall()
+        db.executemany("INSERT INTO location_hours VALUES (?)", [("2026-01-09T23",), ("2026-01-10T00",), ("2026-01-10T23",), ("2026-01-11T00",)])
         for _ in range(2):                           # a second run replaces, never doubles
             out = data.run_window(db, DAY0, DAY0 + data.DAY, PARAMS)
         assert out == {"days": 1, "fixes": len(f), "spikes": 0}
         assert db.execute("SELECT COUNT(*) FROM location_track_clean").fetchone()[0] == len(f)
+        assert [r[0] for r in db.execute("SELECT hour FROM location_hours")] == ["2026-01-09T23", "2026-01-11T00"]   # the day's are stale
         row = db.execute("SELECT * FROM location_clean_days").fetchone()
         assert (row["trips"], row["trips_kept"]) == (1, 1)
         assert row["foot_clean_m"] < row["foot_raw_m"] and row["pedometer_m"] == 1000
