@@ -11,10 +11,11 @@ from ml.location.phases.spec import SPEC as LOC_PHASES
 from ml.location.place_clusters.spec import SPEC as LOC_PLACE_CLUSTERS
 from ml.location.place_types.spec import SPEC as LOC_PLACE_TYPES
 from ml.location.routine.spec import SPEC as LOC_ROUTINE
+from ml.location.settling.spec import SPEC as LOC_SETTLING
 from ml.location.transport.spec import SPEC as LOC_TRANSPORT
 
 MODELS: tuple[ModelSpec, ...] = (LOC_NOVELTY, LOC_ROUTINE, LOC_PLACE_CLUSTERS, LOC_PLACE_TYPES,
-                             LOC_TRANSPORT, LOC_PHASES)
+                             LOC_TRANSPORT, LOC_PHASES, LOC_SETTLING)
 
 
 def select(names=None, models=None) -> list[ModelSpec]:

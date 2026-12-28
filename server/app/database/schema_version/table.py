@@ -34,6 +34,7 @@ SCHEMA_HISTORY = {
     14: "GPS cleaning in shadow: location_track_clean, location_clean_days",
     15: "place types: ml_place_types, ml_place_groupings",
     16: "learned trip phases: ml_trip_states, ml_trip_days",
+    17: "settling in after moves: ml_settling_curves",
 }
 CURRENT_SCHEMA_VERSION = max(SCHEMA_HISTORY)
 SCHEMA_VERSION_NOTE = SCHEMA_HISTORY[CURRENT_SCHEMA_VERSION]
