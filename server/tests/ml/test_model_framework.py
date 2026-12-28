@@ -40,6 +40,7 @@ def db(tmp_path):
     from database.transaction.table import table as money
     from database.health.workouts.table import table as workouts
     from database.ml.location_segments import table as segments
+    from database.ml.destination_profiles import table as destinations
     from database.ml.settling import table as settling
     from database.ml.table import table as ml
     from database.ml.trip_states import table as trip
@@ -47,7 +48,7 @@ def db(tmp_path):
     path = tmp_path / "t.db"
     with patch("database.connection.DB_FILE", path):
         for t in (runs, framework, geo, overland, places, noise, periods, flights, zones, features, cells, subs, types, money,
-                  workouts, segments, ml, trip, settling, summary):
+                  workouts, segments, ml, trip, settling, summary, destinations):
             t.init()
         noise.init_clean_view()
     conn = _connect(path)
