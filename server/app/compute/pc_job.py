@@ -32,7 +32,7 @@ _PC_ML = (Path("/pc-ml"), *(p / "pc" / "ml" for p in Path(__file__).resolve().pa
 IMAGE = "travelnet-ml"
 JOBS_DIR = "$HOME/services/ml/jobs"
 JOB_MEMORY = "8g"
-BUILD_TIMEOUT_S = 1200
+BUILD_TIMEOUT_S = 3600          # the CUDA build of torch is several GB
 MAX_OUT_BYTES = 200_000_000
 LOCK_FILE = cfg.DATA_DIR / "ml" / "pc_session.lock"
 LOCK_WAIT_HOURS = 3
@@ -249,21 +249,30 @@ def ensure_image(shell: PcShell, log=logger) -> str:
     return tag
 
 
-def run_job(shell: PcShell, image: str, files: dict[str, bytes], *, timeout_s: int, log=logger) -> dict[str, bytes]:
+def run_job(shell: PcShell, image: str, files: dict[str, bytes], *, timeout_s: int, gpu: bool = False,
+            log=logger) -> dict[str, bytes]:
     """Run the image on a job folder made of `files` and return the files it left in out/. The container has no
     network and can write only to out/. Nothing stays on the PC. The end of its output goes to the log, never into an
-    error message: errors are stored, and output may quote data."""
+    error message: errors are stored, and output may quote data. With `gpu` the container is given the graphics
+    card; if docker cannot start it that way, the job runs on the CPU instead."""
     name = f"tn-ml-{uuid.uuid4().hex[:12]}"
     job = f"{JOBS_DIR}/{name}"
     try:
         # Folders left by a run that was cut off go first: nothing may stay on the PC.
         shell.run(f'mkdir -p "{job}/out" && find "{JOBS_DIR}" -mindepth 1 -maxdepth 1 -mmin +720 -exec rm -rf {{}} + '
                   f'&& tar xzf - -C "{job}"', timeout=300, stdin=pack(files))
-        status = shell.run(
-            f'timeout -k 30 {int(timeout_s)} docker run --rm --init --name {name} --network none --read-only '
-            f'--tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory {JOB_MEMORY} '
-            f'--user "$(id -u):$(id -g)" -v "{job}:/job:ro" -v "{job}/out:/job/out" {image} '
-            f'>"{job}/log" 2>&1; echo $?', timeout=timeout_s + 90).strip()
+        def docker_run(cards: str) -> str:
+            return shell.run(
+                f'timeout -k 30 {int(timeout_s)} docker run --rm --init --name {name} --network none --read-only '
+                f'{cards}--tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory {JOB_MEMORY} '
+                f'--user "$(id -u):$(id -g)" -v "{job}:/job:ro" -v "{job}/out:/job/out" {image} '
+                f'>"{job}/log" 2>&1; echo $?', timeout=timeout_s + 90).strip()
+
+        status = docker_run("--gpus all " if gpu else "")
+        if gpu and status == "125":                        # docker itself failed: nothing in the job ran
+            log.warning("The PC could not give the job its graphics card; running on the CPU")
+            shell.run(f'docker rm -f {name} >/dev/null 2>&1 || true')
+            status = docker_run("")
         tail = shell.run(f'tail -c 4000 "{job}/log"')
         if tail.strip():
             log.info("Job output:\n%s", tail)

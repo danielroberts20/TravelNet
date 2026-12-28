@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from ml.core.spec import ModelSpec
 from ml.location.destinations.spec import SPEC as LOC_DESTINATIONS
+from ml.location.embeddings.spec import SPEC as LOC_EMBEDDINGS
 from ml.location.novelty.spec import SPEC as LOC_NOVELTY
 from ml.location.phases.spec import SPEC as LOC_PHASES
 from ml.location.place_clusters.spec import SPEC as LOC_PLACE_CLUSTERS
@@ -16,7 +17,7 @@ from ml.location.settling.spec import SPEC as LOC_SETTLING
 from ml.location.transport.spec import SPEC as LOC_TRANSPORT
 
 MODELS: tuple[ModelSpec, ...] = (LOC_NOVELTY, LOC_ROUTINE, LOC_PLACE_CLUSTERS, LOC_PLACE_TYPES,
-                             LOC_TRANSPORT, LOC_PHASES, LOC_SETTLING, LOC_DESTINATIONS)
+                             LOC_TRANSPORT, LOC_PHASES, LOC_SETTLING, LOC_DESTINATIONS, LOC_EMBEDDINGS)
 
 
 def select(names=None, models=None) -> list[ModelSpec]:

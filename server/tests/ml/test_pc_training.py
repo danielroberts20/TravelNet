@@ -114,6 +114,20 @@ def test_a_stopped_job_fails_and_is_cleaned_up(db, pc, tmp_path):
     assert outcome == "failed" and "stopped" in run["notes"] and pc.leftovers() == []
 
 
+def test_a_job_that_wants_the_graphics_card_gets_it_or_runs_without(pc):
+    files = {"job.json": b"{}"}
+    for refuses, expected in ((False, ["--gpus all"]), (True, ["--gpus all", None])):
+        script = pc.home / "bin" / "docker"
+        script.write_text("#!/bin/bash\necho \"$@\" >> \"$HOME/docker.log\"\n[ \"$1\" = run ] || exit 0\n"
+                          + ('case "$*" in *--gpus*) exit 125 ;; esac\n' if refuses else "")
+                          + 'for a in "$@"; do case "$a" in *:/job/out) echo {} > "${a%:/job/out}/result.json" ;; esac; done\n')
+        (pc.home / "docker.log").unlink(missing_ok=True)
+        with PcShell(pc.connect) as shell:
+            assert "result.json" in pc_job.run_job(shell, "image", files, timeout_s=60, gpu=True)
+        runs = [line for line in (pc.home / "docker.log").read_text().splitlines() if line.startswith("run ")]
+        assert [("--gpus all" if "--gpus all" in line else None) for line in runs] == expected
+
+
 def test_frames_arrive_as_they_left(tmp_path):
     import importlib.util
     entry = importlib.util.spec_from_file_location("train_entry", REPO / "pc" / "ml" / "train_entry.py")

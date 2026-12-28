@@ -26,8 +26,8 @@ MISSES_BEFORE_ALERT = 3
 
 
 def lease_hours(models: int) -> float:
-    """Time for every model to reach its limit, and half an hour to build the image."""
-    return models * float(cfg.LOC_TRAIN_TIMEOUT_MINUTES) / 60 + 0.5
+    """Time for every model to reach its limit, and an hour to build the image."""
+    return models * float(cfg.LOC_TRAIN_TIMEOUT_MINUTES) / 60 + 1
 
 
 def train(conn, names: list[str], log) -> dict:

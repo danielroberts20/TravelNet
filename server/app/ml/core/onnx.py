@@ -33,6 +33,15 @@ def save(model, held_out, path: Path) -> None:
     checked.add(path.name)
 
 
+def verify(source, x, expected, tolerance: float = TOLERANCE * 10) -> None:
+    """Check that an exported network (bytes or a load()ed session) gives `expected` as its first output for `x`. For
+    the networks save() cannot write, which are not scikit-learn's."""
+    session = load(source) if isinstance(source, bytes) else source
+    got = session.run(None, {session.get_inputs()[0].name: np.asarray(x, dtype=np.float32)})[0]
+    if not np.allclose(got, expected, rtol=tolerance, atol=tolerance):
+        raise OnnxMismatch(f"The ONNX file disagrees with the trained network on {len(x)} rows")
+
+
 def load(source: Path | str | bytes):
     """A session from an ONNX file, or from its bytes."""
     import onnxruntime

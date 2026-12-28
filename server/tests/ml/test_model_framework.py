@@ -44,11 +44,12 @@ def db(tmp_path):
     from database.ml.settling import table as settling
     from database.ml.table import table as ml
     from database.ml.trip_states import table as trip
+    from database.ml.day_embeddings import table as embeddings
     from database.summary.table import table as summary
     path = tmp_path / "t.db"
     with patch("database.connection.DB_FILE", path):
         for t in (runs, framework, geo, overland, places, noise, periods, flights, zones, features, cells, subs, types, money,
-                  workouts, segments, ml, trip, settling, summary, destinations):
+                  workouts, segments, ml, trip, settling, summary, destinations, embeddings):
             t.init()
         noise.init_clean_view()
     conn = _connect(path)

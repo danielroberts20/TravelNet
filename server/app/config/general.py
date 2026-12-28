@@ -214,6 +214,7 @@ LOC_PHASE_MODE = editable("LOC_PHASE_MODE", "Trip phase rule: off, shadow (marks
 LOC_PHASES_MODE = editable("LOC_PHASES_MODE", "Learned trip phase model: off, shadow (finds types of day, asks you to name them and is compared with the rule) or live (also writes its stretches beside the rule's)", group="Location models")("shadow")
 LOC_SETTLING_MODE = editable("LOC_SETTLING_MODE", "Settling in and jet lag model: off, shadow (curves after each move on its Dashboard card, nothing else reads them) or live", group="Location models")("shadow")
 LOC_DESTINATIONS_MODE = editable("LOC_DESTINATIONS_MODE", "Destination profiles model: off, shadow (profiles each leg for its Dashboard card, nothing else reads them as settled) or live", group="Location models")("shadow")
+LOC_EMBEDDINGS_MODE = editable("LOC_EMBEDDINGS_MODE", "Day types model: off, shadow (groups days and finds similar ones for its Dashboard card, nothing else reads them) or live", group="Location models")("shadow")
 LOC_PHASE_CARDS_PER_WEEK = editable("LOC_PHASE_CARDS_PER_WEEK", "Most trip phase review cards raised in a week", group="Location models")(3)
 LOC_JOURNEY_CARDS_PER_WEEK = editable("LOC_JOURNEY_CARDS_PER_WEEK", "Most journey review cards raised in a week (0 raises none). The first run raises one larger batch from the last 30 days", group="Location models")(5)
 LOC_JOURNEY_WALK_KPH = editable("LOC_JOURNEY_WALK_KPH", "Journey speed rule: walking up to this fast (90th percentile, km/h)", group="Location models")(7.5)
