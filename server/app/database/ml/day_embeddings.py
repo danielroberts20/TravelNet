@@ -1,8 +1,8 @@
 """
 database/ml/day_embeddings.py
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Per-day embedding vectors and UMAP projections from the autoencoder pipeline.
-Populated post-departure by the ML training phase.
+Each day's code, map position, group and most similar day (ml_day_embeddings), and the groups (ml_day_groups). Both are
+written by ml/location/embeddings/data.py. A group's row is kept once made, so its number survives a retrain.
 """
 from dataclasses import dataclass
 
@@ -28,7 +28,24 @@ class MlDayEmbeddingsTable(BaseTable[MlDayEmbeddingRecord]):
                     reconstruction_error REAL,
                     cluster_label        TEXT,
                     model_version        TEXT NOT NULL,
-                    created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+                    created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+                    similar_json         TEXT,
+                    confidence           REAL
+                )
+            """)
+            have = {r[1] for r in conn.execute("PRAGMA table_info(ml_day_embeddings)")}
+            for column, kind in (("similar_json", "TEXT"), ("confidence", "REAL")):
+                if column not in have:
+                    conn.execute(f"ALTER TABLE ml_day_embeddings ADD COLUMN {column} {kind}")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS ml_day_groups (
+                    group_id        INTEGER PRIMARY KEY,
+                    n_days          INTEGER NOT NULL,
+                    missing_share   REAL NOT NULL,
+                    stands_out_json TEXT NOT NULL,
+                    active          INTEGER NOT NULL,
+                    run_id          INTEGER,
+                    updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
                 )
             """)
 

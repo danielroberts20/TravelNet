@@ -70,7 +70,7 @@ class PcTrainer:
     def __call__(self, spec: ModelSpec, frames: dict, out_dir: Path, data_hash: str) -> TrainResult:
         self._image = self._image or ensure_image(self.shell, self.log)
         out = run_job(self.shell, self._image, job_files(spec, frames, data_hash),
-                      timeout_s=int(float(cfg.LOC_TRAIN_TIMEOUT_MINUTES) * 60), log=self.log)
+                      timeout_s=int(float(cfg.LOC_TRAIN_TIMEOUT_MINUTES) * 60), gpu=spec.gpu, log=self.log)
         result = json.loads(out["result.json"])
         run_id = pc_runs.record(self.shell, spec.name, spec.version, result.get("params") or {}, result, self.log)
         if result.get("error"):

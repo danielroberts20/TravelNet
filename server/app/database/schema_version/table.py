@@ -35,6 +35,7 @@ SCHEMA_HISTORY = {
     15: "place types: ml_place_types, ml_place_groupings",
     16: "learned trip phases: ml_trip_states, ml_trip_days",
     17: "settling in after moves: ml_settling_curves",
+    18: "day types: ml_day_embeddings gains similar_json and confidence; ml_day_groups",
 }
 CURRENT_SCHEMA_VERSION = max(SCHEMA_HISTORY)
 SCHEMA_VERSION_NOTE = SCHEMA_HISTORY[CURRENT_SCHEMA_VERSION]

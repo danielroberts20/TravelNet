@@ -4,5 +4,5 @@ FROM python:3.12-slim
 COPY requirements.txt /opt/requirements.txt
 RUN pip install --no-cache-dir -r /opt/requirements.txt
 COPY train_entry.py /opt/train_entry.py
-ENV HOME=/tmp
+ENV HOME=/tmp NUMBA_CACHE_DIR=/tmp/numba
 CMD ["python", "/opt/train_entry.py", "/job"]
