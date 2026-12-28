@@ -7,6 +7,7 @@ import hashlib
 import importlib
 import json
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -25,8 +26,12 @@ def train(job_dir: Path, job: dict) -> dict:
     sys.path.insert(0, str(job_dir / "code"))
     from ml.core import onnx
     module, function = job["train"]
+    started = time.monotonic()
+    print(f"Reading data for {module}")
     frames = {name: read_frame(job_dir / "frames" / f"{name}.csv.gz", dtypes) for name, dtypes in job["frames"].items()}
+    print("Training on " + ", ".join(f"{name}: {len(frame)} rows" for name, frame in frames.items()))
     result = getattr(importlib.import_module(module), function)(frames, job_dir / "out")
+    print(f"Trained in {time.monotonic() - started:.0f} s")
     sha256 = None
     if result.artefact:
         sha256 = hashlib.sha256((job_dir / "out" / result.artefact).read_bytes()).hexdigest()

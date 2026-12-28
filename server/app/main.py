@@ -66,6 +66,9 @@ async def lifespan(app: FastAPI):
     from scheduled_tasks.departure_backup import schedule_departure_backups
     schedule_departure_backups(COUNTRY_DEPARTURE_DATES)
 
+    from compute.logs import start as start_pc_logs
+    start_pc_logs()
+
     send_notification(title="TravelNet", body="✅ Server online", use_prefix=False, time_sensitive=False)
 
     yield
