@@ -4,8 +4,8 @@ database/location/clean/table.py
 location_track_clean: the cleaned position of each good Overland fix (ml/location/gps_clean/), and
 location_clean_days: how the cleaned track compares with the phone's own, day by day.
 
-In shadow: nothing reads either of them. Derived data only. location_overland is never changed, the nightly noise flow
-or the backfill rebuilds any window, and deleting them loses nothing.
+The Location map and the journal day map draw location_track_clean; nothing else reads it. Derived data only. location_overland is never changed, the nightly noise flow,
+the refresh through the day or the backfill rebuilds any window, and deleting them loses nothing.
 """
 from dataclasses import dataclass
 

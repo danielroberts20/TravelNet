@@ -155,6 +155,27 @@ def _downsample(rows: list, limit: int) -> list:
     return [rows[int(i * step)] for i in range(limit)] + [rows[-1]]
 
 
+def _track(conn, lo: str, hi: str) -> list[list[float]]:
+    """The day's line as [lon, lat]: the cleaned track (ml/location/gps_clean/), or the recorded point where a fix is not
+    cleaned yet. Spikes are left out, and a still stretch is one point."""
+    rows = conn.execute("SELECT timestamp, longitude, latitude FROM location_unified_clean WHERE timestamp >= ? "
+                        "AND timestamp < ? AND latitude IS NOT NULL ORDER BY timestamp", (lo, hi)).fetchall()
+    clean = {}
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'location_track_clean'").fetchone():
+        clean = {r[0]: r for r in conn.execute(
+            "SELECT o.timestamp, c.longitude, c.latitude, c.spike FROM location_overland o "
+            "JOIN location_track_clean c ON c.overland_id = o.id WHERE o.timestamp >= ? AND o.timestamp < ?", (lo, hi))}
+    out = []
+    for ts, lon, lat in rows:
+        c = clean.get(ts)
+        if c is not None and c[3]:
+            continue
+        point = [c[1], c[2]] if c is not None else [lon, lat]
+        if not out or out[-1] != point:
+            out.append(point)
+    return out
+
+
 _DAY_PHOTO_SQL = """
     SELECT pm.id, pm.taken_at, pm.latitude, pm.longitude, pf.path IS NOT NULL AS has_file,
            COALESCE(pf.hidden, 0) AS hidden, pf.width, pf.height{extra}
@@ -213,9 +234,7 @@ def day_detail(conn, day: str) -> dict:
     if not summary.get("timezone"):
         summary["timezone"] = ctx["timezone"]
 
-    track = [[r["longitude"], r["latitude"]] for r in _downsample(conn.execute(
-        "SELECT longitude, latitude FROM location_unified_clean WHERE timestamp >= ? AND timestamp < ? "
-        "AND latitude IS NOT NULL ORDER BY timestamp", (lo, hi)).fetchall(), TRACK_MAX_POINTS)]
+    track = _downsample(_track(conn, lo, hi), TRACK_MAX_POINTS)
 
     visits = [dict(r) for r in conn.execute("""
         SELECT v.arrived_at, v.departed_at, v.duration_mins, k.label, k.latitude, k.longitude,

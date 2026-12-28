@@ -148,7 +148,7 @@ def flag_tier3_noise() -> dict:
 
 @task(cache_policy=NO_CACHE)
 def clean_track() -> dict:
-    """Write the cleaned track of the last days, in shadow. Never raises into the flow: nothing reads the track yet."""
+    """Write the cleaned track of the last days, for the maps. Never raises into the flow."""
     logger = get_run_logger()
     try:
         from ml.location.gps_clean.data import run_recent

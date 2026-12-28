@@ -51,6 +51,7 @@ from scheduled_tasks.check_watchdog import check_watchdog_flow
 from scheduled_tasks.poll_shelly import poll_shelly_flow
 from scheduled_tasks.check_compute_power import check_compute_power_flow
 from scheduled_tasks.check_device_events import check_device_events_flow
+from scheduled_tasks.refresh_clean_track import refresh_clean_track_flow
 from scheduled_tasks.rescan_sub_places import rescan_sub_places_flow
 from scheduled_tasks.compute_feature_correlations import compute_feature_correlations_flow
 from scheduled_tasks.build_public_explorer import build_public_explorer_flow
@@ -142,6 +143,7 @@ FLOW_REGISTRY = {
     "build-public-explorer":       build_public_explorer_flow,
     "check-compute-power":         check_compute_power_flow,
     "check-device-events":         check_device_events_flow,
+    "refresh-clean-track":         refresh_clean_track_flow,
     "sleep-reminder-schedule":     sleep_reminder_schedule_flow,
     "sleep-reminder-notify":       sleep_reminder_notify_flow,
 }

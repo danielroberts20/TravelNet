@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 ROOT = DATA_DIR / "ml" / "models" / "loc_gps_clean"
 MODE_SETTING = "LOC_GPS_CLEAN_MODE"
 CONTEXT_S = 3 * 3600         # read on each side of a window, so its edges see their neighbours
+REFRESH_S = 12 * 3600        # through the day: how far back each refresh cleans again
 RECENT_DAYS = 4              # nightly: late GPS and late step data are picked up
 DAY = 86400
 ASLEEP_SECS = 55 * 60        # asleep this much of an hour: the phone lay still
@@ -318,10 +319,37 @@ def run_window(conn, start: float, end: float, params: dict, classifier=None) ->
     return total
 
 
+def refresh(now: datetime | None = None) -> dict:
+    """Between nightly runs: clean the last REFRESH_S again, so the maps have today's track. No classifier and no scores:
+    the nightly run adds both."""
+    if get_value(MODE_SETTING, "live") == "off":
+        return {"mode": "off"}
+    path = ROOT / "params.json"
+    if not path.exists():
+        return {"mode": "live", "waiting": "not fitted yet"}
+    end = (now or datetime.now(timezone.utc)).timestamp()
+    start = end - REFRESH_S
+    conn = get_conn()
+    try:
+        f = load_fixes(conn, start - CONTEXT_S, end)
+        rows = np.flatnonzero(f.t >= start)
+        if len(rows):
+            c = m.clean(f, json.loads(path.read_text()), None)
+            conn.executemany(
+                "INSERT INTO location_track_clean (overland_id, latitude, longitude, moving, spike) VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(overland_id) DO UPDATE SET latitude = excluded.latitude, longitude = excluded.longitude,"
+                " moving = excluded.moving, spike = excluded.spike",
+                [(int(f.ids[i]), float(c.lat[i]), float(c.lon[i]), int(c.state[i]), int(c.spike[i])) for i in rows])
+            conn.commit()
+        return {"mode": "live", "fixes": len(rows)}
+    finally:
+        conn.close()
+
+
 def run_recent(now: datetime | None = None) -> dict:
     """The nightly run: the last RECENT_DAYS days and today."""
-    mode = get_value(MODE_SETTING, "shadow")
-    if mode != "shadow":
+    mode = get_value(MODE_SETTING, "live")
+    if mode == "off":
         return {"mode": "off"}
     params, classifier = load_model()
     if params is None:
