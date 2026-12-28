@@ -95,12 +95,17 @@ services:
       WATCHDOG_ADMIN_TOKEN: "${WATCHDOG_ADMIN_TOKEN:-}"
       ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
       CSP_MODE: "${CSP_MODE:-report-only}"   # Dashboard Content-Security-Policy: report-only | enforce | off
+      SESSION_DAYS: "${DASHBOARD_SESSION_DAYS:-90}"   # how long a device stays signed in
+      ACCESS_CHECK: "${ACCESS_CHECK:-report}"         # check of the Cloudflare Access pass: report | enforce | off
+      ACCESS_TEAM_DOMAIN: "${ACCESS_TEAM_DOMAIN:-}"   # <team>.cloudflareaccess.com
+      ACCESS_AUD: "${ACCESS_AUD:-}"                   # the Access application's audience tag (an identifier, not a secret)
       PREFECT_API_URL: "http://prefect-server:4200/api"   # was the app.py default (Tailscale hostname)
       PREFECT_UI_URL:  "https://travelnet.tail186ff8.ts.net:8443"   # browser-facing link; change when Tailscale is retired
       PREFECT_API_AUTH_STRING: "${PREFECT_API_AUTH_STRING:-}"   # Prefect server HTTP Basic credentials ("user:password")
       DOCKER_HOST: "tcp://docker-proxy:2375"   # allow-listed proxy, not the raw socket (see docker-proxy/haproxy.cfg)
     volumes:
       - /mnt/ssd/docker/services/travelnet/data:/data:ro
+      - /mnt/ssd/docker/services/travelnet/dashboard-state:/state   # signed-in devices only; safe to lose (every device logs in again)
       - type: bind
         source: /mnt/linux/docker/services/travelnet/data/backups
         target: /data/backups
