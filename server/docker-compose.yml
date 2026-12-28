@@ -79,6 +79,13 @@ services:
     container_name: travelnet-dashboard
     mem_limit: 384m        # Flask/gunicorn 2 workers, mostly reads
     restart: unless-stopped
+    user: "1000:1000"      # the host user that owns the Dashboard folder, travel.yml and dashboard-state
+    read_only: true        # writable: /state, /travel.yml and /tmp only
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /app/certs:ro,size=4k      # hides the certificate folder, which only nginx needs
     ports:
       - "127.0.0.1:5000:5000"
     environment:
@@ -100,12 +107,15 @@ services:
       ACCESS_TEAM_DOMAIN: "${ACCESS_TEAM_DOMAIN:-}"   # <team>.cloudflareaccess.com
       ACCESS_AUD: "${ACCESS_AUD:-}"                   # the Access application's audience tag (an identifier, not a secret)
       PREFECT_API_URL: "http://prefect-server:4200/api"   # was the app.py default (Tailscale hostname)
-      PREFECT_UI_URL:  "https://travelnet.tail186ff8.ts.net:8443"   # browser-facing link; change when Tailscale is retired
+      PREFECT_UI_URL:  "${PREFECT_UI_URL:-}"     # browser-facing link (https); empty hides it
+      WATCHDOG_UI_URL: "${WATCHDOG_UI_URL:-}"   # browser-facing link (https); empty hides it
+      HOME: "/tmp"                              # the container's user has no home folder
+      PYTHONDONTWRITEBYTECODE: "1"              # /app is read-only
       PREFECT_API_AUTH_STRING: "${PREFECT_API_AUTH_STRING:-}"   # Prefect server HTTP Basic credentials ("user:password")
       DOCKER_HOST: "tcp://docker-proxy:2375"   # allow-listed proxy, not the raw socket (see docker-proxy/haproxy.cfg)
     volumes:
       - /mnt/ssd/docker/services/travelnet/data:/data:ro
-      - /mnt/ssd/docker/services/travelnet/dashboard-state:/state   # signed-in devices only; safe to lose (every device logs in again)
+      - /mnt/ssd/docker/services/travelnet/dashboard-state:/state   # signed-in devices (safe to lose: every device logs in again) and the write log
       - type: bind
         source: /mnt/linux/docker/services/travelnet/data/backups
         target: /data/backups
@@ -116,15 +126,9 @@ services:
         target: /data/photos
         read_only: true
         bind: {create_host_path: false}   # fail to start if the external drive is not mounted
-      - /home/dan/services/Dashboard:/app
-      - /home/dan/services/TravelNet/server:/travelnet-server:ro
+      - /home/dan/services/Dashboard:/app:ro
       - /home/dan/services/codex:/docs:ro
       - /home/dan/services/TravelNet/travel.yml:/travel.yml:rw
-      - type: bind
-        source: /mnt/linux/docker/services/travelnet/.travelnet_backup_key
-        target: /data/.travelnet_backup_key
-        read_only: true
-        bind: {create_host_path: false}   # fail to start if the external drive is not mounted
     depends_on:
       ingest:
         condition: service_healthy
