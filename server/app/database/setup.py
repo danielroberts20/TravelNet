@@ -70,6 +70,7 @@ from database.ml.features import table as ml_features_table
 from database.ml.cells import table as ml_cells_table
 from database.ml.place_types import table as ml_place_types_table
 from database.ml.trip_states import table as ml_trip_states_table
+from database.ml.settling import table as ml_settling_table
 from database.compute.power import table as compute_power_table
 from database.watchdog.table import table as watchdog_table
 from database.power.table import table as power_table
@@ -131,6 +132,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     ml_cells_table,         # ml_cell_days (movement novelty)
     ml_place_types_table,   # ml_place_types, ml_place_groupings
     ml_trip_states_table,   # ml_trip_states, ml_trip_days (learned trip phases)
+    ml_settling_table,      # ml_settling_curves (settling in after moves)
     compute_power_table,
     noise_table,
     track_table,

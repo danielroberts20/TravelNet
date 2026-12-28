@@ -70,6 +70,11 @@ def compute_health_data(conn, ctx: dict) -> dict:
     return data
 
 
+def body_and_sleep(conn, ctx: dict) -> dict:
+    """The body and sleep columns of one day, for reading a day that has no summary row."""
+    return {**_health_quantity(conn, ctx), **_sleep(conn, ctx), **_sleep_midpoint(conn, ctx)}
+
+
 def _health_quantity(conn, ctx: dict) -> dict:
     rows = conn.execute(f"""
         WITH deduped AS (
