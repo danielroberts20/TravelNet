@@ -118,6 +118,9 @@ SCHEDULE_CONFIGS = {
     "check-compute-power":             (None,              "Manual: push when the PC's power guard is silent, or the PC nears or passes its deadline. Runs every 15 minutes from the worker's ticker, not Prefect"),
     "check-device-events":             (None,              "Manual: check the iOS app's phone heartbeat and the likely-dead-watch flag, and push what is wrong. Runs every 15 minutes from the worker's ticker, not Prefect"),
 
+    # Location map (off the health monitor's quarter-hour ticks)
+    "refresh-clean-track":             (None,              "Manual: clean the last 12 hours of GPS for the maps. Runs every 10 minutes from the worker's ticker, not Prefect"),
+
     # Sleep reminder
     "sleep-reminder-schedule":          ("0 12 * * *",              "Calculate and schedule sleep reminder for tonight"),
     "sleep-reminder-notify":            (None,                      "Manual: Send sleep reminder. Scheduled by the schedule flow")
@@ -131,6 +134,7 @@ TICKER_SCHEDULES = {
     "poll-shelly":         ("*/5 * * * *",        "Poll Shelly device for power readings"),
     "check-compute-power": ("7,22,37,52 * * * *", "Push when the PC's power guard is silent or the PC nears its deadline"),
     "check-device-events": ("11,26,41,56 * * * *", "Push when the phone's heartbeat is missing or the watch looks dead (iOS app uploads)"),
+    "refresh-clean-track": ("3-59/10 * * * *", "Clean the last 12 hours of GPS for the Location map and journal day map"),
 }
 
 

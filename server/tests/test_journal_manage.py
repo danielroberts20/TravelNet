@@ -455,3 +455,18 @@ def test_day_photos_still_listed_when_description_tables_are_missing(conn):
     conn.execute("INSERT INTO photo_files (photo_id, path) VALUES (1, 'a.jpg')"); conn.commit()
     p = manage.day_detail(conn, "2026-11-27")["photos"][0]
     assert p["id"] == 1 and p["description"] is None and p["redescribe_queued"] is False and p["comment"] is None
+
+
+def test_day_track_draws_the_cleaned_position_and_falls_back_to_the_recorded_one(conn):
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS location_overland (id INTEGER PRIMARY KEY, timestamp TEXT);
+        CREATE TABLE location_track_clean (overland_id INTEGER PRIMARY KEY, latitude REAL, longitude REAL, moving INTEGER,
+                                           spike INTEGER, misplaced REAL);""")
+    lo, hi = "2026-11-27T00:00:00Z", "2026-11-28T00:00:00Z"
+    for i in range(5):
+        ts = f"2026-11-27T01:0{i}:00Z"
+        conn.execute("INSERT INTO location_unified VALUES (?,?,?,?)", (ts, 10 + i, 20 + i, None))
+        conn.execute("INSERT INTO location_overland (id, timestamp) VALUES (?, ?)", (i + 1, ts))
+    # 1 and 2: one still stretch. 3: a spike. 4 and 5: not cleaned yet.
+    conn.executemany("INSERT INTO location_track_clean VALUES (?, 1, 2, 0, ?, NULL)", [(1, 0), (2, 0), (3, 1)])
+    assert manage._track(conn, lo, hi) == [[2, 1], [23, 13], [24, 14]]

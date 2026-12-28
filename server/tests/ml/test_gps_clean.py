@@ -254,3 +254,28 @@ def test_a_failure_does_not_stop_the_noise_flow():
     with patch.object(flow, "get_run_logger", return_value=MagicMock()), \
          patch.object(data, "run_recent", side_effect=RuntimeError("boom")):
         assert flow.clean_track.fn() == {"mode": "error", "error": "boom"}
+
+
+def test_refresh_cleans_today_and_keeps_the_nightly_classifier_score(db, tmp_path, monkeypatch):
+    f = fixes(drift(600))
+    add(db, f)
+    db.execute("INSERT INTO location_track_clean VALUES (600, 0, 0, 1, 1, 0.25)")
+    db.commit()
+    params = {"still": m.fit_state(m.signals(f), f.motion)}
+    params["moving"] = m.fit_state(m.signals(shop_trip()), shop_trip().motion)
+    (tmp_path / "params.json").write_text(json.dumps(params))
+    monkeypatch.setattr(data, "ROOT", tmp_path)
+    monkeypatch.setattr(data, "get_conn", lambda: MagicMock(wraps=db, close=lambda: None))
+    now = datetime.fromtimestamp(float(f.t[-1]) + 60, timezone.utc)
+    monkeypatch.setattr(data, "get_value", lambda *a: "live")
+    assert data.refresh(now) == {"mode": "live", "fixes": 600}
+    row = db.execute("SELECT latitude, spike, misplaced FROM location_track_clean WHERE overland_id = 600").fetchone()
+    assert row[0] != 0 and row[1] == 0 and row[2] == 0.25
+    monkeypatch.setattr(data, "get_value", lambda *a: "off")
+    assert data.refresh(now) == {"mode": "off"}
+
+
+def test_refresh_waits_for_a_fitted_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "ROOT", tmp_path)
+    monkeypatch.setattr(data, "get_value", lambda *a: "live")
+    assert data.refresh()["waiting"] == "not fitted yet"
