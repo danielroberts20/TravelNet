@@ -151,8 +151,9 @@ def clean_track() -> dict:
     """Write the cleaned track of the last days, for the maps. Never raises into the flow."""
     logger = get_run_logger()
     try:
+        from database.location.hours.build import fill
         from ml.location.gps_clean.data import run_recent
-        res = run_recent()
+        res = {**run_recent(), "stored": fill()}
     except Exception as e:  # noqa: BLE001
         logger.error("GPS cleaning failed: %s", e)
         return {"mode": "error", "error": str(e)}

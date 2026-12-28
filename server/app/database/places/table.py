@@ -72,6 +72,12 @@ class PlacesTable(BaseTable[PlacesRecord]):
                 CREATE INDEX IF NOT EXISTS idx_places_locality
                     ON places(locality)
             """)
+            # The Dashboard counts the address backlog every 30 seconds. Without this index each count reads the
+            # whole table, stored responses included. It is on lat_snap because SQLite does not pick it on id.
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_places_to_geocode
+                    ON places(lat_snap) WHERE (geocoded_at IS NULL OR raw_json IS NULL)
+            """)
 
     def insert(self, record: PlacesRecord) -> None:
         """Insert a snapped coordinate. Idempotent on (lat_snap, lon_snap)."""
