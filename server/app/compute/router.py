@@ -14,8 +14,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from auth import require_compute_or_upload_token, require_compute_token, require_wake_token
-from compute import power
+from auth import (require_compute_or_upload_token, require_compute_token, require_upload_token,
+                  require_wake_token)
+from compute import logs, power
 from compute.ssh import get_last_wol, reachability, shutdown_now, wake_pc
 from database.connection import get_conn
 from notifications import send_notification
@@ -54,6 +55,17 @@ def wake(source: str = Query("api")):
 def pc_status():
     """{active, polling, changed_at}: see compute.ssh.reachability()."""
     return reachability()
+
+
+@router.get("/logs", dependencies=[Depends(require_upload_token)])
+def pc_logs(after: int = Query(0, ge=0), limit: int = Query(1000, ge=1, le=2000)):
+    """The PC's logs as collected on the Pi (compute/logs.py). Reading them never touches or wakes the PC.
+    `last_wake` says when and why TravelNet last woke it."""
+    with get_conn() as conn:
+        row = power.latest(conn)
+    out = logs.store().view(after, limit)
+    out["last_wake"] = {"woken_at": row["woken_at"], "source": row["source"]} if row else None
+    return out
 
 
 @router.get("/last-wol", dependencies=[Depends(require_compute_or_upload_token)])
