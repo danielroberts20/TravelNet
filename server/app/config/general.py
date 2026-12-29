@@ -385,6 +385,7 @@ SELF_NAMES = editable("SELF_NAMES", "Names that may appear on transactions as yo
     "dan roberts",
     "daniel roberts",
     "daniel james roberts",
+    "daniel james rober",       # NatWest cuts names at 18 characters
     "d roberts",
     "roberts d",
     "d j roberts",
@@ -392,6 +393,20 @@ SELF_NAMES = editable("SELF_NAMES", "Names that may appear on transactions as yo
     "dan james roberts",
     "roberts d j",
     "roberts dj"
+])
+OWN_TRANSFER_PATTERNS = editable("OWN_TRANSFER_PATTERNS", "Descriptions that mean money moved between your own accounts, so it is neither spending nor income. Regular expressions, NOT case sensitive", group="Financial")([
+    r"^revolut account revolut\b",             # NatWest -> Revolut
+    r"^wise account \S+ dr via mobile\b",     # NatWest -> Wise
+    r"^savings$",                              # NatWest -> savings
+    r"^from a/c \d+ savings\b",                # NatWest savings -> NatWest
+    r"\bissued by revolut\*",                 # a Wise card topping up Revolut
+    r"^(apple|google) pay top-up by \*",       # the Revolut side of that
+    r"^balance migration to another region",   # Revolut moving a balance between its own companies
+    r"^topped up account$",                    # money added to Wise
+    r"^trading 212 uk\b",                      # money back from Trading 212
+])
+UNNAMED_TRANSFER_PATTERNS = editable("UNNAMED_TRANSFER_PATTERNS", "Transfers whose description does not say who was paid. One is only treated as your own when the same amount arrives in another of your accounts within 3 days. Regular expressions, NOT case sensitive", group="Financial")([
+    r"^transfer to other bank\b",              # CommBank
 ])
 CURRENCIES = editable("CURRENCIES", "Currencies used on travel", group="Financial")(["GBP", "USD", "CAD", "EUR", "AUD", "NZD", "FJD", "THB", "KHR", "VND", "LAK"])
 SOURCE_CURRENCY = editable("SOURCE_CURRENCY", "Currency to convert from", group="Financial")("GBP")

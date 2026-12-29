@@ -19,6 +19,7 @@ Discovery refreshes only the provider's facts (institution, name, type, status, 
 arrived). It never changes the owner's choices (mode, labels, dates).
 """
 
+import sqlite3
 from dataclasses import dataclass
 
 from database.base import BaseTable
@@ -107,6 +108,17 @@ def upsert(conn, record: BankAccountRecord) -> bool:
 def validate_live(account: dict) -> list[str]:
     """What a live account is missing; empty when it may go live."""
     return [f"{field} is not set" for field in ("source_label", "bank", "start_date") if not account.get(field)]
+
+
+def feed_owned_sources(conn) -> set[str]:
+    """Upload sources ('revolut', 'wise', ...) that need no more statements: every account of that bank is live."""
+    try:
+        rows = conn.execute(
+            "SELECT LOWER(COALESCE(coverage_source, bank, institution)) AS source, MIN(mode = 'live') AS all_live "
+            "FROM bank_accounts WHERE sandbox = 0 AND end_date IS NULL GROUP BY 1").fetchall()
+    except sqlite3.OperationalError:     # a database without bank_accounts
+        return set()
+    return {r[0] for r in rows if r[0] and r[1]}
 
 
 class BankAccountsTable(BaseTable[BankAccountRecord]):

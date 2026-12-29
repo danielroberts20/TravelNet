@@ -9,6 +9,7 @@ import logging
 from datetime import date, timedelta
 
 from database.connection import get_conn
+from database.transaction.own_transfers import mark_pairs
 from scheduled_tasks.daily_summary.transactions import TRANSACTIONS_DOMAIN
 
 logger = logging.getLogger(__name__)
@@ -41,11 +42,25 @@ def days_to_refresh(conn, since: int | None, period_start: str | None = None, pe
     return sorted(days)
 
 
+def pair_own_transfers() -> list[str]:
+    """Mark transfers now known to be between the owner's own accounts. Returns the summary days they fall on."""
+    try:
+        with get_conn() as conn:
+            changed = mark_pairs(conn)
+            conn.commit()
+            return sorted({r[0] for ts in changed for r in conn.execute(
+                "SELECT date FROM daily_summary WHERE utc_start <= ? AND utc_end > ?", (ts, ts))})
+    except Exception:
+        logger.warning("Could not pair own transfers; the next import will", exc_info=True)
+        return []
+
+
 def refresh(since: int | None, period_start: str | None = None, period_end: str | None = None) -> list[str]:
-    """Recalculate the spend columns of the days an import touched. Returns those days."""
+    """Pair own transfers, then recalculate the spend columns of the days an import touched. Returns those days."""
+    paired = pair_own_transfers()
     try:
         with get_conn(read_only=True) as conn:
-            days = days_to_refresh(conn, since, period_start, period_end)
+            days = sorted({*days_to_refresh(conn, since, period_start, period_end), *paired})
         for day in days:
             TRANSACTIONS_DOMAIN.upsert_for_date(day)
         logger.info("Recalculated spend for %d days", len(days))

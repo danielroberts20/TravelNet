@@ -148,6 +148,17 @@ def cmd_reconcile(conn, args) -> int:
     return 0
 
 
+def cmd_rebase(conn, args) -> int:
+    """Take the newest balance check as right, after a difference has been fixed or accepted."""
+    from banking.balances import rebase
+
+    if not rebase(conn, args.id):
+        print(f"No balance check for account {args.id} yet")
+        return 1
+    print(f"Account {args.id}: later balance checks start from the newest one")
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m banking.cli", description="Bank API accounts")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -161,6 +172,8 @@ def main(argv=None) -> int:
     r.add_argument("--source-label", dest="source_label", help="the uploaded statement source to compare with, if the account has none yet")
     r.add_argument("--show", type=int, default=20, help="how many flags to list (default 20)")
     r.add_argument("--raise", dest="raise_flags", action="store_true", help="also add the flags to the review queue")
+    b = sub.add_parser("rebase", help="accept an account's newest balance check as right")
+    b.add_argument("id", type=int)
     p = sub.add_parser("set", help="change an account's settings")
     p.add_argument("id", type=int)
     p.add_argument("--mode", choices=MODES)
@@ -173,7 +186,8 @@ def main(argv=None) -> int:
 
     conn = get_conn()
     try:
-        return {"list": cmd_list, "discover": cmd_discover, "set": cmd_set, "sync": cmd_sync, "reconcile": cmd_reconcile}[args.command](conn, args)
+        return {"list": cmd_list, "discover": cmd_discover, "set": cmd_set, "sync": cmd_sync, "reconcile": cmd_reconcile,
+                "rebase": cmd_rebase}[args.command](conn, args)
     finally:
         conn.close()
 

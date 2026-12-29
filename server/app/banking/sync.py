@@ -7,11 +7,11 @@ and the CLI call these; tests call them with an in-memory database and a Fixture
 For each account in mode shadow or live:
   1. Window: from (synced_through - BANK_SYNC_OVERLAP_DAYS), or start_date on the first sync, or
      (today - BANK_SHADOW_BACKFILL_DAYS) for a shadow account with no start date; never before start_date; to today.
-  2. Fetch booked transactions; drop any that happened before start_date (the uploads own those days).
+  2. Fetch booked transactions; drop any dated before start_date (the uploads own those days).
   3. Map each one (banking/mapping.py) and write: live -> transactions (INSERT OR IGNORE, so re-fetching the overlap
      changes nothing), shadow -> transactions_staging (replaced, so it holds the provider's latest view).
-  4. synced_through = (the day the provider last received data, or today) - BANK_SETTLE_LAG_DAYS. It never moves
-     backwards. The daily summary treats a live account's dates up to synced_through as complete.
+  4. synced_through = (the later of the day the provider last received data and the day it last read the balance, or
+     today) - BANK_SETTLE_LAG_DAYS. It never moves backwards. The daily summary treats a live account's dates up to synced_through as complete.
 
 One account's failure does not stop the others; an authentication failure stops the whole provider. Each run's
 result says which accounts started failing in this run, so the flow pushes once per failure, not on every run.
@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from banking.errors import ProviderAuthError, ProviderError
-from banking.mapping import source_for, to_row
+from banking.mapping import day_of, source_for, to_row
 from banking.providers.base import BankProvider
 from database.banking.accounts import BankAccountRecord, upsert, validate_live
 from database.transaction.table import _INSERT_SQL as TRANSACTIONS_INSERT_SQL
@@ -126,9 +126,20 @@ def fetch_window(account: dict, today: date) -> tuple[date, date]:
     return date_from, today
 
 
-def next_synced_through(account: dict, today: date) -> date:
+def balance_checked_on(provider: BankProvider, account: dict) -> date | None:
+    """The day the provider last read this account's balance. A quiet account has no new payments to receive, but its
+    balance is still read, which shows the feed is up to date. Never fails the sync."""
+    try:
+        balance = provider.balance(account["external_id"])
+    except ProviderError as e:
+        logger.warning("account %s: could not read the balance: %s", account["id"], e)
+        return None
+    return balance.checked_at.astimezone(timezone.utc).date() if balance and balance.checked_at else None
+
+
+def next_synced_through(account: dict, today: date, checked: date | None = None) -> date:
     _overlap, lag, _backfill = _settings()
-    received = _d(account.get("data_received_at")) or today
+    received = max(filter(None, (_d(account.get("data_received_at")), checked)), default=today)
     candidate = min(received, today) - timedelta(days=lag)
     previous = _d(account.get("synced_through"))
     return max(candidate, previous) if previous else candidate
@@ -179,13 +190,14 @@ def sync_account(conn, provider: BankProvider, account: dict, today: date) -> Ac
     start = _d(account.get("start_date"))
     date_from, date_to = fetch_window(account, today)
     result = AccountResult(account_id=account["id"], mode=mode)
+    checked = balance_checked_on(provider, account)
     try:
         with conn:   # one database transaction per account: all of its rows, or none
             if mode == "shadow":
                 relabel_staging(conn, account, source_for(account, provider.name))
             for tx in provider.iter_transactions(account["external_id"], date_from, date_to):
                 result.fetched += 1
-                if start is not None and tx.transaction_date < start:
+                if start is not None and day_of(tx, account) < start:
                     result.before_start += 1
                     continue
                 row = to_row(tx, account, provider.name, provider.id_prefix, conn)
@@ -194,7 +206,7 @@ def sync_account(conn, provider: BankProvider, account: dict, today: date) -> Ac
                 else:
                     conn.execute(STAGING_INSERT_SQL, row | {"bank_account_id": account["id"]})
                     result.written += 1
-            synced = next_synced_through(account, today).isoformat()
+            synced = next_synced_through(account, today, checked).isoformat()
             conn.execute(
                 "UPDATE bank_accounts SET synced_through = ?, last_sync_at = ?, last_error = NULL WHERE id = ?",
                 (synced, _now_iso(), account["id"]),

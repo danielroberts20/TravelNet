@@ -18,6 +18,8 @@ from config.general import (
     COMMBANK_BACKUP_DIR, REVOLUT_BACKUP_DIR, STALE_DAYS, STALE_DAYS_COMMBANK, STALE_DAYS_FX, STALE_DAYS_REVOLUT, STALE_DAYS_WISE,
     WISE_BACKUP_DIR, WORKOUT_BACKUP_DIR,
 )
+from database.banking.accounts import feed_owned_sources
+from database.connection import get_conn
 
 
 def _backup_info(path, stale_days: float = STALE_DAYS) -> dict | None:
@@ -56,8 +58,25 @@ def _latest_in_dir(directory, pattern="*", index: int = 0, stale_days: float = S
         return {"error": str(e)}
 
 
+def _feed_owned() -> set[str]:
+    try:
+        with get_conn(read_only=True) as conn:
+            return feed_owned_sources(conn)
+    except Exception:
+        return set()
+
+
+def _statements(directory, pattern: str, stale_days: float, source: str, owned: set[str]) -> dict | None:
+    """The newest saved statement. Its age stops mattering once the bank feed has replaced the uploads."""
+    info = _latest_in_dir(directory, pattern, stale_days=stale_days)
+    if info and source in owned and "stale" in info:
+        info |= {"stale": False, "bank_feed": True}
+    return info
+
+
 def get_local_backups() -> dict:
     """Return latest backup info for each local backup type."""
+    owned = _feed_owned()
     return {
         "db":       _latest_in_dir(DATABASE_BACKUP_DIR, "*.db.zst"),
         "fx":       _latest_in_dir(FX_BACKUP_DIR, "*.json"),
@@ -67,9 +86,9 @@ def get_local_backups() -> dict:
             "shortcut": _latest_in_dir(LOCATION_SHORTCUTS_BACKUP_DIR, "*.csv"),
             "overland": _latest_in_dir(LOCATION_OVERLAND_BACKUP_DIR, "*.jsonl", index=1),
         },
-        "revolut":  _latest_in_dir(REVOLUT_BACKUP_DIR, "*.csv", stale_days=STALE_DAYS_REVOLUT),
-        "wise":     _latest_in_dir(WISE_BACKUP_DIR, "*.zip", stale_days=STALE_DAYS_WISE),
-        "commbank": _latest_in_dir(COMMBANK_BACKUP_DIR, "*.pdf", stale_days=STALE_DAYS_COMMBANK),
+        "revolut":  _statements(REVOLUT_BACKUP_DIR, "*.csv", STALE_DAYS_REVOLUT, "revolut", owned),
+        "wise":     _statements(WISE_BACKUP_DIR, "*.zip", STALE_DAYS_WISE, "wise", owned),
+        "commbank": _statements(COMMBANK_BACKUP_DIR, "*.pdf", STALE_DAYS_COMMBANK, "commbank", owned),
     }
 
 

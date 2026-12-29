@@ -10,7 +10,7 @@ categorise-transactions flow (with the owner's corrections) remains the only sou
 
 import json
 import re
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from banking.models import ProviderTransaction
 from database.connection import to_iso_str
@@ -41,6 +41,10 @@ _FAMILY_DETAIL = {
 }
 
 GENERIC_INTEREST_KEYWORDS = ("interest",)
+
+_REVOLUT_ID = re.compile(r"([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_WISE_CARD_ID = re.compile(r"\d+\.(?:FEE-)?CARD-\d+\.(\d{13})")
+MAX_ID_TIME_LEAD_DAYS = 10      # a card payment can be booked this long after it was made
 
 
 def _provider_detail(tx: ProviderTransaction, account: dict) -> str | None:
@@ -80,12 +84,12 @@ def _bank_kind(account: dict) -> str:
 
 
 def flags(tx: ProviderTransaction, account: dict) -> tuple[int, int]:
-    """(is_internal, is_interest) from the description, using the same keywords as that bank's upload ingest."""
+    """(is_internal, is_interest) from the bank's type and description, by the same rules as that bank's upload ingest."""
     desc = tx.description or ""
     low = desc.lower()
     kind = _bank_kind(account)
     if kind == "revolut":
-        return int(revolut_ingest._is_internal("", desc)), int(revolut_ingest._is_interest(desc))
+        return int(revolut_ingest._is_internal(tx.provider_code or "", desc)), int(revolut_ingest._is_interest(desc))
     if kind == "wise":
         internal = any(kw in low for kw in wise_ingest.INTERNAL_DESCRIPTION_KEYWORDS)
         interest = any(kw in low for kw in wise_ingest.INTEREST_DESCRIPTION_KEYWORDS)
@@ -93,11 +97,43 @@ def flags(tx: ProviderTransaction, account: dict) -> tuple[int, int]:
     return 0, int(any(kw in low for kw in GENERIC_INTEREST_KEYWORDS))
 
 
-def timestamp_for(tx: ProviderTransaction) -> str:
+def time_in_id(tx: ProviderTransaction, account: dict) -> datetime | None:
+    """The moment of the payment, read from the bank's own id, when the provider gives only a date.
+
+    Revolut ids are UUIDs whose first 8 hex digits are the unix time in seconds. A Wise card id ends in the unix time in
+    milliseconds (``<balance>.CARD-<n>.<ms>``, and the same for its fee). Other Wise ids and NatWest's hold no time. A
+    time more than MAX_ID_TIME_LEAD_DAYS before the provider's dates, or more than a day after them, is not trusted.
+    """
+    upstream = tx.upstream_id or ""
+    kind = _bank_kind(account)
+    if kind == "revolut" and (m := _REVOLUT_ID.fullmatch(upstream)):
+        seconds = int(m[1], 16)
+    elif kind == "wise" and (m := _WISE_CARD_ID.fullmatch(upstream)):
+        seconds = int(m[1]) / 1000
+    else:
+        return None
+    moment = datetime.fromtimestamp(seconds, timezone.utc).replace(microsecond=0)
+    first = min(tx.transaction_date, tx.booking_date) - timedelta(days=MAX_ID_TIME_LEAD_DAYS)
+    last = max(tx.transaction_date, tx.booking_date) + timedelta(days=1)
+    return moment if first <= moment.date() <= last else None
+
+
+def occurred_at(tx: ProviderTransaction, account: dict) -> datetime | None:
+    return tx.occurred_at or time_in_id(tx, account)
+
+
+def day_of(tx: ProviderTransaction, account: dict) -> date:
+    """The UTC date the row will carry, which is what the uploads' cutover compares with start_date too."""
+    moment = occurred_at(tx, account)
+    return moment.astimezone(timezone.utc).date() if moment else tx.transaction_date
+
+
+def timestamp_for(tx: ProviderTransaction, account: dict | None = None) -> str:
     """ISO UTC timestamp. With no time of day, noon UTC on the transaction date, as the CommBank ingest does: noon UTC
     falls on the same local date anywhere within 12 hours of UTC, so the daily summary puts it on the right day."""
-    if tx.occurred_at is not None:
-        return to_iso_str(tx.occurred_at)
+    moment = occurred_at(tx, account or {})
+    if moment is not None:
+        return to_iso_str(moment)
     return to_iso_str(datetime.combine(tx.transaction_date, time(12, 0), tzinfo=timezone.utc))
 
 
@@ -109,10 +145,11 @@ def source_for(account: dict, provider_name: str) -> str:
 
 def to_row(tx: ProviderTransaction, account: dict, provider_name: str, id_prefix: str, conn) -> dict:
     """A dict with every transactions column (plus none extra), ready for INSERT. `account` is a bank_accounts row."""
-    ts = timestamp_for(tx)
-    if tx.occurred_at is not None:
+    ts = timestamp_for(tx, account)
+    lat = lon = None
+    if occurred_at(tx, account) is not None:
         lat, lon = get_closest_lat_lon_by_timestamp(conn, ts)
-    else:
+    if lat is None:
         lat, lon = get_nearest_lat_lon_within_hours(conn, ts)
     place_id = get_place_id(lat, lon, conn=conn)
 

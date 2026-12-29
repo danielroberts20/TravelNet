@@ -23,6 +23,13 @@ class ProviderAccount:
 
 
 @dataclass(frozen=True)
+class ProviderBalance:
+    amount: float                            # as the bank shows it, so with pending payments already taken off
+    currency: str
+    checked_at: datetime | None = None       # when the provider last asked the bank (UTC)
+
+
+@dataclass(frozen=True)
 class ProviderTransaction:
     external_id: str
     booking_date: date
