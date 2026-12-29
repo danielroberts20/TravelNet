@@ -88,7 +88,8 @@ def test_reconcile_pushes_once_and_only_for_large_new_items():
     def run(large):
         with mock.patch.object(rb, "reconcile_accounts", return_value=reports), mock.patch.object(rb, "get_conn"), \
                 mock.patch.object(rb.digest, "large_new", return_value=large), mock.patch.object(rb, "send_notification") as push, \
-                mock.patch.object(rb, "record_flow_result"), mock.patch.object(rb, "get_run_logger"):
+                mock.patch.object(rb, "record_flow_result"), mock.patch.object(rb, "get_run_logger"), \
+                mock.patch.object(rb, "check_balances", return_value=[]):
             return rb.reconcile_bank_accounts_flow.fn(), push
 
     out, push = run([])

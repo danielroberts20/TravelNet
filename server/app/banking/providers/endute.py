@@ -24,7 +24,7 @@ from typing import Callable, Iterator
 from urllib.parse import parse_qs, urlparse
 
 from banking.errors import ProviderAuthError, ProviderError, RateLimited, SubscriptionLapsed
-from banking.models import ProviderAccount, ProviderTransaction
+from banking.models import ProviderAccount, ProviderBalance, ProviderTransaction
 from banking.providers.base import BankProvider
 from banking.transport import Transport
 
@@ -121,9 +121,25 @@ class EnduteProvider(BankProvider):
             for a in items
         ]
 
+    def balance(self, external_account_id: str) -> ProviderBalance | None:
+        body = self._get(f"/accounts/{external_account_id}/balances")
+        amount = _to_float((body or {}).get("balance")) if isinstance(body, dict) else None
+        if amount is None:
+            return None
+        return ProviderBalance(amount=amount, currency=(body.get("currency") or "").upper(),
+                               checked_at=_parse_dt(body.get("fetched_at")))
+
+    def pending_total(self, external_account_id: str, date_from: date, date_to: date) -> float:
+        return round(sum(t.amount for t in self._all(external_account_id, date_from, date_to, include_pending="true")
+                         if t.pending), 2)
+
     def iter_transactions(self, external_account_id: str, date_from: date, date_to: date) -> Iterator[ProviderTransaction]:
+        return (t for t in self._all(external_account_id, date_from, date_to) if not t.pending)
+
+    def _all(self, external_account_id: str, date_from: date, date_to: date, **extra: str) -> Iterator[ProviderTransaction]:
+        """Every transaction in the window. Endute leaves pending ones out unless include_pending is sent."""
         path = f"/accounts/{external_account_id}/transactions"
-        params = {"from": date_from.isoformat(), "to": date_to.isoformat()}
+        params = {"from": date_from.isoformat(), "to": date_to.isoformat(), **extra}
         seen: set[str] = set()
         for _ in range(MAX_PAGES):
             body = self._get(path, params) or {}
@@ -132,8 +148,7 @@ class EnduteProvider(BankProvider):
                 if tx is None or tx.external_id in seen:
                     continue
                 seen.add(tx.external_id)
-                if not tx.pending:
-                    yield tx
+                yield tx
             cursor = _cursor_from(body.get("next"))
             if not cursor:
                 return

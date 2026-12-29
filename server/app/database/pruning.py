@@ -39,6 +39,7 @@ EXCLUDE_TABLES: set[str] = {
     "flights",
     "upload_log",        # bookkeeping of what each upload covered; no useful time axis, never pruned
     "bank_accounts",     # the owner's bank API account settings and sync state; no time axis, never pruned
+    "bank_balance_checks",  # one small row per account per day; its first row is the baseline, never pruned
     "sub_place_types",   # small lookup table (id, name, category)
     "journal_entries",   # the user's own words: irreplaceable, never pruned
     "photo_files",       # stored photo files + tombstones; pruning rows would orphan files on the HDD

@@ -10,7 +10,7 @@ from abc import ABC, abstractmethod
 from datetime import date
 from typing import Iterator
 
-from banking.models import ProviderAccount, ProviderTransaction
+from banking.models import ProviderAccount, ProviderBalance, ProviderTransaction
 
 
 class BankProvider(ABC):
@@ -28,3 +28,11 @@ class BankProvider(ABC):
     @abstractmethod
     def iter_transactions(self, external_account_id: str, date_from: date, date_to: date) -> Iterator[ProviderTransaction]:
         """Booked transactions with a booking date in [date_from, date_to], each exactly once."""
+
+    def balance(self, external_account_id: str) -> ProviderBalance | None:
+        """The account's balance now, or None when the provider does not give one."""
+        return None
+
+    def pending_total(self, external_account_id: str, date_from: date, date_to: date) -> float:
+        """The signed sum of payments the bank shows but has not booked yet (iter_transactions leaves them out)."""
+        return 0.0

@@ -43,6 +43,7 @@ from database.review.actions import table as review_actions_table
 from database.review.place_changes import table as place_changes_table
 from database.review.rules import table as review_rules_table
 from database.banking.accounts import table as bank_accounts_table
+from database.banking.balance_checks import table as bank_balance_checks_table
 from database.banking.staging import table as transactions_staging_table
 from database.transaction.manual import table as transactions_manual_table
 from database.triggers.table import table as trigger_table
@@ -108,6 +109,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     review_actions_table,         # audit log of every decision on a review item (with before and after values)
     review_rules_table,           # opt-in rules: always dismiss / accept / snooze items with this exact pattern
     bank_accounts_table,          # before transactions_staging (FK)
+    bank_balance_checks_table,    # daily comparison of our rows with the bank's balance (FK → bank_accounts)
     transactions_staging_table,
     transactions_manual_table,    # manual rows a live bank account now owns, kept for reconciliation
     trigger_table,

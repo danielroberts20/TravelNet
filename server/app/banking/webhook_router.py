@@ -29,6 +29,7 @@ def _sync_endute_account(external_id: str) -> None:
     from banking.registry import configured_providers
     from banking.sync import sync_account
     from database.connection import get_conn
+    from scheduled_tasks import refresh_spend
 
     provider = configured_providers().get("endute")
     if provider is None:
@@ -45,8 +46,11 @@ def _sync_endute_account(external_id: str) -> None:
         if webhook.debounced(external_id):
             logger.info("endute webhook: account %s synced within the last minute; skipped", row["id"])
             return
+        before = refresh_spend.mark() if row["mode"] == "live" else None
         result = sync_account(conn, provider, dict(row), datetime.now(timezone.utc).date())
         conn.commit()
+        if row["mode"] == "live" and getattr(result, "written", 0):
+            refresh_spend.refresh(before)       # the hourly run only looks at rows it added itself
         logger.info("endute webhook: synced account %s (%d written)", row["id"], getattr(result, "written", 0))
     except Exception:
         logger.exception("endute webhook: sync failed (the hourly run will retry)")
