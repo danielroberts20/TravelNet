@@ -99,7 +99,7 @@ services:
       TREVOR_URL:            "${TREVOR_URL}"
       TREVOR_API_KEY:        "${TREVOR_API_KEY}"
       WATCHDOG_IP: "${WATCHDOG_IP}"
-      WATCHDOG_ADMIN_TOKEN: "${WATCHDOG_ADMIN_TOKEN:-}"
+      WATCHDOG_READ_TOKEN: "${WATCHDOG_READ_TOKEN:-}"   # read-only key; the Dashboard never gets the control token
       ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
       CSP_MODE: "${CSP_MODE:-report-only}"   # Dashboard Content-Security-Policy: report-only | enforce | off
       SESSION_DAYS: "${DASHBOARD_SESSION_DAYS:-90}"   # how long a device stays signed in
