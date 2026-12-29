@@ -210,7 +210,9 @@ def test_endute_balance_and_pending(endute):
     b = endute.balance(REVOLUT_GBP)
     assert (b.amount, b.currency, b.checked_at.date()) == (12.34, "GBP", date(2027, 1, 20))
     assert endute.pending_total(REVOLUT_GBP, date(2027, 1, 1), date(2027, 1, 20)) == -4.5
+    assert all(params["include_pending"] == "true" for _path, params in endute.transport.calls[-2:])     # Endute hides them otherwise
     assert not any(t.pending for t in endute.iter_transactions(REVOLUT_GBP, date(2027, 1, 1), date(2027, 1, 20)))
+    assert "include_pending" not in endute.transport.calls[-1][1]
 
 
 # --- upload warnings ----------------------------------------------------------------------------------------------
