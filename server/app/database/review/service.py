@@ -193,6 +193,28 @@ def perform(conn, item_id: int, action: str, params: dict | None = None, note: s
     return {"action_id": action_id, "item": _load(conn, item_id)}
 
 
+def answer(conn, item_id: int, action: str, params: dict | None = None, actor: str = "manual") -> dict:
+    """Answer a card, or change the answer of a closed one, for a kind whose ``apply`` allows either. Unlike
+    ``perform`` it takes no account of what the card offers: ``apply`` checks the answer. Undo puts back the state the
+    card had, earlier answer included. Commits."""
+    annotate(conn, item_id)
+    item = _load(conn, item_id)
+    before = _state(item)
+    kind = registry.get(item["domain"], item["kind"])
+    out = kind.apply(conn, item, action, params or {}, {}) if kind else None
+    if out is None:
+        raise ValueError(f"unknown action {action!r}")
+    status, resolution = out["close"]
+    new = {**before, "status": status, "resolution": resolution, "resolved_at": _now(), "resolved_by": actor,
+           "snoozed_until": None}
+    _set_state(conn, item_id, new)
+    ledger = out.get("ledger")
+    action_id = actions.log(conn, item_id, action, actor, params or {}, None, before,
+                            {**new, **({"ledger": ledger} if ledger else {})})
+    conn.commit()
+    return {"action_id": action_id, "item": _load(conn, item_id)}
+
+
 def undo(conn, action_id: int, actor: str = "manual") -> dict:
     """Reverse an action: restore the item's queue state and any money row it changed. Only the newest live action on
     an item can be undone. Raises NotFound, ValueError or Conflict."""
