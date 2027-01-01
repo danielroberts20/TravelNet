@@ -46,6 +46,9 @@ EXCLUDE_TABLES: set[str] = {
     "category_feedback",        # the owner's own category corrections: irreplaceable, no time axis, never pruned
     "category_decisions",       # the undo record for categorisation and the shadow comparison: never pruned
     "transaction_annotations",  # the owner's own notes on transactions: irreplaceable, never pruned
+    "merchant_groups",          # the owner's combined merchants: never pruned
+    "merchant_group_keys",
+    "transaction_merchants",    # derived from the two above; no time axis
     "journal_day_locks",        # journal lock bookkeeping; no time axis, never pruned
     "schema_version",           # migration bookkeeping; never pruned
     "ml_runs",                  # derived: the feature-correlations flow rebuilds these nightly and keeps its own

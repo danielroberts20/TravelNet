@@ -9,6 +9,7 @@ import logging
 from datetime import date, timedelta
 
 from database.connection import get_conn
+from database.transaction.merchant_groups import table as merchant_groups
 from database.transaction.own_transfers import mark_pairs
 from scheduled_tasks.daily_summary.transactions import TRANSACTIONS_DOMAIN
 
@@ -55,9 +56,18 @@ def pair_own_transfers() -> list[str]:
         return []
 
 
+def combine_merchants() -> None:
+    """Put new rows into the merchants the owner combined."""
+    try:
+        merchant_groups.assign()
+    except Exception:
+        logger.warning("Could not update combined merchants; the next import will", exc_info=True)
+
+
 def refresh(since: int | None, period_start: str | None = None, period_end: str | None = None) -> list[str]:
     """Pair own transfers, then recalculate the spend columns of the days an import touched. Returns those days."""
     paired = pair_own_transfers()
+    combine_merchants()
     try:
         with get_conn(read_only=True) as conn:
             days = sorted({*days_to_refresh(conn, since, period_start, period_end), *paired})
