@@ -83,6 +83,7 @@ if DATA_DIR.exists():
     JOURNAL_DIR.mkdir(parents=True, exist_ok=True)
 
 STALE_DAYS = editable("STALE_DAYS", "Number of days to consider a backup stale", group="Storage & Backups")(7)
+STALE_DAYS_REMOTE = editable("STALE_DAYS_REMOTE", "Days before the weekly off-site (R2) backup counts as stale (a week plus a day for the run itself)", group="Storage & Backups")(8)
 STALE_DAYS_REVOLUT = editable("STALE_DAYS_REVOLUT", "Days before the Revolut upload backup counts as stale (manual monthly export, so just over a month)", group="Storage & Backups")(35)
 STALE_DAYS_WISE = editable("STALE_DAYS_WISE", "Days before the Wise upload backup counts as stale (manual monthly export, so just over a month)", group="Storage & Backups")(35)
 STALE_DAYS_COMMBANK = editable("STALE_DAYS_COMMBANK", "Days before the CommBank upload backup counts as stale (manual monthly export, so just over a month)", group="Storage & Backups")(35)

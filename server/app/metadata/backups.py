@@ -15,7 +15,7 @@ import subprocess
 from config.general import (
     DATABASE_BACKUP_DIR, FX_BACKUP_DIR, HEALTH_BACKUP_DIR,
     LOCATION_OVERLAND_BACKUP_DIR, LOCATION_SHORTCUTS_BACKUP_DIR,
-    COMMBANK_BACKUP_DIR, REVOLUT_BACKUP_DIR, STALE_DAYS, STALE_DAYS_COMMBANK, STALE_DAYS_FX, STALE_DAYS_REVOLUT, STALE_DAYS_WISE,
+    COMMBANK_BACKUP_DIR, REVOLUT_BACKUP_DIR, STALE_DAYS, STALE_DAYS_COMMBANK, STALE_DAYS_FX, STALE_DAYS_REMOTE, STALE_DAYS_REVOLUT, STALE_DAYS_WISE,
     WISE_BACKUP_DIR, WORKOUT_BACKUP_DIR,
 )
 from database.banking.accounts import feed_owned_sources
@@ -120,7 +120,7 @@ def get_remote_backups() -> dict | None:
             "size_mb":     round(latest["Size"] / (1024 * 1024), 2),
             "modified_ts": int(mod_dt.timestamp()),
             "modified":    mod_dt.strftime("%Y-%m-%d %H:%M UTC"),
-            "stale":       (datetime.now(tz=timezone.utc).timestamp() - mod_dt.timestamp()) > (STALE_DAYS * 86400),
+            "stale":       (datetime.now(tz=timezone.utc).timestamp() - mod_dt.timestamp()) > (STALE_DAYS_REMOTE * 86400),
             "count":       len(backups),
         }
     except subprocess.TimeoutExpired:
