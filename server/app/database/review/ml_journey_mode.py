@@ -8,6 +8,9 @@ rules are unsure of and those unlike the ones already asked. A transport payment
 (matched on the day only, never the time). Each answer is a row in ``ml_labels``, put on the journey by
 ml/features/journeys.py; Undo supersedes it. A card is matched to its journey by overlapping time, so it survives a
 rebuild that moves the start.
+
+The travel log labels any journey through the same card: ``label`` finds or raises it and answers it, also when it was
+answered before. Cards raised that way do not count towards the weekly cap.
 """
 
 import hashlib
@@ -53,7 +56,7 @@ def _segment(conn, payload: dict) -> dict | None:
     return dict(best[2]) if best and best[0] else None
 
 
-def _local(days: Days, ts: str) -> datetime:
+def local_time(days: Days, ts: str) -> datetime:
     t = epoch(ts)
     offset = days.ctx(days.date_of(t))["utc_offset"]
     sign = -1 if offset.startswith("-") else 1
@@ -72,7 +75,7 @@ def _size(segment: dict) -> tuple[str, str]:
 
 def _title(days: Days, segment: dict) -> str:
     km, mins = _size(segment)
-    return f"How did you travel on {_when(_local(days, segment['start_ts']))}? ({km}, {mins})"
+    return f"How did you travel on {_when(local_time(days, segment['start_ts']))}? ({km}, {mins})"
 
 
 def _payments(conn, days: Days, segment: dict) -> list[dict]:
@@ -89,7 +92,7 @@ def _payments(conn, days: Days, segment: dict) -> list[dict]:
     return [{"who": r[0] or "unnamed", "sub_category": r[1]} for r in rows if r[1] in PAID_BY]
 
 
-def _place(conn, places: Places, point: dict) -> str | None:
+def place_name(conn, places: Places, point: dict) -> str | None:
     place_id = places.pinned(point) or places.nearest(point)
     if place_id is None:
         return None
@@ -166,12 +169,12 @@ def explain(conn, item: dict) -> dict:
     guess = found.get("rule_mode", "unknown")
     km, mins = _size(segment)
 
-    rows = [["When", _when(_local(days, segment["start_ts"]))], ["Distance", km], ["Time", mins]]
+    rows = [["When", _when(local_time(days, segment["start_ts"]))], ["Distance", km], ["Time", mins]]
     if found.get("p90_kph") is not None:
         rows += [["Average speed", f"{found['mean_kph']:.0f} km/h"], ["Fast stretches", f"{found['p90_kph']:.0f} km/h"]]
     if track:
         for label, point in (("From", track[0]), ("To", track[-1])):
-            name = _place(conn, places, point)
+            name = place_name(conn, places, point)
             if name:
                 rows.append([label, name])
 
@@ -191,7 +194,7 @@ def explain(conn, item: dict) -> dict:
     if points:
         map_ = {"circles": [], "track": points, "open": True,
                 "points": [points[0] + ["Start"], points[-1] + ["End"]]}
-    return _explanation(f"How did you travel on {_when(_local(days, segment['start_ts']))}?",
+    return _explanation(f"How did you travel on {_when(local_time(days, segment['start_ts']))}?",
                         f"{km} in {mins}. {SPEED_WORDS.get(guess, SPEED_WORDS['unknown'])}", None, rows,
                         _answers(modes if len(modes) > 1 else set()) + _generic(), suggestion, map_)
 
@@ -233,14 +236,15 @@ def raise_cards(conn, now: datetime | None = None) -> int:
             asked.append(segment)
             if item["status"] == "open":
                 queue.refresh(item["id"], _title(days, segment),
-                              {"start_ts": segment["start_ts"], "end_ts": segment["end_ts"]}, conn)
+                              {**item["payload"], "start_ts": segment["start_ts"], "end_ts": segment["end_ts"]}, conn)
         if item["status"] == "open":
             touched.append(item["id"])
 
     week_ago = iso((now - timedelta(days=7)).timestamp())
-    room = cap - sum(i["created_at"] >= week_ago for i in items)
+    ours = [i for i in items if not i["payload"].get("from_log")]      # the owner's own do not use up the cap
+    room = cap - sum(i["created_at"] >= week_ago for i in ours)
     back = WEEKLY_DAYS
-    if not items and cap > 0:
+    if not ours and cap > 0:
         room, back = FIRST_BATCH, FIRST_BATCH_DAYS
     candidates = []
     for r in conn.execute("SELECT * FROM ml_location_segments WHERE source != 'label' AND mode != 'flight' AND start_ts >= ?",
@@ -260,6 +264,52 @@ def raise_cards(conn, now: datetime | None = None) -> int:
     return raised
 
 
+def mixed_modes_of(conn, segment: dict) -> list[str] | None:
+    """What the newest live "More than one" answer for this journey was made of."""
+    for start_ts, end_ts, detail in conn.execute(
+            "SELECT start_ts, end_ts, detail_json FROM ml_labels WHERE kind = ? AND value = 'mixed' "
+            "AND superseded_by IS NULL ORDER BY id DESC", (KIND,)):
+        if journeys.same_journey(segment["start_ts"], segment["end_ts"], start_ts, end_ts):
+            return json.loads(detail or "{}").get("modes")
+    return None
+
+
+def _card_for(conn, segment: dict) -> int | None:
+    scored = []
+    for item_id, payload in conn.execute("SELECT id, payload FROM review_queue WHERE domain = ? AND kind = ?",
+                                         (DOMAIN, KIND)):
+        found = json.loads(payload)
+        shared = journeys.same_journey(segment["start_ts"], segment["end_ts"], found["start_ts"], found["end_ts"])
+        if shared:
+            scored.append((shared, item_id))
+    return max(scored)[1] if scored else None
+
+
+def label(conn, start_ts: str, end_ts: str, mode: str, modes: list[str] | None = None) -> dict:
+    """Say how a journey was travelled, from the travel log. Answers its card (raising one if it has none), changing
+    the answer if it had one. Returns {"action_id", "item"}; Undo works as for any card. Commits.
+
+    Raises service.NotFound if there is no such journey and ValueError for an answer that cannot be given."""
+    segment = _segment(conn, {"start_ts": start_ts, "end_ts": end_ts})
+    if segment is None:
+        raise service.NotFound("that journey is no longer there")
+    if json.loads(segment["features_json"] or "{}").get("from_flights"):
+        raise ValueError("this flight comes from your flight records")
+    if mode not in LABELS:
+        raise ValueError("unknown way of travelling")
+    params = {}
+    if mode == "mixed":
+        params["modes"] = _mixed_modes({"modes": modes})
+    item_id = _card_for(conn, segment)
+    if item_id is None:
+        title = _title(Days(conn), segment)
+        payload = {"start_ts": segment["start_ts"], "end_ts": segment["end_ts"], "from_log": True}
+        # The first key can be taken by a card for a journey since split differently.
+        item_id = (queue.add(DOMAIN, KIND, segment["start_ts"], title, payload, conn=conn)
+                   or queue.add(DOMAIN, KIND, f"{segment['start_ts']}/{segment['end_ts']}", title, payload, conn=conn))
+    return service.answer(conn, item_id, f"mode_{mode}", params)
+
+
 def apply(conn, item: dict, action: str, params: dict, ctx: dict) -> dict | None:
     value = action.removeprefix("mode_")
     if value == action or value not in LABELS:
@@ -272,8 +322,10 @@ def apply(conn, item: dict, action: str, params: dict, ctx: dict) -> dict | None
     if value == "mixed":
         detail["modes"] = _mixed_modes(params)
         resolution = f"{resolution}: {' + '.join(LABELS[m] for m in detail['modes'])}"
+    # This card's earlier answer, and any other card's answer for what is now the same journey.
     old = [r[0] for r in conn.execute(
-        "SELECT id FROM ml_labels WHERE kind = ? AND ref_key = ? AND superseded_by IS NULL", (KIND, item["ref_key"]))]
+        "SELECT id, ref_key, start_ts, end_ts FROM ml_labels WHERE kind = ? AND superseded_by IS NULL", (KIND,))
+        if r[1] == item["ref_key"] or journeys.same_journey(segment["start_ts"], segment["end_ts"], r[2], r[3])]
     label_id = conn.execute(
         "INSERT INTO ml_labels (kind, ref_key, start_ts, end_ts, value, detail_json, source) "
         "VALUES (?, ?, ?, ?, ?, ?, 'review')",
