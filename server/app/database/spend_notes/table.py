@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS spend_notes (
     notification_title TEXT,
     notification_text  TEXT,                         -- raw, as the notification showed it
     parse_status     TEXT NOT NULL CHECK (parse_status IN ('parsed', 'unparsed', 'not_a_spend')),
-    amount           REAL,                           -- positive spend amount, in `currency`
+    amount           REAL,                           -- positive amount, in `currency` (see `direction`)
     currency         TEXT,
     merchant         TEXT,
     status           TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'matched', 'ambiguous', 'expired')),
@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS spend_notes (
     matched_table    TEXT,                           -- 'transactions' or 'transactions_staging'
     edited_at        TEXT,                           -- set when the owner changes the text on the Dashboard
     deleted_at       TEXT,                           -- soft delete: the row stays, so a resend cannot bring the note back
-    original_description TEXT                        -- the wording before the first edit
+    original_description TEXT,                       -- the wording before the first edit
+    direction        TEXT NOT NULL DEFAULT 'spend'   -- 'spend' (money out) or 'credit' (money in: amount is still positive)
 )
 """
 
@@ -62,10 +63,11 @@ class SpendNote:
     amount: Optional[float] = None
     currency: Optional[str] = None
     merchant: Optional[str] = None
+    direction: str = "spend"
 
 
 _COLS = ("id", "token_id", "bank", "noted_at", "received_at", "description", "notification_title", "notification_text",
-         "parse_status", "amount", "currency", "merchant")
+         "parse_status", "amount", "currency", "merchant", "direction")
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
@@ -74,6 +76,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
     for col in ("match_method", "matched_at", "matched_table", "edited_at", "deleted_at", "original_description"):   # older tables
         if col not in have:
             conn.execute(f"ALTER TABLE spend_notes ADD COLUMN {col} TEXT")
+    if "direction" not in have:
+        conn.execute("ALTER TABLE spend_notes ADD COLUMN direction TEXT NOT NULL DEFAULT 'spend'")
     conn.execute(_INDEX)
 
 

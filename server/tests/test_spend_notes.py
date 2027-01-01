@@ -151,3 +151,18 @@ def test_shared_phone_token_is_accepted(client, db):
         assert client.post("/v1/spend-notes", json=body(description="b"), headers=hdr("owner-secret-456")).status_code == 200
         assert client.post("/v1/spend-notes", json=body(description="c"), headers=hdr("wrong")).status_code == 401
     assert {r[0] for r in db.execute("SELECT DISTINCT token_id FROM spend_notes")} == {"phone"}
+
+
+def test_parse_commbank_credit():
+    p = parse_notification("commbank", "CommBank", "You\u2019ve been paid $588.48 into your account ending 2275.")
+    assert (p.status, p.amount, p.currency, p.merchant, p.direction) == ("parsed", 588.48, "AUD", None, "credit")
+    assert parse_notification("commbank", "", "You've been paid $45.00 into your account ending 2275.").direction == "credit"
+    assert parse_notification("commbank", "", COLES).direction == "spend"
+
+
+def test_credit_note_is_stored_with_its_direction(client, db, spend_token):
+    r = client.post("/v1/spend-notes", json=body(notification_text="You've been paid $45.00 into your account ending 2275.",
+                                                 description="reimburse for cider"), headers=hdr(spend_token))
+    assert r.json()["parse_status"] == "parsed"
+    row = db.execute("SELECT amount, direction FROM spend_notes").fetchone()
+    assert (row["amount"], row["direction"]) == (45.0, "credit")

@@ -7,7 +7,7 @@ A note usually arrives before the bank feed has the transaction, so this runs ag
 stored, and at the end of every bank sync. A note is tried until it matches, turns out ambiguous, or expires.
 
 Rules (the note's `bank` must equal the transaction's bank, case-insensitively):
-  - A parsed note matches a spend (negative amount, not internal) of the same amount and currency within
+  - A parsed note matches a spend (negative amount, not internal; a 'credit' note, money in, matches a positive one) of the same amount and currency within
     SPEND_NOTE_MATCH_HOURS of when the note was made. A statement row that has only a date (CommBank, noon UTC) gets a
     wider window. Wise card spends are several rows with one id (one per currency balance that paid): the note's amount is
     the card total, read from the row description "Card transaction of 9.80 AUD", and all legs pair as one purchase.
@@ -67,10 +67,10 @@ def _taken_sql() -> str:
     return "NOT EXISTS (SELECT 1 FROM spend_notes n WHERE n.status = 'matched' AND n.deleted_at IS NULL AND n.matched_tx_id = t.id)"
 
 
-def _spends(conn, bank: str, lo: datetime, hi: datetime, table: str = "transactions") -> list:
+def _spends(conn, bank: str, lo: datetime, hi: datetime, table: str = "transactions", credit: bool = False) -> list:
     return _cur(conn).execute(
         f"SELECT t.id, t.source, t.bank, t.timestamp, t.amount, t.currency, t.description FROM {table} t "
-        f"WHERE lower(t.bank) = ? AND t.timestamp BETWEEN ? AND ? AND t.amount < 0 AND COALESCE(t.is_internal, 0) = 0 AND {moved_money('t')} "
+        f"WHERE lower(t.bank) = ? AND t.timestamp BETWEEN ? AND ? AND t.amount {'>' if credit else '<'} 0 AND COALESCE(t.is_internal, 0) = 0 AND {moved_money('t')} "
         f"AND {_taken_sql()} ORDER BY t.timestamp", (bank, _iso(lo), _iso(hi))).fetchall()
 
 
@@ -83,7 +83,8 @@ def _candidates(conn, note, hours: float, table: str = "transactions") -> list[l
     noted = _utc(note["noted_at"])
     span = timedelta(hours=hours + DATE_ONLY_EXTRA_HOURS)
     groups: dict[str, list] = {}
-    for row in _spends(conn, note["bank"], noted - span, noted + span, table):
+    credit = note["direction"] == "credit"
+    for row in _spends(conn, note["bank"], noted - span, noted + span, table, credit):
         gap = abs((_utc(row["timestamp"]) - noted).total_seconds()) / 3600
         if gap > hours + (DATE_ONLY_EXTRA_HOURS if _date_only(row) else 0):
             continue
@@ -91,7 +92,7 @@ def _candidates(conn, note, hours: float, table: str = "transactions") -> list[l
         if m:
             ok = _close(float(m.group(1).replace(",", "")), note["amount"]) and m.group(2) == note["currency"]
         else:
-            ok = _close(-row["amount"], note["amount"]) and row["currency"] == note["currency"]
+            ok = _close(abs(row["amount"]), note["amount"]) and row["currency"] == note["currency"]
         if ok:
             groups.setdefault(row["id"] if m else f'{row["id"]}|{row["source"]}|{row["currency"]}', []).append(row)
     return list(groups.values())

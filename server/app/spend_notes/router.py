@@ -110,7 +110,7 @@ async def post_spend_note(request: Request, caller: str = Depends(require_spend_
     parsed = parse_notification(bank, title or "", text or "")
     note_id = hashlib.sha256("\x1f".join([bank, noted_at, title or "", text or "", description]).encode()).hexdigest()
     note = SpendNote(note_id, caller, bank, noted_at, received, description, title, text, parsed.status,
-                     parsed.amount, parsed.currency, parsed.merchant)
+                     parsed.amount, parsed.currency, parsed.merchant, parsed.direction)
 
     def write() -> bool:
         with get_conn() as conn:

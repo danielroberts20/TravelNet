@@ -137,3 +137,13 @@ def test_old_unmatched_note_expires_once_the_feed_has_moved_past_it(db):
     assert match_pending(db, NOW)["expired"] == 0                                                   # feed still behind the note
     tx(db, "NEW", "CommBank", NOW - timedelta(days=1), -2.00, "AUD")
     assert match_pending(db, NOW)["expired"] == 1
+
+
+def test_credit_note_matches_money_in_not_money_out(db):
+    t0 = NOW - timedelta(hours=1)
+    tx(db, "OUT", "CommBank", t0, -45.00, "AUD")
+    tx(db, "IN", "CommBank", t0 + timedelta(minutes=2), 45.00, "AUD")
+    note(db, "n1", "commbank", t0, 45.00, "AUD")
+    db.execute("UPDATE spend_notes SET direction = 'credit' WHERE id = 'n1'")
+    assert match_pending(db, NOW)["matched"] == 1
+    assert status(db, "n1")["matched_tx_id"] == "IN"

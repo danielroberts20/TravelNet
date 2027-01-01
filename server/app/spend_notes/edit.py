@@ -74,6 +74,7 @@ def save(conn, description: str, note_id: Optional[str] = None, tx: Optional[tup
             "currency": row["currency"], "merchant": row["merchant"], "status": "matched", "matched_tx_id": row["id"],
             "matched_tx_source": row["source"], "matched_tx_currency": row["currency"], "match_method": "manual",
             "matched_at": now, "matched_table": "transactions", "edited_at": now,
+            "direction": "credit" if row["amount"] > 0 else "spend",
         }
         conn.execute(f"INSERT INTO spend_notes ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
                      tuple(values.values()))
