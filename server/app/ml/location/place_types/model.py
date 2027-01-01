@@ -12,6 +12,9 @@ are in, the map lookup, the name, any other sub-place type, payments. The model 
 answers; it speaks only for families it has learned, and the rule keeps the rest. Both are scored by leaving one place out
 at a time: a place has no order in time to walk forward over.
 
+role_change() says when a place's visits have changed for good, such as a bed that is now only visited by day. It changes
+nothing: the review card asks the owner.
+
 group_places() groups places by how they are visited. It names nothing: it only picks varied places to ask about.
 """
 from __future__ import annotations
@@ -27,7 +30,7 @@ from sklearn.mixture import GaussianMixture
 
 from ml.core.spec import MODEL_SOURCE, TrainResult
 
-VERSION = 1                     # bump when features, code or method settings change
+VERSION = 2                     # bump when features, code or method settings change
 FAMILIES = ("sleep", "food", "shopping", "transport", "outdoors", "culture", "work", "social")
 ANSWERS = FAMILIES + ("other",)
 # Every sub-place type. "main" stands for the place itself and says nothing; a type added later is ignored until it is
@@ -251,6 +254,68 @@ def score(predicted, actual) -> dict:
     """The share of places given the owner's own answer."""
     return {"family_match": float(np.mean([p == a for p, a in zip(predicted, actual)])) if len(predicted)
             else float("nan")}
+
+
+# --- changing roles -------------------------------------------------------------------------------------------------
+
+RECENT_DAYS = 28                # the behaviour compared with what came before it
+CHANGE_DAYS = 4                 # visit days needed both in those and before the change
+LONG_MINS = 180                 # this long at a place in one day is a long stay
+MOSTLY, RARELY = 0.75, 0.1      # share of visit days that behave the new way: recently, and before the change
+# what changed: (the sign it is read from, whether the sign is now there)
+CHANGES = {"started_sleeping": ("slept", True), "stopped_sleeping": ("slept", False),
+           "started_long_stays": ("long", True), "stopped_long_stays": ("long", False)}
+
+
+def _sign(days, sign: str) -> list[tuple[str, bool]]:
+    """(date, value) for the days that say something about one sign. A day slept there says nothing about long stays."""
+    if sign == "slept":
+        return [(day, slept) for day, slept, _ in days if slept is not None]
+    return [(day, long) for day, slept, long in days if not slept]
+
+
+def role_change(days, recent_from: str) -> tuple[str, str] | None:
+    """(what changed, the date it did) for one place, or None.
+
+    ``days`` is one (date, slept there or None when unknown, stayed long) per day visited, in date order. The days from
+    ``recent_from`` must mostly behave one way, and the days before the change hardly ever."""
+    for what, (sign, new) in CHANGES.items():
+        seen = _sign(days, sign)
+        recent = [value == new for day, value in seen if day >= recent_from]
+        if len(recent) < CHANGE_DAYS or sum(recent) < MOSTLY * len(recent):
+            continue
+        # The split with the fewest days on the wrong side of it: late detection still finds when it happened.
+        wrong = [sum(v == new for _, v in seen[:i]) + sum(v != new for _, v in seen[i:]) for i in range(len(seen))]
+        at = wrong.index(min(wrong))
+        if at >= CHANGE_DAYS and sum(v == new for _, v in seen[:at]) <= RARELY * at:
+            return what, seen[at][0]
+    return None
+
+
+def still_changed(days, what: str, since: str) -> bool:
+    """Whether the days from ``since`` still mostly behave the new way."""
+    sign, new = CHANGES[what]
+    after = [value == new for day, value in _sign(days, sign) if day >= since]
+    return bool(after) and sum(after) >= MOSTLY * len(after)
+
+
+def changes_role(what: str, was: str) -> bool:
+    """Whether this change of behaviour can mean a new role for a place that was ``was``."""
+    return {"started_sleeping": was != "sleep", "stopped_sleeping": was == "sleep",
+            "started_long_stays": was not in ("work", "sleep"), "stopped_long_stays": was == "work"}[what]
+
+
+def change_guess(what: str, days, since: str, pay_family: str) -> str:
+    """The likely new role, from behaviour alone: the name, map and sub-place types still describe the old one."""
+    if what == "started_sleeping":
+        return "sleep"
+    if what == "started_long_stays":
+        return "work"
+    if what == "stopped_sleeping":
+        long = [value for day, value in _sign(days, "long") if day >= since]
+        if long and sum(long) >= MOSTLY * len(long):
+            return "work"
+    return pay_family
 
 
 # --- grouping, for choosing what to ask -----------------------------------------------------------------------------
