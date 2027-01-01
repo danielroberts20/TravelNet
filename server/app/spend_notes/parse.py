@@ -24,6 +24,9 @@ _SYMBOL_CURRENCY = {"A$": "AUD", "AU$": "AUD", "NZ$": "NZD", "C$": "CAD", "CA$":
 _NOT_SPEND = re.compile(r"\b(refund|refunded|received|top[- ]?up|topped up|added to|deposit|"
                         r"transfer(?:red)? (?:from|to|of)|in your account|salary|interest)\b", re.I)
 
+# CommBank incoming payment: "You've been paid $588.48 into your account ending 2275." (the apostrophe may be curly)
+_COMMBANK_CREDIT = re.compile(r"^\s*You.ve been paid \$(?P<amount>[\d,]+(?:\.\d{1,2})?) into your account")
+
 BANK_CURRENCY = {"commbank": "AUD"}     # a bank whose notifications are always one currency
 
 
@@ -32,6 +35,7 @@ class Parsed(NamedTuple):
     amount: Optional[float] = None
     currency: Optional[str] = None
     merchant: Optional[str] = None
+    direction: str = "spend"         # 'spend' (money out) or 'credit' (money in)
 
 
 def _num(v: str) -> float:
@@ -42,6 +46,9 @@ def parse_notification(bank: str, title: str, text: str) -> Parsed:
     bank = (bank or "").strip().lower()
     text = (text or "").strip()
     if bank == "commbank":
+        c = _COMMBANK_CREDIT.match(text)
+        if c:
+            return Parsed("parsed", _num(c.group("amount")), BANK_CURRENCY["commbank"], None, "credit")
         m = _COMMBANK.match(text)
         if m:
             try:
