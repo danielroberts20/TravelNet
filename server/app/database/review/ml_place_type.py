@@ -4,6 +4,10 @@ database/review/ml_place_type.py
 The location ``ml_place_type`` kind: "what is this place to you?", one card per place, with the current guess marked so
 that agreeing is one tap. An answer is a row in ``ml_labels`` and sets the place's type at once; Undo supersedes it.
 
+The same kind asks whether a place has changed role, when the last 4 weeks of visits behave unlike the ones before
+(model.role_change). Nothing changes until it is answered. A change card is keyed by place and date, and once it is
+answered or dismissed only what happened after that date can raise another.
+
 Places are picked to spread the answers over the guessed types and the weekly groups. More are asked at first, until
 FIRST_LABELS places are answered. A card is keyed by its place, so a dismissed one is not raised again.
 """
@@ -23,6 +27,10 @@ from ml.location.place_types import data, model
 
 KIND = data.KIND
 FIRST_LABELS = 30
+CHANGES_PER_WEEK = 2          # change cards are rare; they do not use up the weekly cap on first questions
+CHANGED = {"started_sleeping": "You have started sleeping there.", "stopped_sleeping": "You have stopped sleeping there.",
+           "started_long_stays": "Your visits there have become long.",
+           "stopped_long_stays": "Your visits there are no longer long."}
 NAMES = {"sleep": "Sleep", "food": "Food and drink", "shopping": "Shopping", "transport": "Transport",
          "outdoors": "Outdoors and exercise", "culture": "Culture", "work": "Work", "social": "Seeing people",
          "other": "Something else"}
@@ -50,7 +58,86 @@ def _payload(place: dict, row: dict, held: dict | None) -> dict:
 
 
 def _title(p: dict) -> str:
-    return f"What is {p['name']} to you?"
+    return f"Has {p['name']} changed?" if p.get("change") else f"What is {p['name']} to you?"
+
+
+def _changed_places(conn, now: datetime, places: dict, queued: list[dict]) -> dict[int, dict]:
+    """The card payload of each place that has changed. An open card is held to the change it was raised with."""
+    live, answered, visits = data.survivors(conn), data.labels(conn), data.visit_days(conn, now)
+    recent_from = (now - timedelta(days=model.RECENT_DAYS)).strftime("%Y-%m-%d")
+    open_cards, asked = {}, set()
+    since_last = {place: made[-1]["since"] for place, made in data.changes(conn).items()}
+    for item in queued:
+        place = live.get(item["payload"]["known_place_id"])
+        change = item["payload"].get("change")
+        if item["status"] == STATUS_OPEN:
+            if change:
+                open_cards[place] = change
+            else:
+                asked.add(place)            # still being asked what it is at all
+        elif change and item["resolved_by"] != "auto":
+            since_last[place] = max(since_last.get(place, ""), change["since"])
+
+    out = {}
+    for place, days in visits.items():
+        if place not in places or place in asked:
+            continue
+        start, held = since_last.get(place, ""), open_cards.get(place)
+        days = [d for d in days if d[0] >= start]
+        if held:
+            what, since = held["what"], held["since"]
+            if not model.still_changed(days, what, since):
+                continue
+        else:
+            found = model.role_change(days, recent_from)
+            if not found:
+                continue
+            what, since = found
+        was = answered.get(place) or (held or {}).get("was")
+        if not was:
+            earlier = data.evidence(conn, now, {place: (start, since)}, only=True)
+            was = model.rule(earlier[0])[0] if earlier else ""
+        if not was or not model.changes_role(what, was):
+            continue
+        row = data.evidence(conn, now, {place: (since, "")}, only=True)[0]
+        guess = model.change_guess(what, days, since, row["pay_family"])
+        guess = guess if guess != was else ""
+        p = places[place]
+        out[place] = {"known_place_id": place, "name": p["name"], "latitude": p["latitude"], "longitude": p["longitude"],
+                      "radius_m": p["radius_m"], "stays": int(row["n_stays"]), "days": int(row["n_days"]),
+                      "typical_mins": round(float(row["med_mins"])), "nights": int(row["nights"]), "last": row["date"],
+                      "guess": guess, "change": {"what": what, "was": was, "since": since}}
+    return out
+
+
+def _change_cards(conn, now: datetime, places: dict, queued: list[dict], cap: int) -> tuple[int, int, set]:
+    """Refresh or close the open change cards and raise new ones. Returns (raised, closed, places with an open one)."""
+    found = _changed_places(conn, now, places, queued)
+    existing = {i["ref_key"]: i for i in queued if i["payload"].get("change")}
+    gone, open_places = [], set()
+    for ref, item in existing.items():
+        if item["status"] != STATUS_OPEN:
+            continue
+        place = item["payload"]["known_place_id"]
+        if place in found:
+            _put(conn, KIND, ref, _title(found[place]), found[place], item)
+            open_places.add(place)
+        else:
+            gone.append(item["id"])
+    closed = _close(conn, gone, "no longer applies")
+
+    week_ago = (now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    recent = conn.execute("SELECT COUNT(*) FROM review_queue WHERE domain = ? AND kind = ? AND ref_key LIKE '%:%' "
+                          "AND created_at >= ?", (DOMAIN, KIND, week_ago)).fetchone()[0]
+    room, raised = max(CHANGES_PER_WEEK - recent, 0) if cap > 0 else 0, 0
+    for place, payload in sorted(found.items(), key=lambda f: (f[1]["change"]["since"], f[0])):
+        if room <= 0 or place in open_places:
+            continue
+        ref = f"{place}:{payload['change']['since']}"
+        raised += _put(conn, KIND, ref, _title(payload), payload, existing.get(ref))
+        open_places.add(place)
+        room -= 1
+    return raised, closed, open_places
 
 
 def choose(candidates: list[dict], asked: list[dict], groups: dict, room: int) -> list[dict]:
@@ -72,11 +159,14 @@ def choose(candidates: list[dict], asked: list[dict], groups: dict, room: int) -
 def raise_cards(conn, now: datetime | None = None) -> dict:
     """Keep the open cards up to date and raise new ones within the weekly cap (0 raises none). Commits."""
     now = now or datetime.now(timezone.utc)
-    queued = _existing(conn, KIND)
+    everything = _existing(conn, KIND)
     places, answered, held = _places(conn), data.labels(conn), data.current(conn)
+    cap = int(get_value("LOC_PLACE_TYPE_CARDS_PER_WEEK", 5))
+    changed, changes_closed, changing = _change_cards(conn, now, places, everything, cap)
+    queued = [i for i in everything if not i["payload"].get("change")]          # the first questions
     found = {p: _payload(places[p], row, held.get(p))
              for row in data.build(conn, now)["places"].to_dict("records")
-             if (p := row["place"]) in places and p not in answered}
+             if (p := row["place"]) in places and p not in answered and p not in changing}
     gone, refs = [], set()
     for item in queued:
         refs.add(item["ref_key"])
@@ -89,11 +179,11 @@ def raise_cards(conn, now: datetime | None = None) -> dict:
             gone.append(item["id"])
     closed = _close(conn, gone, "no longer applies")
 
-    cap = int(get_value("LOC_PLACE_TYPE_CARDS_PER_WEEK", 5))
     if cap > 0 and len(answered) < FIRST_LABELS:
         cap = max(cap, int(get_value("LOC_PLACE_TYPE_CARDS_AT_FIRST", 10)))
     week_ago = (now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    recent = conn.execute("SELECT COUNT(*) FROM review_queue WHERE domain = ? AND kind = ? AND created_at >= ?",
+    recent = conn.execute("SELECT COUNT(*) FROM review_queue WHERE domain = ? AND kind = ? AND ref_key NOT LIKE '%:%' "
+                          "AND created_at >= ?",
                           (DOMAIN, KIND, week_ago)).fetchone()[0]
     grouping = data.latest_grouping(conn)
     raised = 0
@@ -101,7 +191,7 @@ def raise_cards(conn, now: datetime | None = None) -> dict:
                           [i["payload"] for i in queued], grouping["groups"] if grouping else {}, max(cap - recent, 0)):
         raised += _put(conn, KIND, str(payload["known_place_id"]), _title(payload), payload, None)
     conn.commit()
-    return {"raised": raised, "closed": closed}
+    return {"raised": raised + changed, "closed": closed + changes_closed}
 
 
 def _day(value: str) -> str:
@@ -118,6 +208,8 @@ def explain(conn, item: dict) -> dict:
     if item["status"] != STATUS_OPEN and item.get("explanation"):
         return item["explanation"]
     p = item["payload"]
+    if p.get("change"):
+        return _explain_change(p)
     rows = [["Visits", str(p["stays"])], ["Days", str(p["days"])], ["Typical stay", f"{p['typical_mins']} min"],
             ["Nights slept there", str(p["nights"])], ["Last there", _day(p["last"])]]
     guess = p.get("guess")
@@ -134,6 +226,25 @@ def explain(conn, item: dict) -> dict:
                         {"circles": [circle], "points": []})
 
 
+def _explain_change(p: dict) -> dict:
+    change, guess = p["change"], p.get("guess")
+    was, since = change["was"], _day(change["since"])
+    rows = [["Counted as", NAMES[was]], ["Changed about", since], ["Visits since", str(p["stays"])],
+            ["Days since", str(p["days"])], ["Typical stay since", f"{p['typical_mins']} min"],
+            ["Nights slept there since", str(p["nights"])], ["Last there", _day(p["last"])]]
+    actions = _actions(guess)
+    for action in actions:
+        if action["id"] == f"family_{was}":
+            action["label"] = f"Still {NAMES[was].lower()}"
+    reason = f"{CHANGED[change['what']]} Until about {since} it counted as {NAMES[was].lower()}."
+    suggestion = ({"action": f"family_{guess}", "code": "change", "params": {}, "reason": CHANGED[change["what"]],
+                   "confidence": "medium"} if guess else
+                  {"action": None, "confidence": "low", "code": "no_clue", "params": {}, "reason": ""})
+    return _explanation(KIND, _title(p), reason, rows, actions, suggestion,
+                        [{"label": "Open place", "to": f"/location/places?place={p['known_place_id']}"}],
+                        {"circles": [_circle(p, p["name"])], "points": []})
+
+
 def apply(conn, item: dict, action: str, params: dict, ctx: dict) -> dict | None:
     value = action.removeprefix("family_")
     if value == action or value not in model.ANSWERS:
@@ -144,11 +255,18 @@ def apply(conn, item: dict, action: str, params: dict, ctx: dict) -> dict | None
     old = [r[0] for r in conn.execute(
         "SELECT id FROM ml_labels WHERE kind = ? AND entity_id = ? AND superseded_by IS NULL", (KIND, place))]
     held = data.current(conn).get(place)
+    change, detail = item["payload"].get("change"), {"guess": item["payload"].get("guess")}
+    moved = bool(change) and value != change["was"]
+    if change:
+        detail |= {"was": change["was"], "since": change["since"], "change": moved}
     label_id = conn.execute(
         "INSERT INTO ml_labels (kind, ref_key, entity_id, value, detail_json, source) VALUES (?, ?, ?, ?, ?, 'review')",
-        (KIND, item["ref_key"], place, value, json.dumps({"guess": item["payload"].get("guess")}))).lastrowid
+        (KIND, item["ref_key"], place, value, json.dumps(detail))).lastrowid
     conn.executemany("UPDATE ml_labels SET superseded_by = ? WHERE id = ?", [(label_id, i) for i in old])
-    data.set_family(conn, place, held, (value, 1.0, "label"))
+    if moved:
+        data.change_role(conn, place, held, change["was"], value, change["since"])
+    else:
+        data.set_family(conn, place, held, (value, 1.0, "label"))
     previous = [held["family"], held["confidence"], held["source"]] if held else None
     return {"close": ("resolved", NAMES[value]),
             "ledger": {"label_id": label_id, "superseded": old, "place_id": place, "previous": previous}}

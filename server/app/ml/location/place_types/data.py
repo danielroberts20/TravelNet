@@ -6,6 +6,10 @@ Reads for the place types, and the only writer of ml_place_types and ml_place_gr
 A place's family is, in order: the owner's answer (``ml_labels``), the model where it serves, the rule. A row is closed
 (``valid_to``) and a new one opened when the family changes, so what was said before stays readable. The names and
 payments are turned into families here, on the Pi: no name or merchant goes to the PC.
+
+A place can also change role. That is only ever what the owner said on a change card, kept in ``ml_labels`` (so it
+outlives a rebuild of ml_place_types): roles() and role_on() read it. A row closed for any other reason was a guess or an
+answer that was replaced, not a role the place had.
 """
 from __future__ import annotations
 
@@ -13,7 +17,7 @@ import json
 import math
 import re
 from collections import Counter
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from statistics import median
 from zoneinfo import ZoneInfo
 
@@ -126,8 +130,65 @@ def _paid(spending: dict, names: list[str], days: set, rare: bool) -> dict:
     return {"pay_family": top if sure else "", **shares}
 
 
+def changes(conn) -> dict[int, list]:
+    """Each place's confirmed changes of role, oldest first: {since, was, now}. An undone answer is not one."""
+    live, out = survivors(conn), {}
+    for place, value, detail in conn.execute(
+            "SELECT entity_id, value, detail_json FROM ml_labels WHERE kind = ? "
+            "AND (superseded_by IS NULL OR superseded_by != id) ORDER BY id", (KIND,)):
+        found = json.loads(detail or "{}")
+        if found.get("change") and place in live:
+            out.setdefault(live[place], []).append({"since": found["since"], "was": found["was"], "now": value})
+    return {place: sorted(made, key=lambda c: c["since"]) for place, made in out.items()}
+
+
+def roles(conn, place: int) -> list[dict]:
+    """The roles a place has had, oldest first: {family, from, to}. ``from`` is None for the first and ``to`` for the one
+    it has now; ``to`` is the first day of the next."""
+    place = survivors(conn).get(place, place)
+    made, held = changes(conn).get(place, []), current(conn).get(place)
+    if not made and not held:
+        return []
+    families = [c["was"] for c in made] + [held["family"] if held else made[-1]["now"]]
+    starts = [None] + [c["since"] for c in made]
+    return [{"family": f, "from": a, "to": b} for f, a, b in zip(families, starts, starts[1:] + [None])]
+
+
+def role_on(conn, place: int, day: str) -> str:
+    """The place's family on a local date, or ""."""
+    return next((r["family"] for r in reversed(roles(conn, place)) if r["from"] is None or r["from"] <= day), "")
+
+
+def visit_days(conn, as_of) -> dict[int, list]:
+    """Each place's days visited before ``as_of``, in order: (date, slept there or None when unknown, stayed long)."""
+    live, today = survivors(conn), iso(as_of.timestamp())[:10]
+    mins: Counter = Counter()
+    for place, day, stayed in conn.execute("SELECT known_place_id, local_date, duration_mins FROM ml_stay_points "
+                                           "WHERE local_date < ? AND known_place_id IS NOT NULL", (today,)):
+        if place in live:
+            mins[(live[place], day)] += stayed
+    # Where each night was spent: 0 for somewhere with no pin, no entry when it is not known (carried, or in transit).
+    bases = {day: live.get(place, 0) for day, place in conn.execute(
+        "SELECT date, base_place_id FROM ml_day_facts WHERE base_lat IS NOT NULL "
+        "AND COALESCE(base_carried, 0) = 0 AND COALESCE(was_in_transit, 0) = 0")}
+    out: dict[int, list] = {}
+    for (place, day), stayed in sorted(mins.items()):
+        night, next_night = bases.get(day), bases.get((date.fromisoformat(day) + timedelta(days=1)).isoformat())
+        slept = True if place in (night, next_night) else None if None in (night, next_night) else False
+        out.setdefault(place, []).append((day, slept, stayed >= model.LONG_MINS))
+    return out
+
+
 def build(conn, as_of) -> dict:
-    """One row for each place that has a stop before ``as_of``."""
+    """One row for each place that has a stop before ``as_of``. A place that changed role is described by its visits since
+    the change, which is what the owner's latest answer is about."""
+    spans = {place: (made[-1]["since"], "") for place, made in changes(conn).items()}
+    return {"places": pd.DataFrame(evidence(conn, as_of, spans), columns=model.COLUMNS)}
+
+
+def evidence(conn, as_of, spans: dict, only: bool = False) -> list[dict]:
+    """The rows of build(). ``spans`` limits a place to local dates [from, to), "" meaning no limit; with ``only``, just
+    those places are read."""
     live, before = survivors(conn), iso(as_of.timestamp())
     today = before[:10]
     stops: dict[int, list] = {}
@@ -135,7 +196,7 @@ def build(conn, as_of) -> dict:
     for r in conn.execute("SELECT known_place_id, start_ts, local_date, tz, lat, lon, duration_mins, feature_version "
                           "FROM ml_stay_points WHERE start_ts < ? ORDER BY start_ts", (before,)):
         all_days.add(r[2])
-        if r[0] in live:
+        if r[0] in live and _within(spans, live[r[0]], r[2]) and (not only or live[r[0]] in spans):
             stops.setdefault(live[r[0]], []).append(
                 {"ts": r[1], "date": r[2], "tz": r[3], "lat": r[4], "lon": r[5], "mins": r[6], "version": r[7]})
 
@@ -146,7 +207,7 @@ def build(conn, as_of) -> dict:
             "WHERE date < ?", (today,)):
         if lat is not None:
             bases[day] = (lat, lon)
-        if place in live and not carried and not transit:
+        if place in live and not carried and not transit and _within(spans, live[place], day):
             nights[live[place]] += 1
 
     names = {r[0]: r[1] or "" for r in conn.execute("SELECT id, label FROM known_places")}
@@ -174,7 +235,12 @@ def build(conn, as_of) -> dict:
             **_paid(spending, own, set(days), len(days) <= RARE_SHARE * len(all_days)),
             "label": answered.get(place, ""), "feature_version": max(s["version"] for s in found),
         })
-    return {"places": pd.DataFrame(rows, columns=model.COLUMNS)}
+    return rows
+
+
+def _within(spans: dict, place: int, day: str) -> bool:
+    start, end = spans.get(place, ("", ""))
+    return day >= start and (not end or day < end)
 
 
 def gate(conn) -> Gate:
@@ -214,6 +280,21 @@ def set_family(conn, place: int, old: dict | None, new: tuple | None, run_id=Non
     ever = conn.execute("SELECT 1 FROM ml_place_types WHERE known_place_id = ?", (place,)).fetchone()
     conn.execute("INSERT INTO ml_place_types (known_place_id, family, confidence, source, run_id, valid_from) "
                  "VALUES (?, ?, ?, ?, ?, ?)", (place, new[0], new[1], new[2], run_id, now if ever else first or now))
+
+
+def change_role(conn, place: int, held: dict | None, was: str, new: str, since: str) -> None:
+    """The place was ``was`` until ``since`` and has been ``new`` from then: close the one row and open the other."""
+    now, start = iso(datetime.now(timezone.utc).timestamp()), f"{since}T00:00:00Z"
+    if held and held["family"] == was and held["valid_from"] < start:
+        conn.execute("UPDATE ml_place_types SET valid_to = ? WHERE id = ?", (start, held["id"]))
+    else:                       # the open guess had already moved on, so the old role needs its own closed row
+        if held:
+            conn.execute("UPDATE ml_place_types SET valid_to = ? WHERE id = ?", (now, held["id"]))
+        first = conn.execute("SELECT MIN(start_ts) FROM ml_stay_points WHERE known_place_id = ?", (place,)).fetchone()[0]
+        conn.execute("INSERT INTO ml_place_types (known_place_id, family, confidence, source, valid_from, valid_to) "
+                     "VALUES (?, ?, 1.0, 'label', ?, ?)", (place, was, min(first or start, start), start))
+    conn.execute("INSERT INTO ml_place_types (known_place_id, family, confidence, source, valid_from) "
+                 "VALUES (?, ?, 1.0, 'label', ?)", (place, new, start))
 
 
 def store(conn, run_id, rows) -> None:

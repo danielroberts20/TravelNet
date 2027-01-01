@@ -233,3 +233,118 @@ def test_grouping_is_weekly_and_compared_with_the_last(db):
     assert first["groups"] >= 3 and first["agreement"] is None
     assert data.weekly_grouping(db, NOW) is None
     assert data.weekly_grouping(db, NOW + timedelta(days=7))["agreement"] == pytest.approx(1.0)
+
+
+# --- changing roles ---------------------------------------------------------------------------------------------------
+
+def visits(pattern):
+    """(date, slept, long) from a string: s slept, l long day without sleeping, q short visit, ? night unknown."""
+    kinds = {"s": (True, True), "l": (False, True), "q": (False, False), "?": (None, False)}
+    return [(day(i), *kinds[k]) for i, k in enumerate(pattern)]
+
+
+@pytest.mark.parametrize("pattern, found", [
+    ("ssssssllllllll", ("stopped_sleeping", 6)),
+    ("qqqqqqssssssss", ("started_sleeping", 6)),
+    ("qqqqqqllllllll", ("started_long_stays", 6)),
+    ("llllllqqqqqqqq", ("stopped_long_stays", 6)),
+    ("ssssssslllllllllllllllllllllllllllll", ("stopped_sleeping", 7)),        # noticed late, dated rightly
+    ("sssssssssssssssssssssssss", None),
+    ("slslslslslslslslsl", None),                                           # back and forth is not a change
+    ("qqqqqqqqqqqqqqlqqq", None),                                           # one odd day is not one either
+    ("sssssslll", None),                                                    # too few days since
+    ("ssssss??????????", None)])
+def test_role_change_needs_a_clear_lasting_one(pattern, found):
+    days = visits(pattern)
+    recent_from = day(len(pattern) - 8)
+    assert model.role_change(days, recent_from) == (found and (found[0], day(found[1])))
+
+
+def hostel(conn, worked=range(21, 56)):
+    """A hostel slept at for three weeks, then only worked at by day. NOW is day 59."""
+    town(conn)
+    add_place(conn, 4, "Harbour Hostel")
+    add_nights(conn, 4, range(21))
+    add_nights(conn, 1, range(21, 59))
+    add_stops(conn, 4, range(21), hour=20, mins=600)
+    add_stops(conn, 4, worked, hour=9, mins=480)
+
+
+def change_cards(conn, status="open"):
+    return [i for i in items(conn, status) if "change" in json.loads(i["payload"])]
+
+
+def test_a_change_raises_one_card_and_both_roles_keep_their_dates(db):
+    hostel(db)
+    daily(db)
+    assert families(db)[4] == ("sleep", "rule")
+    assert cards.raise_cards(db, NOW)["raised"] >= 1
+    cards.raise_cards(db, NOW)
+    cards.raise_cards(db, NOW + timedelta(days=1))
+    [card] = change_cards(db)
+    assert len([i for i in items(db) if json.loads(i["payload"])["known_place_id"] == 4]) == 1
+    assert json.loads(card["payload"])["change"] == {"what": "stopped_sleeping", "was": "sleep", "since": day(21)}
+    ex = service.annotate(db, card["id"], force=True)
+    assert ex["headline"] == "Has Harbour Hostel changed?" and ex["suggestion"]["action"] == "family_work"
+    assert "Still sleep" in [a["label"] for a in ex["actions"] if a.get("chip")]
+    assert families(db)[4] == ("sleep", "rule")                              # asking changes nothing
+
+    answer(db, card, "work")
+    assert families(db)[4] == ("work", "label")
+    rows = db.execute("SELECT family, valid_from, valid_to FROM ml_place_types WHERE known_place_id = 4 ORDER BY id"
+                      ).fetchall()
+    assert [(r["family"], r["valid_to"]) for r in rows] == [("sleep", f"{day(21)}T00:00:00Z"), ("work", None)]
+    assert rows[1]["valid_from"] == f"{day(21)}T00:00:00Z"
+    assert data.roles(db, 4) == [{"family": "sleep", "from": None, "to": day(21)},
+                                 {"family": "work", "from": day(21), "to": None}]
+    assert data.role_on(db, 4, day(20)) == "sleep" and data.role_on(db, 4, day(21)) == "work"
+    row = data.build(db, NOW)["places"].set_index("place").loc[4]
+    assert row["n_days"] == 35 and row["nights"] == 0                        # described by the visits since
+
+    for week in range(6):
+        daily(db)
+        cards.raise_cards(db, NOW + timedelta(weeks=week))
+    assert families(db)[4] == ("work", "label") and not change_cards(db)
+
+
+def test_still_the_same_is_not_asked_again_and_undo_removes_a_change(db):
+    hostel(db)
+    daily(db)
+    cards.raise_cards(db, NOW)
+    [card] = change_cards(db)
+    out = answer(db, card, "sleep")
+    assert data.roles(db, 4) == [{"family": "sleep", "from": None, "to": None}]
+    cards.raise_cards(db, NOW + timedelta(weeks=2))
+    assert not change_cards(db)
+
+    service.undo(db, out["action_id"])
+    [card] = change_cards(db)
+    out = answer(db, card, "work")
+    assert len(data.roles(db, 4)) == 2
+    service.undo(db, out["action_id"])
+    assert data.roles(db, 4) == [{"family": "sleep", "from": None, "to": None}]
+    assert families(db)[4] == ("sleep", "rule")
+
+
+def test_a_labelled_place_changes_too_and_keeps_the_old_role_when_the_guess_moved_first(db):
+    hostel(db)
+    label(db, 4, "sleep")
+    daily(db)
+    cards.raise_cards(db, NOW)
+    [card] = change_cards(db)
+    db.execute("UPDATE ml_place_types SET family = 'social' WHERE known_place_id = 4 AND valid_to IS NULL")
+    answer(db, card, "work")
+    rows = db.execute("SELECT family FROM ml_place_types WHERE known_place_id = 4 AND valid_to = ?",
+                      (f"{day(21)}T00:00:00Z",)).fetchall()
+    assert [r["family"] for r in rows] == ["sleep"]
+
+
+def test_an_open_change_card_closes_if_the_behaviour_goes_back(db):
+    hostel(db, worked=range(21, 40))
+    daily(db)
+    cards.raise_cards(db, NOW)
+    assert len(change_cards(db)) == 1
+    add_stops(db, 4, range(59, 90), hour=20, mins=600)
+    add_nights(db, 4, range(59, 91))
+    cards.raise_cards(db, NOW + timedelta(days=32))
+    assert not change_cards(db)
