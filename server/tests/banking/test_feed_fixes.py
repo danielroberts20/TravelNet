@@ -97,6 +97,15 @@ def test_an_unnamed_transfer_is_own_only_when_the_money_arrives(db):
     assert mark_pairs(db) == [] and internal(db) == {"out1"}                       # nothing more the second time
 
 
+def test_a_holiday_transfer_waits_for_its_own_arrival(db):
+    """Sent on the 5th, arrived on the 9th. The same amount sent on the 12th must not take that earlier arrival."""
+    ledger(db, "holiday", "commbank", -35, 5, "Transfer to other Bank NetBank")
+    ledger(db, "next", "commbank", -35, 12, "Transfer to other Bank NetBank")
+    ledger(db, "in1", "900001_AUD", 35, 9, "Savings payment", internal=1)
+    mark_pairs(db)
+    assert internal(db) - {"in1"} == {"holiday"}
+
+
 # --- times in ids -------------------------------------------------------------------------------------------------
 
 def test_the_time_is_read_from_revolut_and_wise_card_ids():
