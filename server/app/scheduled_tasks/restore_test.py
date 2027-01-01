@@ -1,6 +1,6 @@
 """
 Monthly restore test.
-Scheduled: 04:00 on the 5th (the offsite backups run on the 2nd, 9th, 16th and 23rd).
+Scheduled: 04:00 on the 5th (the offsite backups run every Saturday).
 
 A backup is only worth anything if it can be restored. This flow does a full dry run of the disaster-recovery
 path against the NEWEST offsite backup, entirely in a temporary folder (the live database is only read):
