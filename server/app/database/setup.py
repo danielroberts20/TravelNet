@@ -38,6 +38,7 @@ from database.transaction.upload_log import table as upload_log_table
 from database.transaction.feedback import table as category_feedback_table
 from database.transaction.decisions import table as category_decisions_table
 from database.transaction.aliases import table as transaction_aliases_table
+from database.transaction.merchant_groups import table as merchant_groups_table
 from database.review.queue import table as review_queue_table
 from database.review.actions import table as review_actions_table
 from database.review.place_changes import table as place_changes_table
@@ -105,6 +106,7 @@ TABLE_REGISTRY: list[BaseTable] = [
     category_feedback_table,
     category_decisions_table,     # what the categorise flow wrote and what was there before (undo, shadow mode)
     transaction_aliases_table,    # friendly names and known places for transactions (side tables, no FKs)
+    merchant_groups_table,        # merchants the owner combined into one (side tables, no FKs)
     review_queue_table,           # shared by the Finance, Location and Health hubs
     review_actions_table,         # audit log of every decision on a review item (with before and after values)
     review_rules_table,           # opt-in rules: always dismiss / accept / snooze items with this exact pattern
