@@ -5,14 +5,18 @@ Pair a transfer that does not say who was paid with the same money arriving in a
 
 CommBank writes every transfer to another bank as "Transfer to other Bank NetBank". On its own that could be a payment
 to anyone. When the same amount in the same currency reaches another account, already marked as the owner's own money,
-within MATCH_DAYS, it is a move between their accounts. Each arrival is used once, nearest in time first.
+between DAYS_BEFORE and DAYS_AFTER of it, it is a move between their accounts. Each arrival is used once, nearest in time first.
+
+The window is longer after the transfer than before it: a transfer sent on a public holiday can take days to arrive, while
+an arrival dated earlier only happens because CommBank gives the posting date.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from database.transaction.ingest.util import matches_any
 
-MATCH_DAYS = 3
+DAYS_BEFORE = 2
+DAYS_AFTER = 5
 
 
 def _at(timestamp: str) -> datetime:
@@ -34,11 +38,13 @@ def find_pairs(conn) -> list[dict]:
         "SELECT id, source, currency, timestamp, amount FROM transactions WHERE amount > 0 AND is_internal = 1").fetchall()]
     used, pairs = set(), []
     for o in out:
+        sent = _at(o["timestamp"])
         near = sorted(
-            (abs((_at(a["timestamp"]) - _at(o["timestamp"])).total_seconds()), i) for i, a in enumerate(arrivals)
+            (abs((_at(a["timestamp"]) - sent).total_seconds()), i) for i, a in enumerate(arrivals)
             if i not in used and a["source"] != o["source"] and a["currency"] == o["currency"]
-            and abs(a["amount"] + o["amount"]) < 0.005)
-        if near and near[0][0] <= MATCH_DAYS * 86400:
+            and abs(a["amount"] + o["amount"]) < 0.005
+            and sent - timedelta(days=DAYS_BEFORE) <= _at(a["timestamp"]) <= sent + timedelta(days=DAYS_AFTER))
+        if near:
             used.add(near[0][1])
             if not o["is_internal"]:
                 pairs.append(o)
