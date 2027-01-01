@@ -1,7 +1,11 @@
 """
-ingest/commbank.py — Parse and ingest a CommBank "Transaction Summary" PDF.
+ingest/commbank.py — Parse and ingest a CommBank transaction export (CSV, or the older "Transaction Summary" PDF).
 
-CommBank only exports PDF statements. Each transaction starts with a line of the form
+CSV columns are `Transaction Date,Description,Amount,Balance`, newest first. The date is the day the bank posted the
+transaction, not the day of purchase. A transfer memo or card suffix is part of the description; it is split off so
+rows keep the shape of the older PDF rows.
+
+In the older PDF layout each transaction starts with a line of the form
 
     11 Sep 2026 Fast Transfer From Daniel James Roberts $1.87 $1.87
 
@@ -15,6 +19,7 @@ Privacy: the statement header (name, address, BSB, account number) is never pars
 into a row or stored in `raw` — parsing only starts at the transaction table header.
 """
 
+import csv
 import hashlib
 import io
 import json
@@ -47,9 +52,17 @@ _NOISE_LINES = {"CREDIT TO ACCOUNT"}
 
 INTEREST_DESCRIPTION_KEYWORDS = ["interest"]
 
+_CSV_HEADER = ["Transaction Date", "Description", "Amount", "Balance"]
+_CSV_CARD = re.compile(r"\s+Card xx(\d{4})$")
+# Where the memo starts in a one-line CSV transfer description
+_CSV_TRANSFERS = [
+    re.compile(r"^(Transfer to Other Bank NetBank)\s+(.+)$", re.IGNORECASE),
+    re.compile(r"^((?:Fast )?Transfer (?:to|from) .+?)\s+((?:CommBank app|To PayID|Credit to Account)\b.*)$", re.IGNORECASE),
+]
+
 
 class CommbankParseError(ValueError):
-    """The PDF is not a CommBank transaction summary, or its layout has changed."""
+    """The file is not a CommBank export, or its layout has changed."""
 
 
 def _money_to_cents(s: str) -> int:
@@ -61,7 +74,7 @@ def _money_to_cents(s: str) -> int:
 def _map_detail_type(description: str, has_card: bool, amount_cents: int) -> str:
     """Map a CommBank description to a normalised transaction_detail value."""
     desc = description.lower()
-    if desc.startswith("wdl atm"):
+    if desc.startswith(("wdl atm", "withdrawal cba atm")):
         return "ATM"
     if "transfer" in desc:
         return "TRANSFER"
@@ -131,13 +144,96 @@ def parse_commbank_text(text: str) -> list[dict]:
     if not txs:
         raise CommbankParseError("No transactions found — is this a CommBank Transaction Summary PDF?")
 
+    _check_balances(txs)
+    return txs
+
+
+def _check_balances(txs: list[dict]) -> None:
+    """Raise unless each running balance follows from the one before (txs oldest first)."""
     for prev, cur in zip(txs, txs[1:]):
         if prev["balance_cents"] + cur["amount_cents"] != cur["balance_cents"]:
             raise CommbankParseError(
                 f"Running balance does not reconcile at {cur['posted_date']} "
-                f"'{cur['description'][:40]}' — PDF layout may have changed"
+                f"'{cur['description'][:40]}' — the export layout may have changed"
             )
+
+
+def parse_commbank_csv(csv_bytes: bytes) -> list[dict]:
+    """CSV bytes -> list of parsed transaction dicts with ids (oldest first). Raises CommbankParseError."""
+    try:
+        rows = [r for r in csv.reader(io.StringIO(csv_bytes.decode("utf-8-sig"), newline="")) if r]
+    except (UnicodeDecodeError, csv.Error) as e:
+        raise CommbankParseError(f"Could not read CSV: {e}") from e
+    if not rows or [c.strip() for c in rows[0]] != _CSV_HEADER:
+        raise CommbankParseError(f"Not a CommBank CSV: expected the columns {', '.join(_CSV_HEADER)}")
+
+    txs: list[dict] = []
+    for number, row in enumerate(rows[1:], start=2):
+        try:
+            day, description, amount, balance = (c.strip() for c in row)
+            tx = {
+                "posted_date": datetime.strptime(day, "%d/%m/%Y").date(),
+                "description": " ".join(description.split()),
+                "amount_cents": int((Decimal(amount.replace(",", "")) * 100).to_integral_exact()),
+                "balance_cents": int((Decimal(balance.replace(",", "")) * 100).to_integral_exact()),
+                "card_suffix": None,
+                "value_date": None,
+                "notes": [],
+            }
+        except (ValueError, ArithmeticError) as e:
+            raise CommbankParseError(f"Bad CSV row {number}") from e
+        if (card := _CSV_CARD.search(tx["description"])):
+            tx["card_suffix"] = card.group(1)
+            tx["description"] = tx["description"][:card.start()]
+        for pattern in _CSV_TRANSFERS:
+            if (m := pattern.match(tx["description"])):
+                tx["description"] = m.group(1)
+                tx["notes"] = [m.group(2)]
+                break
+        txs.append(tx)
+
+    if not txs:
+        raise CommbankParseError("No transactions found in the CSV")
+    txs.reverse()  # the export is newest first
+    _check_balances(txs)
+    _assign_ids(txs)
     return txs
+
+
+def _already_stored(cursor, txs: list[dict]) -> set[int]:
+    """Indexes of txs that are already stored.
+
+    Ids hash the description, and CommBank has reworded its descriptions, so a row saved from an older export gets a
+    new id. Such a row is recognised by posted date, amount and running balance. Each stored row matches one tx only,
+    so genuine repeats (buy, refund, buy again) survive.
+    """
+    def key(posted: str, amount: float, balance: float) -> tuple:
+        return posted, round(amount * 100), round(balance * 100)
+
+    stored: dict[tuple, list[str]] = {}
+    for tx_id, posted, amount, balance in cursor.execute(
+        "SELECT id, json_extract(raw, '$.posted_date'), amount, running_balance FROM transactions "
+        "WHERE source = 'commbank' AND running_balance IS NOT NULL"
+    ).fetchall():
+        stored.setdefault(key(posted, amount, balance), []).append(tx_id)
+
+    # a row missing a field gets no key here and is reported by the insert loop
+    keys = [
+        key(t["posted_date"].isoformat(), t["amount_cents"] / 100, t["balance_cents"] / 100)
+        if {"posted_date", "amount_cents", "balance_cents"} <= t.keys() else None
+        for t in txs
+    ]
+    known: set[int] = set()
+    # Exact ids first, so that a row matched by id is not also used to match another by balance
+    for i, tx in enumerate(txs):
+        if tx["id"] in stored.get(keys[i], []):
+            stored[keys[i]].remove(tx["id"])
+            known.add(i)
+    for i in range(len(txs)):
+        if i not in known and stored.get(keys[i]):
+            stored[keys[i]].pop()
+            known.add(i)
+    return known
 
 
 def extract_pdf_text(pdf_bytes: bytes) -> str:
@@ -221,7 +317,7 @@ def _to_row(tx: dict, source: str) -> dict:
 
 
 def insert(txs: list[dict], source: str = "commbank"):
-    """Insert parsed CommBank transactions (from parse_commbank_pdf).
+    """Insert parsed CommBank transactions (from parse_commbank_csv or parse_commbank_pdf).
 
     Re-uploading the same statement is safe — duplicates are silently skipped.
 
@@ -235,7 +331,11 @@ def insert(txs: list[dict], source: str = "commbank"):
 
     with get_conn() as conn:
         cursor = conn.cursor()
-        for tx in txs:
+        known = _already_stored(cursor, txs)
+        for index, tx in enumerate(txs):
+            if index in known:
+                skipped += 1
+                continue
             try:
                 row = _to_row(tx, source)
 

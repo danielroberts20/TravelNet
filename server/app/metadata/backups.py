@@ -88,7 +88,7 @@ def get_local_backups() -> dict:
         },
         "revolut":  _statements(REVOLUT_BACKUP_DIR, "*.csv", STALE_DAYS_REVOLUT, "revolut", owned),
         "wise":     _statements(WISE_BACKUP_DIR, "*.zip", STALE_DAYS_WISE, "wise", owned),
-        "commbank": _statements(COMMBANK_BACKUP_DIR, "*.pdf", STALE_DAYS_COMMBANK, "commbank", owned),
+        "commbank": _statements(COMMBANK_BACKUP_DIR, "*", STALE_DAYS_COMMBANK, "commbank", owned),
     }
 
 

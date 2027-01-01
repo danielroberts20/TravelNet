@@ -13,7 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, BackgroundTasks, Depends  # type: ignore
 from pydantic import BaseModel, Field, field_validator  # type: ignore
 from database.transaction.ingest.revolut import insert as insert_revolut
-from database.transaction.ingest.commbank import CommbankParseError, insert as insert_commbank, parse_commbank_pdf
+from database.transaction.ingest.commbank import CommbankParseError, insert as insert_commbank, parse_commbank_csv, parse_commbank_pdf
 
 from auth import require_phone_token
 from database.exchange.fx import convert_to_gbp
@@ -155,7 +155,7 @@ async def upload_commbank(
     file: UploadFile = File(...),
     period: str = Form(..., description="Calendar month this export covers, 'YYYY-MM'"),
 ):
-    """Accept a CommBank Transaction Summary PDF, validate it, save a backup, and queue ingestion.
+    """Accept a CommBank CSV export (or Transaction Summary PDF), validate it, save a backup, and queue ingestion.
 
     The PDF is parsed up front so an unreadable or unrecognised statement is
     rejected with a 400 rather than failing silently in the background.
@@ -164,20 +164,22 @@ async def upload_commbank(
     statement covers — used to record upload_log coverage so daily_summary
     can determine spend_complete for dates in that month.
     """
-    if not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="File must be a PDF")
+    suffix = file.filename.lower().rsplit(".", 1)[-1]
+    if suffix not in ("csv", "pdf"):
+        raise HTTPException(status_code=400, detail="File must be a CSV or PDF")
+    parse = parse_commbank_csv if suffix == "csv" else parse_commbank_pdf
 
     period_start, period_end = _parse_period(period)
 
     contents = await file.read()
 
     try:
-        txs = await run_in_threadpool(parse_commbank_pdf, contents)
+        txs = await run_in_threadpool(parse, contents)
     except CommbankParseError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
     now = datetime.now()
-    backup_path = COMMBANK_BACKUP_DIR / f"{now.strftime('%Y-%m-%d_%H-%M-%S')}.pdf"
+    backup_path = COMMBANK_BACKUP_DIR / f"{now.strftime('%Y-%m-%d_%H-%M-%S')}.{suffix}"
     with open(backup_path, "wb") as f:
         f.write(contents)
 
