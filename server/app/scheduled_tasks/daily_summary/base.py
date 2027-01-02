@@ -115,24 +115,23 @@ def get_date_context(conn, local_date: str) -> dict:
     columns that belong to no single domain.
     """
     row = conn.execute("""
-        SELECT to_tz, to_offset FROM transition_timezone
+        SELECT to_tz FROM transition_timezone
         WHERE transitioned_at <= ?
         ORDER BY transitioned_at DESC LIMIT 1
     """, (f"{local_date}T23:59:59Z",)).fetchone()
 
     if row:
-        tz_name    = row["to_tz"]
-        utc_offset = row["to_offset"]
+        tz_name = row["to_tz"]
     else:
         # No transition recorded yet: the day is at home, so use the home timezone of the period it falls in
-        # (Europe/London when no period says otherwise). The offset is the one in force on that day.
-        tz_name    = home_timezone(conn, day=local_date)
-        utc_offset = None
+        # (Europe/London when no period says otherwise).
+        tz_name = home_timezone(conn, day=local_date)
 
     tz = ZoneInfo(tz_name)
-    if utc_offset is None:
-        off = datetime.strptime(local_date, "%Y-%m-%d").replace(tzinfo=tz).strftime("%z")
-        utc_offset = f"{off[:3]}:{off[3:]}"
+    # From the zone name, never transition_timezone.to_offset: that is the offset on the day the zone was entered, so it
+    # misses a later daylight saving change. Noon, so that the day of a change gets the offset most of it had.
+    off = datetime.strptime(local_date, "%Y-%m-%d").replace(hour=12, tzinfo=tz).strftime("%z")
+    utc_offset = f"{off[:3]}:{off[3:]}"
 
     local_midnight = datetime.strptime(local_date, "%Y-%m-%d").replace(tzinfo=tz)
     next_midnight  = local_midnight + timedelta(days=1)
