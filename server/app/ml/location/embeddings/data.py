@@ -2,7 +2,7 @@
 ml/location/embeddings/data.py
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Reads for the day types model, and its writes: ml_day_embeddings (a row a day) and ml_day_groups. Nothing else reads
-either table but the model's Dashboard card.
+either table but the model's Dashboard card and the owner's naming cards (names.py).
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pandas as pd
 from database.transaction.states import moved_money
 from ml.core.spec import Gate
 from ml.features.common import BASE_RADIUS_M, Days, dist, epoch
-from ml.location.embeddings import model
+from ml.location.embeddings import model, names
 from ml.location.novelty.model import NEW
 
 NAME = "loc_embeddings"
@@ -151,3 +151,4 @@ def store(conn, run_id, rows) -> None:
         "missing_share = excluded.missing_share, stands_out_json = excluded.stands_out_json, active = 1, "
         "run_id = excluded.run_id, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
         [(g["group"], g["n_days"], g["missing_share"], json.dumps(g["stands_out"]), run_id) for g in groups])
+    names.write(conn)

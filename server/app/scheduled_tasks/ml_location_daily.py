@@ -16,7 +16,7 @@ from prefect.logging import get_run_logger
 
 from config.editable import get_value
 from database.connection import get_conn
-from database.review import ml_cluster_suggestion, ml_journey_mode, ml_phase_change, ml_place_type, ml_stretch_purpose, ml_surprise_day
+from database.review import ml_cluster_suggestion, ml_day_type_name, ml_journey_mode, ml_phase_change, ml_place_type, ml_stretch_purpose, ml_surprise_day
 from ml.core import registry, runner
 from ml.features import journeys, phase
 from ml.features.build import rebuild
@@ -70,6 +70,18 @@ def day_type_questions() -> dict:
     conn = get_conn()
     try:
         return {"cards": ml_phase_change.raise_state_cards(conn)}
+    finally:
+        conn.close()
+
+
+@task
+def day_name_questions() -> dict:
+    """Review cards to name the day types (ml/location/embeddings) that have no name."""
+    if get_value("LOC_EMBEDDINGS_MODE", "shadow") == "off":
+        return {"mode": "off"}
+    conn = get_conn()
+    try:
+        return {"cards": ml_day_type_name.raise_cards(conn)}
     finally:
         conn.close()
 
@@ -138,6 +150,7 @@ def ml_location_daily_flow(since: str | None = None):
     logger.info("Trip phases: %s", phases)
     models = runner.run_daily([m.name for m in registry.MODELS if m.name not in AFTER_JOURNEYS])
     logger.info("Types of day: %s", day_type_questions())
+    logger.info("Day type names: %s", day_name_questions())
     surprise = surprising_days()
     logger.info("Surprising days: %s", surprise)
     places = place_suggestions()

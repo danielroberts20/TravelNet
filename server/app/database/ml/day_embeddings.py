@@ -45,9 +45,12 @@ class MlDayEmbeddingsTable(BaseTable[MlDayEmbeddingRecord]):
                     stands_out_json TEXT NOT NULL,
                     active          INTEGER NOT NULL,
                     run_id          INTEGER,
-                    updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+                    updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+                    name            TEXT
                 )
             """)
+            if "name" not in {r[1] for r in conn.execute("PRAGMA table_info(ml_day_groups)")}:
+                conn.execute("ALTER TABLE ml_day_groups ADD COLUMN name TEXT")
 
     def insert(self, record: MlDayEmbeddingRecord) -> None:
         pass

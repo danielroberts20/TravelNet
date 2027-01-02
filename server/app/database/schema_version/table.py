@@ -37,6 +37,7 @@ SCHEMA_HISTORY = {
     17: "settling in after moves: ml_settling_curves",
     18: "day types: ml_day_embeddings gains similar_json and confidence; ml_day_groups",
     19: "stored distances and map lines: location_hours, location_stay_shapes and their triggers",
+    20: "day type names: ml_day_groups gains name",
 }
 CURRENT_SCHEMA_VERSION = max(SCHEMA_HISTORY)
 SCHEMA_VERSION_NOTE = SCHEMA_HISTORY[CURRENT_SCHEMA_VERSION]
