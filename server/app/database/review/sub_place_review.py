@@ -265,9 +265,16 @@ def explain_radius(conn, item: dict) -> dict:
     p = item["payload"]
     old, new = p["radius_m"], p["new_radius_m"]
     still = [n["label"] for n in p["neighbours"] if n["still"]]
+    alone = "days" in p          # suggested for how much it has been seen, not for reaching into a neighbour
     rows = [["Radius now", f"{old} m"], ["Suggested", f"{new} m"], ["Furthest you have stopped", f"{p['furthest_m']} m"],
-            ["Stops counted", str(p["stops"])], ["Overlaps now", ", ".join(n["label"] for n in p["neighbours"])],
-            ["Would still overlap", ", ".join(still) or "nothing"]]
+            ["Stops counted", f"{p['stops']} on {p['days']} days" if alone else str(p["stops"])]]
+    if alone:
+        rows.append(["Time here beyond the new edge", f"{p['further_pct']}%"])
+    if p["neighbours"]:
+        rows += [["Overlaps now", ", ".join(n["label"] for n in p["neighbours"])],
+                 ["Would still overlap", ", ".join(still) or "nothing"]]
+    why = (f"You have stopped here on {p['days']} days, and every stop is well inside a smaller circle." if alone else
+           "Its circle reaches into a neighbouring place, and every stop you have made there is well inside it.")
     actions = [{"id": "shrink", "label": f"Shrink to {new} m", "reversible": True, "needs": [],
                 "defaults": {"radius_m": new},
                 "consequence": "Applies from now on; past visits stay as they are. Undo puts the old radius back."}]
@@ -276,7 +283,7 @@ def explain_radius(conn, item: dict) -> dict:
     circles.append(_circle({**p, "radius_m": new}, f"{new} m", "proposed"))
     return _explanation(
         "place_radius", f"{p['place']} is drawn bigger than you use it.",
-        "Its circle reaches into a neighbouring place, and every stop you have made there is well inside it.", rows,
+        why, rows,
         actions + _generic_actions(["circle_is_right", "other"]),
         {"action": "shrink", "confidence": "medium", "code": "unused_area",
          "reason": "Check the map: the dashed circle should still cover the whole place.", "params": {"radius_m": new}},
