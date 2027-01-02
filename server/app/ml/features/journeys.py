@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+from bisect import bisect_left
 from datetime import datetime, timezone
 
 from config.editable import get_value
@@ -226,7 +227,10 @@ def day_rows(conn, start: float, end: float, flights: list[dict], top: dict[str,
 
 def same_journey(a_start: str, a_end: str, b_start: str, b_end: str) -> float:
     """The seconds two ranges share, or 0 when that is under half of the longer one."""
-    a0, a1, b0, b1 = epoch(a_start), epoch(a_end), epoch(b_start), epoch(b_end)
+    return _shared(epoch(a_start), epoch(a_end), epoch(b_start), epoch(b_end))
+
+
+def _shared(a0: float, a1: float, b0: float, b1: float) -> float:
     shared, longest = min(a1, b1) - max(a0, b0), max(a1 - a0, b1 - b0)
     return shared if longest > 0 and shared >= MATCH_SHARE * longest else 0.0
 
@@ -237,9 +241,16 @@ def apply_labels(conn) -> int:
     rows = conn.execute("SELECT id, start_ts, end_ts, mode, source, features_json FROM ml_location_segments").fetchall()
     labels = conn.execute("SELECT start_ts, end_ts, value FROM ml_labels WHERE kind = ? AND superseded_by IS NULL "
                           "ORDER BY id", (KIND,)).fetchall()
+    # Each time is read once and each label is compared only with the journeys that can overlap it: every label
+    # against every journey took seconds per save.
+    spans = sorted((epoch(r[1]), epoch(r[2]), r[0]) for r in rows)
+    starts = [b0 for b0, _, _ in spans]
+    longest = max((b1 - b0 for b0, b1, _ in spans), default=0.0)
     wanted = {}
     for start_ts, end_ts, value in labels:
-        shared, best = max(((same_journey(start_ts, end_ts, r[1], r[2]), r[0]) for r in rows), default=(0.0, None))
+        a0, a1 = epoch(start_ts), epoch(end_ts)
+        near = spans[bisect_left(starts, a0 - longest):bisect_left(starts, a1)]
+        shared, best = max(((_shared(a0, a1, b0, b1), row_id) for b0, b1, row_id in near), default=(0.0, None))
         if shared:
             wanted[best] = value
     for row_id, _, _, mode, source, found in rows:
