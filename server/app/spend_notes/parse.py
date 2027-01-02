@@ -15,7 +15,7 @@ from typing import NamedTuple, Optional
 
 _COMMBANK = re.compile(r"^\s*\$(?P<amount>[\d,]+(?:\.\d{1,2})?) spent at (?P<merchant>.+?)\.(?:\s|$)", re.S)
 # Wise: title "Card payment", body "9.80 AUD spent at Woolworths Supermarkets."
-_WISE = re.compile(r"^\s*(?P<amount>[\d,]+(?:\.\d{1,2})?)\s+(?P<cur>[A-Z]{3}) spent at (?P<merchant>.+?)\.?\s*$", re.S)
+_WISE = re.compile(r"^\s*(?P<amount>[\d,]+(?:\.\d{1,2})?)\s+(?P<cur>[A-Z]{3}) spent at (?P<merchant>.+?)(?:\.\s+(?:That used|Want to)\b.*|\.?\s*)$", re.S)
 # Revolut: the title is the merchant; body "<emoji> Paid A$4.50 at Woolworths" then "<emoji> AUD Balance: A$2.97"
 _REVOLUT = re.compile(r"Paid\s+(?P<sym>[A-Z]{0,3}[$£€¥])?(?P<amount>[\d,]+(?:\.\d{1,2})?)\s+at\s+(?P<merchant>[^\n]+)")
 _REVOLUT_BALANCE = re.compile(r"\b(?P<cur>[A-Z]{3}) Balance\b")

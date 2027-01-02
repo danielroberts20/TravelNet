@@ -62,16 +62,27 @@ def _cur(conn):
     return cur
 
 
-def _taken_sql() -> str:
-    # by id alone: the legs of one Wise card spend share an id, and a purchase takes one note
-    return "NOT EXISTS (SELECT 1 FROM spend_notes n WHERE n.status = 'matched' AND n.deleted_at IS NULL AND n.matched_tx_id = t.id)"
+def _taken_sql(table: str) -> str:
+    # a purchase takes one note. The legs of one Wise card spend may share an id or not (the bank feed gives each its own):
+    # then they are the rows with the same real time and description.
+    paired = "SELECT 1 FROM spend_notes n {join}WHERE n.status = 'matched' AND n.deleted_at IS NULL AND "
+    return ("NOT EXISTS (" + paired.format(join="") + "n.matched_tx_id = t.id) AND NOT EXISTS ("
+            + paired.format(join=f"JOIN {table} s ON s.id = n.matched_tx_id ")
+            + "lower(t.bank) = 'wise' AND lower(s.bank) = 'wise' AND t.description LIKE 'Card transaction of %' "
+              "AND t.timestamp NOT LIKE '%T12:00:00Z' AND s.timestamp = t.timestamp AND s.description = t.description)")
+
+
+def _group_key(row, wise_card: bool) -> str:
+    if not wise_card:
+        return f'{row["id"]}|{row["source"]}|{row["currency"]}'
+    return row["id"] if _date_only(row) else f'{row["timestamp"]}|{row["description"]}'
 
 
 def _spends(conn, bank: str, lo: datetime, hi: datetime, table: str = "transactions", credit: bool = False) -> list:
     return _cur(conn).execute(
         f"SELECT t.id, t.source, t.bank, t.timestamp, t.amount, t.currency, t.description FROM {table} t "
         f"WHERE lower(t.bank) = ? AND t.timestamp BETWEEN ? AND ? AND t.amount {'>' if credit else '<'} 0 AND COALESCE(t.is_internal, 0) = 0 AND {moved_money('t')} "
-        f"AND {_taken_sql()} ORDER BY t.timestamp", (bank, _iso(lo), _iso(hi))).fetchall()
+        f"AND {_taken_sql(table)} ORDER BY t.timestamp", (bank, _iso(lo), _iso(hi))).fetchall()
 
 
 def _close(a: float, b: float) -> bool:
@@ -94,7 +105,7 @@ def _candidates(conn, note, hours: float, table: str = "transactions") -> list[l
         else:
             ok = _close(abs(row["amount"]), note["amount"]) and row["currency"] == note["currency"]
         if ok:
-            groups.setdefault(row["id"] if m else f'{row["id"]}|{row["source"]}|{row["currency"]}', []).append(row)
+            groups.setdefault(_group_key(row, bool(m)), []).append(row)
     return list(groups.values())
 
 
@@ -115,8 +126,9 @@ def _pick(groups: list[list], noted: datetime) -> Optional[list]:
 
 
 def _primary(group, note):
-    """The leg to record: the one in the note's currency if there is one, else the first."""
-    return next((r for r in group if r["currency"] == note["currency"]), group[0])
+    """The leg to record: the main one. A card spend paid from two balances has a large leg and a leftover one (0.01 USD
+    and 57.76 AUD), and the leftover may be the one in the note's currency."""
+    return max(group, key=lambda r: abs(r["amount"]))
 
 
 def _feed_edge(conn, tables: list[str], bank: str) -> Optional[datetime]:
@@ -201,12 +213,15 @@ def match_pending(conn, now: Optional[datetime] = None) -> dict:
             out["matched"] += 1
         elif len(groups) > 1 and note["parse_status"] == "parsed":
             conn.execute("UPDATE spend_notes SET status='ambiguous' WHERE id=?", (note["id"],))
-            review_queue.add("finance", "ambiguous_spend_note", note["id"],
+            item_id = review_queue.add("finance", "ambiguous_spend_note", note["id"],
                              f"Which purchase was “{note['description'][:60]}”?",
                              {"description": note["description"], "bank": note["bank"], "amount": note["amount"],
                               "currency": note["currency"], "noted_at": note["noted_at"],
-                              "candidates": [{"id": g[0]["id"], "source": g[0]["source"], "currency": g[0]["currency"],
-                                              "timestamp": g[0]["timestamp"]} for g in groups]}, conn=conn)
+                              "candidates": [{"id": r["id"], "source": r["source"], "currency": r["currency"],
+                                              "timestamp": r["timestamp"]} for r in (_primary(g, note) for g in groups)]}, conn=conn)
+            if item_id:
+                from database.review import service      # imported here: the review kinds import this module
+                service.annotate(conn, item_id)
             out["ambiguous"] += 1
         elif noted < expire and (edge := _feed_edge(conn, tables, note["bank"])) is not None and \
                 edge > noted + timedelta(hours=hours + DATE_ONLY_EXTRA_HOURS):
