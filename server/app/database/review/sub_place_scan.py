@@ -6,7 +6,8 @@ Finders that raise sub-place and place suggestions into the Location review queu
     new_spot       the owner keeps stopping at one spot inside a place where no sub-place is
     spot_fit       widening a sub-place a little would pick up visits or hours it now misses
     place_overlap  two places still overlap once each is cut down to its stops, and the owner moves between them
-    place_radius   a place's circle reaches into a neighbour's and is bigger than the stops inside it need
+    place_radius   a place's circle is bigger than the stops inside it need, and either it reaches into a neighbour's
+                   or it has been stopped at on enough days to be sure
     place_pin      most of the time at a place is spent well away from its pin
     duplicate_spot two sub-places of one place have the same or nearly the same name (sub_place_duplicates.py)
 
@@ -53,6 +54,9 @@ PIN_MIN_MOVE_M = 50          # a pin this close to where the time is spent is le
 PIN_MIN_SHARE = 0.6          # that spot must hold this much of the time, or the place has no one centre
 PIN_NEIGHBOUR_M = 75         # a spot this near another pin is that place's business
 OVERLAP_SLACK_M = 25         # circles that would only just touch are not "one place"
+ALONE_MIN_DAYS = 5           # with no neighbour to make room for, a circle is only cut after stops on this many days
+ALONE_MAX_FURTHER = 0.05     # and only if no more than this share of the time there was beyond the new edge
+ALONE_MAX_GAP_SECS = 3600    # a silence longer than this counts as this much time
 
 
 def _now() -> str:
@@ -380,6 +384,38 @@ def shrink_for(place: dict, neighbours: list[dict], stops: list[dict], subs: lis
             "points": _sample(stops)}
 
 
+def spare_for(place: dict, neighbours: list[dict], stops: list[dict], subs: list[dict]) -> dict | None:
+    """The size a place seen on many days needs, neighbour or not. None while the evidence is thin or the saving small."""
+    inside = _inside(place, stops)
+    days = len({s["from"][:10] for s in inside})
+    if days < ALONE_MIN_DAYS:
+        return None
+    new = needed_m(place, inside, subs)
+    if place["radius_m"] - new < SHRINK_MIN_M:
+        return None
+    return {"radius_m": place["radius_m"], "new_radius_m": new,
+            "furthest_m": round(max(_dist(place, s) for s in inside)), "stops": len(inside), "days": days,
+            "neighbours": [{"label": n["name"], "latitude": n["latitude"], "longitude": n["longitude"],
+                            "radius_m": n["radius_m"], "still": _dist(place, n) < new + n["radius_m"]}
+                           for n in neighbours if _dist(place, n) < place["radius_m"] + n["radius_m"]],
+            "points": _sample(inside)}
+
+
+def further_share(place: dict, new_m: int, visits: list[dict]) -> float:
+    """Of the time in visits spent inside the circle, the share beyond ``new_m``. This is what stops do not show:
+    walking about a park or a campus."""
+    total = beyond = 0.0
+    for v in visits:
+        for a, b in zip(v["points"], v["points"][1:]):
+            d = _dist(place, a)
+            if d > place["radius_m"]:
+                continue
+            secs = min(_epoch(b["timestamp"]) - _epoch(a["timestamp"]), ALONE_MAX_GAP_SECS)
+            total += secs
+            beyond += secs if d > new_m else 0
+    return beyond / total if total else 0.0
+
+
 def scan_overlaps(conn, stops: dict, only: set[int] | None = None) -> dict:
     """The place_overlap finder: judged on the circles each place needs, not the ones it has."""
     every = _places(conn)
@@ -435,9 +471,12 @@ def scan_radii(conn, stops: dict, only: set[int] | None = None) -> dict:
     for place in places:
         if only is not None and place["id"] not in only:
             continue
-        fit = shrink_for(place, [n for n in places if n["id"] != place["id"]],
-                         stops.get(place["id"], []) + _open_visit_stops(conn, place["id"]),
-                         _place_circles(conn, place["id"]))
+        around = (place, [n for n in places if n["id"] != place["id"]],
+                  stops.get(place["id"], []) + _open_visit_stops(conn, place["id"]), _place_circles(conn, place["id"]))
+        fit = shrink_for(*around)
+        if fit is None and (fit := spare_for(*around)) is not None:
+            share = further_share(place, fit["new_radius_m"], _load_place(conn, place["id"])[1])
+            fit = None if share > ALONE_MAX_FURTHER else {**fit, "further_pct": round(share * 100)}
         if fit is None:
             continue
         key = f"{place['id']}|{place['radius_m']}"

@@ -216,6 +216,38 @@ def test_no_radius_card_without_a_neighbour(db):
     assert items("place_radius") == []
 
 
+def stops_on(days, metres=40):
+    for n in range(days):
+        visit(n + 1, points(0, 20, metres=metres, day=n))
+    scan.scan()
+    return items("place_radius")
+
+
+def test_a_place_stopped_at_on_many_days_is_cut_to_size_without_a_neighbour(db):
+    (item,) = stops_on(5)
+    p = json.loads(item["payload"])
+    assert (p["new_radius_m"], p["days"], p["neighbours"], p["further_pct"]) == (150, 5, [], 0)
+    done = act(item["id"], "shrink")
+    assert radius_of() == 150
+    scan.scan()
+    assert items("place_radius") == []
+    undo(done["action_id"])
+    scan.scan()
+    assert len(items("place_radius")) + len(items("place_radius", "resolved")) == 1      # never a second card
+
+
+def test_four_days_are_too_few_without_a_neighbour(db):
+    assert stops_on(4) == []
+
+
+def test_a_place_walked_about_in_is_not_cut(db):
+    for n in range(5):
+        walk = [q for i, m in enumerate(range(200, 461, 20)) for q in points(30 + i, 30 + i, metres=m, day=n)]
+        visit(n + 1, points(0, 20, metres=40, day=n) + walk)          # never still beyond 150 m, but often there
+    scan.scan()
+    assert items("place_radius") == []
+
+
 def test_places_that_shrink_apart_are_shrunk_not_merged(db):
     neighbour(300)
     move_between(metres_towards=0)
