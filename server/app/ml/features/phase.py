@@ -21,6 +21,7 @@ import json
 from collections import Counter
 from datetime import date
 
+from ml.features import purpose
 from ml.features.common import BASE_RADIUS_M, Days, dist, iso
 
 WINDOW_NIGHTS = 14
@@ -182,6 +183,7 @@ def write(conn) -> dict:
     """Recompute every day's phase and the rule's segments. The caller commits."""
     rows = day_rows(conn)
     answers, same = labels(conn), matcher(rows)
+    worked = purpose.answers(conn)
 
     def about(stretch, value=None):
         dates = {"first": rows[stretch["first"]]["date"], "last": rows[stretch["last"]]["date"]}
@@ -217,6 +219,11 @@ def write(conn) -> dict:
             detail["name"] = next((a["name"] for a in reversed(said) if a["name"]), None)
             confirmed = next((a["at"] for a in reversed(said) if a["value"] in ("confirm", "rename")), None)
             place = _mode(rows[j]["base_place_id"] for j in stretch["base_nights"])
+        if stretch:                       # working or exploring: what the data says, then what the owner said
+            detail.update(purpose.read(conn, first, last, place))
+            told = [a for a in worked if same(a, {"first": first, "last": last})]
+            if told:
+                detail.update(purpose=told[-1]["value"], purpose_confirmed=True)
         elif phases[start] == "moving":
             said = [a for a in moving if covers(a, first, last)]
             detail["name"] = next((a["name"] for a in reversed(said) if a["name"]), None)

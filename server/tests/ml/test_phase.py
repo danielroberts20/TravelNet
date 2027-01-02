@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from database.review import ml_phase_change as cards
+from database.review import ml_stretch_purpose as purpose_cards
 from database.review import service
 from ml import baselines
 from ml.features import phase
@@ -72,13 +73,14 @@ def db(tmp_path):
     from database.ml.table import table as ml
     from database.periods.table import table as periods
     from database.places.table import table as geo
+    from database.transaction.table import table as transactions
     from database.review.actions import table as actions
     from database.review.queue import table as queue
     from database.transition.country.table import table as countries
     from database.transition.timezone.table import table as zones
     path = tmp_path / "t.db"
     with patch("database.connection.DB_FILE", path):
-        for t in (geo, places, periods, flights, countries, zones, features, ml, store, queue, actions):
+        for t in (geo, places, transactions, periods, flights, countries, zones, features, ml, store, queue, actions):
             t.init()
         conn = sqlite3.connect(path)
         conn.row_factory = sqlite3.Row
@@ -275,3 +277,75 @@ def test_an_older_baselines_table_is_recreated_and_keeps_its_rows():
     _init_baselines(conn)
     conn.execute("INSERT INTO ml_baselines VALUES ('phase', 'xx|settled', 'steps', 90, 1, 1, 5, NULL, NULL, 'now')")
     assert conn.execute("SELECT COUNT(*) FROM ml_baselines").fetchone()[0] == 2
+
+
+# ── working or exploring (L22) ───────────────────────────────────────────────
+
+def pay(conn, n: int, sub="Salary", state="COMPLETED"):
+    conn.execute("INSERT INTO transactions (id, source, bank, timestamp, amount, currency, category, sub_category, state, "
+                 "raw) VALUES (?, 's', 'b', ?, 100, 'GBP', 'Income', ?, ?, '')",
+                 (f"{n}{sub}{state}", f"{day(n)}T09:00:00Z", sub, state))
+    conn.commit()
+
+
+def hours(conn, n: int, place: int, count: int, start=10):
+    for h in range(start, start + count):
+        conn.execute("INSERT INTO ml_hour_facts (hour_utc, local_date, local_hour, tz, state, known_place_id, coverage, "
+                     "feature_version) VALUES (?, ?, ?, 'UTC', 'known', ?, 1, 2)",
+                     (f"{day(n)}T{h:02d}:00:00Z", day(n), h, place))
+    conn.commit()
+
+
+def purposes(conn):
+    return [json.loads(s["detail_json"]).get("purpose") for s in segments(conn) if s["label"] == "settled"]
+
+
+def stretch(conn, now=NOW):
+    phase.write(conn)
+    conn.commit()
+    return purpose_cards.raise_cards(conn, now)
+
+
+def test_pay_without_regular_hours_is_working(db):
+    put(db, [A] * 20)
+    pay(db, 10)
+    stretch(db)
+    assert purposes(db) == ["working"]
+
+
+def test_regular_weekdays_elsewhere_without_pay_are_working(db):
+    put(db, [A] * 20)
+    for n in (6, 7, 8):                    # 2030-01-07 is a Monday
+        hours(db, n, 5, 4)
+    stretch(db)
+    assert purposes(db) == ["working"]
+    assert json.loads(segments(db)[-1]["detail_json"])["work_days"] == 3
+
+
+@pytest.mark.parametrize("days, long", [((6, 7, 8), 3), ((6, 7, 15), 4), ((11, 12, 13), 4)])
+def test_short_days_spread_out_days_and_weekends_are_exploring(db, days, long):
+    put(db, [A] * 20)
+    for n in days:
+        hours(db, n, 5, long)
+    pay(db, 10, sub="Refund")
+    pay(db, 11, state="REVERTED")
+    stretch(db)
+    assert purposes(db) == ["exploring"]
+
+
+def test_one_card_and_the_answer_wins_until_undone(db):
+    put(db, [A] * 20)
+    assert stretch(db) == 1
+    put(db, [A] * 2, start=20)
+    assert stretch(db) == 0
+    item = service._load(db, items(db)[0]["id"])
+    assert purpose_cards.explain(db, item)["suggestion"]["action"] == "exploring"
+    done = purpose_cards.apply(db, item, "working", {}, {})
+    assert done["close"] == ("resolved", "working") and purposes(db) == ["working"]
+    purpose_cards.undo(db, item, {"after": {"ledger": done["ledger"]}})
+    assert purposes(db) == ["exploring"]
+
+
+def test_a_new_stretch_is_not_asked_about_yet(db):
+    put(db, [A] * 12)
+    assert stretch(db) == 0

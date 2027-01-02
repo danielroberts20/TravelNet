@@ -16,7 +16,7 @@ from prefect.logging import get_run_logger
 
 from config.editable import get_value
 from database.connection import get_conn
-from database.review import ml_cluster_suggestion, ml_journey_mode, ml_phase_change, ml_place_type, ml_surprise_day
+from database.review import ml_cluster_suggestion, ml_journey_mode, ml_phase_change, ml_place_type, ml_stretch_purpose, ml_surprise_day
 from ml.core import registry, runner
 from ml.features import journeys, phase
 from ml.features.build import rebuild
@@ -56,6 +56,7 @@ def mark_phases() -> dict:
         out["summary_days"] = sync_travel_phase(conn)
         conn.commit()
         out["cards"] = ml_phase_change.raise_cards(conn)
+        out["purpose_cards"] = ml_stretch_purpose.raise_cards(conn)
         return out
     finally:
         conn.close()

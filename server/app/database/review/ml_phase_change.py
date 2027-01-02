@@ -131,12 +131,12 @@ def _later() -> list[dict]:
              "consequence": "Moves it to the bottom of the list without deciding."}]
 
 
-def _explanation(headline, reason, cause, rows, actions, suggestion) -> dict:
-    ex = {"version": VERSION, "type": KIND, "headline": headline, "reason": reason, "cause": cause,
+def _explanation(headline, reason, cause, rows, actions, suggestion, kind: str = KIND) -> dict:
+    ex = {"version": VERSION, "type": kind, "headline": headline, "reason": reason, "cause": cause,
           "evidence": {"table": {"columns": ["", ""], "rows": rows}, "diff": None, "more": {"api": {}, "manual": {}},
                        "truncated": 0},
           "context": {}, "account": None, "scope": {"source": "location", "currency": None},
-          "actions": actions, "suggestion": suggestion, "severity": None, "group_key": f"{KIND}|{cause['code']}",
+          "actions": actions, "suggestion": suggestion, "severity": None, "group_key": f"{kind}|{cause['code']}",
           "links": [{"label": "View the timeline", "to": "/location/patterns"}]}
     ex["hash"] = _hash(ex)
     return ex
