@@ -166,3 +166,10 @@ def test_credit_note_is_stored_with_its_direction(client, db, spend_token):
     assert r.json()["parse_status"] == "parsed"
     row = db.execute("SELECT amount, direction FROM spend_notes").fetchone()
     assert (row["amount"], row["direction"]) == (45.0, "credit")
+
+
+def test_wise_split_balance_merchant_stops_at_the_name():
+    from spend_notes.parse import parse_notification
+    p = parse_notification("wise", "Card payment", "37.39 USD spent at Hostelworld. That used 57.96 AUD and 0.01 USD. Want to split this bill? Tap to get started.")
+    assert (p.amount, p.currency, p.merchant) == (37.39, "USD", "Hostelworld")
+    assert parse_notification("wise", "Card payment", "9.80 AUD spent at St. Ali.").merchant == "St. Ali"

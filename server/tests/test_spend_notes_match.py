@@ -3,8 +3,8 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from bank_fixtures import queue_tables
 
-from database.review import queue as review
 from database.spend_notes import table as notes
 from spend_notes.match import match_pending
 
@@ -24,7 +24,8 @@ def db(monkeypatch):
                     description TEXT, is_internal INTEGER DEFAULT 0, state TEXT)""")
     conn.execute("""CREATE TABLE transactions_staging (id TEXT, source TEXT, bank TEXT, timestamp TEXT, amount REAL, currency TEXT,
                     description TEXT, is_internal INTEGER DEFAULT 0, state TEXT)""")
-    conn.execute(review._DDL)
+    conn.execute("CREATE TABLE transition_timezone (transitioned_at TEXT, to_tz TEXT)")
+    queue_tables(conn)
     monkeypatch.setattr("spend_notes.match.review_queue.add",
                         lambda domain, kind, ref, title, payload=None, conn=None: conn.execute(
                             "INSERT OR IGNORE INTO review_queue (domain, kind, ref_key, title, payload, created_at) VALUES (?,?,?,?,?,?)",
@@ -147,3 +148,20 @@ def test_credit_note_matches_money_in_not_money_out(db):
     db.execute("UPDATE spend_notes SET direction = 'credit' WHERE id = 'n1'")
     assert match_pending(db, NOW)["matched"] == 1
     assert status(db, "n1")["matched_tx_id"] == "IN"
+
+
+def _split_card(db, t0):
+    d = "Card transaction of 37.39 USD issued by Hostel"
+    tx(db, "USD-LEG", "Wise", t0, -0.01, "USD", source="137_USD", desc=d)
+    tx(db, "AUD-LEG", "Wise", t0, -57.76, "AUD", source="137_AUD", desc=d)
+
+
+def test_wise_legs_with_their_own_ids_are_one_purchase_and_take_one_note(db):
+    t0 = NOW - timedelta(hours=1)
+    _split_card(db, t0)
+    note(db, "n1", "wise", t0, 37.39, "USD")
+    assert match_pending(db, NOW)["matched"] == 1
+    assert status(db, "n1")["matched_tx_id"] == "AUD-LEG"
+    note(db, "n2", "wise", t0, 37.39, "USD")
+    match_pending(db, NOW)
+    assert status(db, "n2")["status"] == "pending"          # the other leg is not a second purchase

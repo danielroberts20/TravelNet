@@ -3,7 +3,6 @@ from datetime import timedelta
 
 import pytest
 
-from database.review import queue as review
 from spend_notes import edit
 from spend_notes.match import match_pending
 from test_spend_notes_match import NOW, db, note, status, tx  # noqa: F401  (db is a fixture)
@@ -14,8 +13,6 @@ T0 = NOW - timedelta(hours=1)
 @pytest.fixture
 def base(db):  # noqa: F811
     db.execute("ALTER TABLE transactions ADD COLUMN merchant TEXT")
-    for name, decl in review._ADDED_COLUMNS:
-        db.execute(f"ALTER TABLE review_queue ADD COLUMN {name} {decl}")
     tx(db, "A", "Revolut", T0, -4.50, "AUD")
     tx(db, "B", "Revolut", T0 - timedelta(days=9), -7.00, "AUD")
     return db
