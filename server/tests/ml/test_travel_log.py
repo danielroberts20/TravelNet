@@ -51,6 +51,16 @@ def test_a_day_of_journeys_and_the_days_either_side(log_db):
     assert empty["journeys"] == [] and empty["previous"] == DAY
 
 
+def test_a_day_is_unfinished_until_every_journey_is_answered(log_db):
+    put(log_db, ("still", 5), DRIVE, ("still", 10))
+    build(log_db)
+    assert travel_log.day(log_db)["unfinished"] == [{"date": DAY, "left": 1}]
+    done = say(log_db, "bus")
+    assert travel_log.day(log_db)["unfinished"] == []
+    service.undo(log_db, done["action_id"])
+    assert travel_log.day(log_db)["unfinished"] == [{"date": DAY, "left": 1}]
+
+
 def test_no_journeys_at_all_and_a_date_that_does_not_exist(log_db):
     assert travel_log.day(log_db)["date"] is None
     with pytest.raises(ValueError):
