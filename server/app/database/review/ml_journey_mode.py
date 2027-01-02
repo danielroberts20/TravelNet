@@ -17,6 +17,7 @@ import hashlib
 import json
 import math
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from config.editable import get_value
 from database.review import service
@@ -57,11 +58,9 @@ def _segment(conn, payload: dict) -> dict | None:
 
 
 def local_time(days: Days, ts: str) -> datetime:
+    """The wall clock where the day was spent, with daylight saving as it stood at that moment."""
     t = epoch(ts)
-    offset = days.ctx(days.date_of(t))["utc_offset"]
-    sign = -1 if offset.startswith("-") else 1
-    hours, minutes = offset.lstrip("+-").split(":")
-    return datetime.fromtimestamp(t, timezone.utc) + sign * timedelta(hours=int(hours), minutes=int(minutes))
+    return datetime.fromtimestamp(t, ZoneInfo(days.ctx(days.date_of(t))["timezone"]))
 
 
 def _when(local: datetime) -> str:
