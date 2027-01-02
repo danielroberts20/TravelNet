@@ -37,14 +37,26 @@ def _journey(conn, days: Days, places: Places, row: dict) -> dict:
             "correctable": not from_records}
 
 
+def _unfinished(conn, days: Days) -> list[dict]:
+    """The days still holding a journey the owner has not answered, newest first, and how many. A flight from the
+    records counts as answered."""
+    left: dict[str, int] = {}
+    for start_ts, features in conn.execute(
+            "SELECT start_ts, features_json FROM ml_location_segments WHERE source != 'label' ORDER BY start_ts DESC"):
+        if not json.loads(features or "{}").get("from_flights"):
+            date = days.date_of(epoch(start_ts))
+            left[date] = left.get(date, 0) + 1
+    return [{"date": date, "left": n} for date, n in left.items()]
+
+
 def day(conn, date: str | None = None) -> dict:
     """``date`` (YYYY-MM-DD, local) or the latest day with a journey. ``previous`` and ``next`` are the nearest other
-    days that have one. Raises ValueError for a date that does not exist."""
+    days that have one. ``unfinished`` lists every day not yet complete. Raises ValueError for a date that does not exist."""
     days, places = Days(conn), Places(conn)
     if date is None:
         latest = conn.execute("SELECT MAX(start_ts) FROM ml_location_segments").fetchone()[0]
         if latest is None:
-            return {"date": None, "previous": None, "next": None, "journeys": [], "track": []}
+            return {"date": None, "previous": None, "next": None, "journeys": [], "track": [], "unfinished": []}
         date = days.date_of(epoch(latest))
     start, end = days.bounds(date)
     rows = [dict(r) for r in conn.execute(
@@ -56,4 +68,5 @@ def day(conn, date: str | None = None) -> dict:
             "previous": days.date_of(epoch(before)) if before else None,
             "next": days.date_of(epoch(after)) if after else None,
             "journeys": [_journey(conn, days, places, r) for r in rows],
-            "track": _line(conn, iso(start), iso(end), DAY_POINTS)}
+            "track": _line(conn, iso(start), iso(end), DAY_POINTS),
+            "unfinished": _unfinished(conn, days)}
