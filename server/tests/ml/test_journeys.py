@@ -1,5 +1,6 @@
 """L07: journeys (splitting, speed rules, flights, labels) and their review cards."""
 import json
+import random
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -257,3 +258,30 @@ def test_choose_prefers_unsure_and_unlike_journeys():
                 "features_json": json.dumps({"p90_kph": speed})}
     pool = [seg("walk", 800, 5, 1), seg("walk", 820, 5, 2), seg("road", 9000, 60, 3), seg("unknown", 2000, 20, 4)]
     assert sorted(s["start_ts"] for s in cards.choose(pool, [seg("walk", 800, 5, 0)], 2)) == ["3", "4"]
+
+
+def test_a_label_goes_to_the_journey_it_shares_most_with():
+    """The narrowing to journeys that can overlap gives the same answer as comparing with every one."""
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE ml_location_segments (id INTEGER PRIMARY KEY, start_ts TEXT, end_ts TEXT, mode TEXT, "
+                 "source TEXT, features_json TEXT)")
+    conn.execute("CREATE TABLE ml_labels (id INTEGER PRIMARY KEY, kind TEXT, start_ts TEXT, end_ts TEXT, value TEXT, "
+                 "superseded_by INTEGER)")
+    rng = random.Random(1)
+
+    def span():
+        start = 1_800_000_000 + rng.randrange(0, 200_000)
+        return iso(start), iso(start + rng.choice((0, 60, 600, 3600, 40_000)))
+
+    spans = [span() for _ in range(200)]
+    for a, b in spans:
+        conn.execute("INSERT INTO ml_location_segments (start_ts, end_ts, mode, source) VALUES (?, ?, \x27walk\x27, \x27rule\x27)", (a, b))
+    labels = rng.sample(spans, 40) + [span() for _ in range(100)]
+    want = {}
+    for n, (a, b) in enumerate(labels):
+        conn.execute("INSERT INTO ml_labels (kind, start_ts, end_ts, value) VALUES (?, ?, ?, ?)", (journeys.KIND, a, b, f"v{n}"))
+        shared, best = max((journeys.same_journey(a, b, c, d), i) for i, (c, d) in enumerate(spans, 1))
+        if shared:
+            want[best] = f"v{n}"
+    assert journeys.apply_labels(conn) == len(want) > 40
+    assert dict(conn.execute("SELECT id, mode FROM ml_location_segments WHERE source = \x27label\x27")) == want
